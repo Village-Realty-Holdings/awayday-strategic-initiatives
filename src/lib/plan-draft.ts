@@ -65,8 +65,19 @@ const TEXT_MAX = 5000;
 const NAME_MAX = 200;
 const ROWS_MAX = 50;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** The charter export's identifier rules (charter-export.ts), so whatever the draft accepts can be published. */
+const CODE = /^[A-Z0-9][A-Z0-9&-]{0,39}$/;
+const KPI_KEY = /^[A-Z0-9-]{2,20}:[A-Z0-9][A-Z0-9&-]{0,39}$/;
+const SOURCE_KEY = /^[a-z0-9&:-]{3,120}$/;
+const KEY_RULE: Record<Entity, RegExp> = { INITIATIVE: CODE, AREA: CODE, KPI: KPI_KEY };
 
-const isDay = (v: unknown): v is string => typeof v === "string" && DAY.test(v) && new Date(`${v}T00:00:00.000Z`).toISOString().slice(0, 10) === v;
+function isDay(v: unknown): v is string {
+  if (typeof v !== "string" || !DAY.test(v)) return false;
+  const d = new Date(`${v}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+/** A record's own entry: never an inherited property such as `__proto__` or `constructor`. */
+const own = <T>(record: Record<string, T>, key: string): T | undefined => (Object.hasOwn(record, key) ? record[key] : undefined);
 const isTable = (field: string): field is Table => (TABLES as readonly string[]).includes(field);
 const clone = <T>(v: T): T => structuredClone(v);
 const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -113,21 +124,22 @@ function rows(table: Table, value: unknown): string | null {
 
 function siField(field: DraftSiField, value: unknown): string | null {
   if (field === "name") return text(value, "Name", { required: true, max: NAME_MAX });
-  if (field === "strategicArea") return typeof value === "string" && value.trim() !== "" ? null : "Choose a pillar or enabler.";
+  if (field === "strategicArea") return typeof value === "string" && CODE.test(value) ? null : "Choose a pillar or enabler.";
   return text(value, field);
 }
 
 /** Why a change's new value can't go into the draft, or null when it can. Says nothing about whether it applies to the current state. */
 export function validateChange(change: Pick<ChangeInput, "entity" | "key" | "field" | "after">): string | null {
   const { entity, field, after } = change;
-  if (typeof change.key !== "string" || change.key.trim() === "") return "The change names no target.";
+  if (!KEY_RULE[entity]) return "Unknown target.";
+  if (typeof change.key !== "string" || !KEY_RULE[entity].test(change.key)) return entity === "KPI" ? "A measure key must read PLAN:AREA, e.g. FY27:M&A." : "A code must be upper-case letters, digits, '&' or '-' (max 40).";
   if (entity === "INITIATIVE") {
     if ((DRAFT_SI_FIELDS as readonly string[]).includes(field)) return siField(field as DraftSiField, after);
     if (isTable(field)) return rows(field, after);
     if (field === "create") {
       const si = after as Partial<NewSi> | null;
       if (!si || typeof si !== "object" || !si.fields || !si.tables) return "A new SI needs its fields and tables.";
-      if (si.sourceKey != null && typeof si.sourceKey !== "string") return "A source key must be text.";
+      if (si.sourceKey != null && (typeof si.sourceKey !== "string" || !SOURCE_KEY.test(si.sourceKey))) return "A source key must be 3–120 lower-case letters, digits, '&', ':' or '-'.";
       for (const f of Object.keys(si.fields)) if (!(DRAFT_SI_FIELDS as readonly string[]).includes(f)) return `A new SI can't set ${f}.`;
       for (const f of ["name", "strategicArea"] as const) {
         const problem = siField(f, si.fields[f]);
@@ -154,7 +166,7 @@ export function validateChange(change: Pick<ChangeInput, "entity" | "key" | "fie
   }
   if (entity === "AREA") {
     if (!(DRAFT_AREA_FIELDS as readonly string[]).includes(field)) return `The draft can't change an area's ${field}.`;
-    if (field === "order") return Number.isInteger(after) && (after as number) >= 0 && (after as number) < 1000 ? null : "Order must be a whole number from 0 to 999.";
+    if (field === "order") return Number.isInteger(after) && (after as number) >= 0 && (after as number) <= 99 ? null : "Order must be a whole number from 0 to 99.";
     return text(after, field, { required: field === "name", max: field === "name" ? NAME_MAX : TEXT_MAX });
   }
   if (entity === "KPI") {
@@ -169,7 +181,7 @@ export function validateChange(change: Pick<ChangeInput, "entity" | "key" | "fie
 /** The value a target's slot holds in a state (a snapshot). Undefined when the target doesn't exist. */
 export function valueAt(state: ImportSnapshot, t: Target): unknown {
   if (t.entity === "INITIATIVE") {
-    const si = state.sis[t.key];
+    const si = own(state.sis, t.key);
     if (t.field === "create") return si ? true : null;
     if (!si) return undefined;
     if (t.field === "retire" || t.field === "unretire") return { retiredAt: si.retiredAt ?? null, retiredReason: si.retiredReason ?? null };
@@ -177,10 +189,10 @@ export function valueAt(state: ImportSnapshot, t: Target): unknown {
     return si.fields[t.field as SiField] ?? null;
   }
   if (t.entity === "AREA") {
-    const area = state.areas[t.key];
+    const area = own(state.areas, t.key);
     return area ? ((area as Record<string, unknown>)[t.field] ?? null) : undefined;
   }
-  const kpi = state.kpis[t.key];
+  const kpi = own(state.kpis, t.key);
   return kpi ? ((kpi as Record<string, unknown>)[t.field] ?? null) : undefined;
 }
 
@@ -189,12 +201,12 @@ export function applyChange(state: ImportSnapshot, c: ChangeInput): string | nul
   const invalid = validateChange(c);
   if (invalid) return invalid;
   if (c.entity === "INITIATIVE") {
-    const si = state.sis[c.key];
+    const si = own(state.sis, c.key);
     if (c.field === "create") {
       if (si) return `${c.key} already exists.`;
       const add = c.after as NewSi;
       const area = String(add.fields.strategicArea);
-      if (!state.areas[area]) return `There is no pillar or enabler ${area}.`;
+      if (!own(state.areas, area)) return `There is no pillar or enabler ${area}.`;
       const fields: SnapshotSi["fields"] = { status: null };
       for (const f of DRAFT_SI_FIELDS) fields[f] = add.fields[f] ?? null;
       state.sis[c.key] = { fields, tables: clone(add.tables), sourceKey: add.sourceKey ?? null, retiredAt: null, retiredReason: null };
@@ -217,12 +229,12 @@ export function applyChange(state: ImportSnapshot, c: ChangeInput): string | nul
       si.tables[c.field] = clone(c.after) as never;
       return null;
     }
-    if (c.field === "strategicArea" && !state.areas[String(c.after)]) return `There is no pillar or enabler ${String(c.after)}.`;
+    if (c.field === "strategicArea" && !own(state.areas, String(c.after))) return `There is no pillar or enabler ${String(c.after)}.`;
     si.fields[c.field as SiField] = c.after ?? null;
     return null;
   }
   const rows = c.entity === "AREA" ? state.areas : state.kpis;
-  const row = rows[c.key] as Record<string, unknown> | undefined;
+  const row = own(rows as Record<string, Record<string, unknown>>, c.key);
   if (!row) return c.entity === "AREA" ? `There is no pillar or enabler ${c.key}.` : `There is no measure ${c.key}.`;
   row[c.field] = c.after ?? null;
   return null;
@@ -368,8 +380,8 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
   const retirementOf = (si: SnapshotSi): Retirement => ({ retiredAt: si.retiredAt ?? null, retiredReason: si.retiredReason ?? null });
 
   for (const code of [...new Set([...Object.keys(from.sis), ...Object.keys(to.sis)])].sort(byCode)) {
-    const a = from.sis[code];
-    const b = to.sis[code];
+    const a = own(from.sis, code);
+    const b = own(to.sis, code);
     if (!a) {
       problems.push(`${code} is in the version but not in the draft; a restore can't create it.`);
       continue;
@@ -394,13 +406,15 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
   const rowsDiff = (entity: "AREA" | "KPI", fields: readonly string[], x: Record<string, Record<string, unknown>>, y: Record<string, Record<string, unknown>>) => {
     for (const key of [...new Set([...Object.keys(x), ...Object.keys(y)])].sort(byCode)) {
       const label = entity === "AREA" ? "Area" : "Measure";
-      if (!x[key] || !y[key]) {
-        problems.push(`${label} ${key} is ${x[key] ? "not in the version" : "not in the draft"}; the draft doesn't create or delete it.`);
+      const xr = own(x, key);
+      const yr = own(y, key);
+      if (!xr || !yr) {
+        problems.push(`${label} ${key} is ${xr ? "not in the version" : "not in the draft"}; the draft doesn't create or delete it.`);
         continue;
       }
       for (const field of fields) {
-        const a = x[key][field] ?? null;
-        const b = y[key][field] ?? null;
+        const a = xr[field] ?? null;
+        const b = yr[field] ?? null;
         if (!same(a, b)) changes.push({ entity, key, field, before: a, after: b });
       }
     }

@@ -73,6 +73,38 @@ describe("validateChange", () => {
     expect(validateChange({ entity: "AREA", key: "ALPHA", field: "kind", after: "ENABLER" })).toMatch(/can't change/);
     expect(validateChange({ entity: "AREA", key: "ALPHA", field: "order", after: 1.5 })).toMatch(/whole number/);
     expect(validateChange({ entity: "KPI", key: "TEST:ALPHA", field: "target", after: "120" })).toBeNull();
+    expect(validateChange({ entity: "AREA", key: "ALPHA", field: "order", after: 100 })).toMatch(/0 to 99/);
+  });
+
+  it("refuses an impossible day without throwing", () => {
+    for (const retiredAt of ["2026-13-01", "2026-02-31", "2026-00-10", "0000-99-99"]) {
+      expect(validateChange({ entity: "INITIATIVE", key: "TEST-SI-001", field: "retire", after: { retiredAt, retiredReason: "x" } })).toMatch(/YYYY-MM-DD/);
+      expect(validateChange({ entity: "INITIATIVE", key: "TEST-SI-001", field: "milestones", after: [{ title: "x", owner: null, dueAt: retiredAt }] })).toMatch(/must be a day/);
+    }
+  });
+
+  it("accepts only the charter export's identifiers, so nothing can reach an inherited property", () => {
+    for (const key of ["__proto__", "constructor", "toString", "test-si-001", "", "A".repeat(41)]) {
+      expect(validateChange({ entity: "INITIATIVE", key, field: "name", after: "x" })).toMatch(/upper-case/);
+      expect(validateChange({ entity: "AREA", key, field: "goal", after: "x" })).toMatch(/upper-case/);
+    }
+    expect(validateChange({ entity: "KPI", key: "__proto__", field: "target", after: "x" })).toMatch(/PLAN:AREA/);
+    expect(validateChange({ entity: "KPI", key: "ALPHA", field: "target", after: "x" })).toMatch(/PLAN:AREA/);
+    const state = base();
+    expect(applyChange(state, { entity: "AREA", key: "__proto__", field: "goal", before: null, after: "polluted" })).toMatch(/upper-case/);
+    expect(applyChange(state, { entity: "INITIATIVE", key: "TEST-SI-001", field: "strategicArea", before: "ALPHA", after: "__proto__" })).toMatch(/Choose a pillar/);
+    expect(({} as Record<string, unknown>).goal).toBeUndefined();
+    expect(valueAt(state, { entity: "INITIATIVE", key: "constructor", field: "name" })).toBeUndefined();
+    expect(valueAt(state, { entity: "AREA", key: "__proto__", field: "goal" })).toBeUndefined();
+  });
+
+  it("holds a new SI's source key to the charter export's shape", () => {
+    const add = (sourceKey: string | null): NewSi => ({ sourceKey, fields: { name: "New", strategicArea: "ALPHA" }, tables: { risks: [], dependencies: [], milestones: [] } });
+    expect(validateChange({ entity: "INITIATIVE", key: "TEST-SI-009", field: "create", after: add("alpha:new-one") })).toBeNull();
+    expect(validateChange({ entity: "INITIATIVE", key: "TEST-SI-009", field: "create", after: add(null) })).toBeNull();
+    for (const bad of ["", "ab", "Alpha:New", "alpha new", "<b>x</b>", "a".repeat(121), "alpha:\u0000"]) {
+      expect(validateChange({ entity: "INITIATIVE", key: "TEST-SI-009", field: "create", after: add(bad) })).toMatch(/source key/);
+    }
   });
 });
 
