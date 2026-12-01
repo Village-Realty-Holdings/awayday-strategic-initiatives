@@ -418,6 +418,20 @@ export function markerMatchesKind(marker: TargetMarker, kind: MetricKind): boole
 }
 
 /**
+ * The kind a measure is rated in. A bare "number" states no quantity, so on its
+ * own it is never rated. A plain-number measure whose mapping states both an
+ * FY27 budget and a stretch has declared its own scale (the Guest review score:
+ * budget 4.65, stretch 4.70), and a goal written as a plain figure ("2026 goal
+ * 4.65") is in that same scale, so it is rated like a count: a goal written as a
+ * percentage or a currency is still refused.
+ */
+export function ratingKind(kind: MetricKind, mapping: { targetBudget?: number | null; targetStretch?: number | null } | null | undefined): MetricKind {
+  if (kind !== "number" || !mapping) return kind;
+  const stated = (v: number | null | undefined) => typeof v === "number" && Number.isFinite(v);
+  return stated(mapping.targetBudget) && stated(mapping.targetStretch) ? "count" : kind;
+}
+
+/**
  * Whether a value and a target are plausibly the same quantity. Two figures more
  * than two orders of magnitude apart are not a comparison: a unit count of
  * 3,340 against a 23% growth target, or a $34.8M result against a $26 target,

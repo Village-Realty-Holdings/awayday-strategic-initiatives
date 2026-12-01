@@ -8,7 +8,7 @@ import { PUBLICATION_APPROVED } from "@/lib/kpi";
 import { deriveMeasure, formatDerivedMeasure, mappingInputKeys, mappingRag, measureOrigin, parseMeasureNumber, statusGap } from "@/lib/kpi-measure-mapping";
 import { ambiguousMeasureNames, selectPrimaryMeasure } from "@/lib/primary-measure";
 import { MANUAL_SOURCE_CATEGORY, measureValue, type KpiRow } from "@/lib/review-kpi";
-import { goalQuantityFor, isPlanningFigure, metricKind, pairedBasisName, pairedCounterpartNames, parseTargetMarkers, primaryGoalMarker, quantityOfKind, sameQuantity } from "@/lib/review-format";
+import { goalQuantityFor, isPlanningFigure, metricKind, pairedBasisName, pairedCounterpartNames, parseTargetMarkers, primaryGoalMarker, quantityOfKind, ratingKind, sameQuantity } from "@/lib/review-format";
 import {
   FINANCIALS_SCOPE,
   READING_SCOPE,
@@ -419,7 +419,9 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
         // is written in the measure's own quantity; otherwise NO status is
         // claimed. A goal labelled FY27, or one in a different quantity, is never
         // substituted — not even as a fallback.
-        const measureKind = metricKind({ name: kpi?.name ?? a.kpiName ?? a.name, displayFormat: mapping?.displayFormat || kpi?.displayFormat || null, unit: kpi?.unit || null });
+        // A plain-number measure with its own FY27 budget and stretch is rated in
+        // that scale, as a percentage measure is rated in percent.
+        const measureKind = ratingKind(metricKind({ name: kpi?.name ?? a.kpiName ?? a.name, displayFormat: mapping?.displayFormat || kpi?.displayFormat || null, unit: kpi?.unit || null }), mapping);
         // The measure's quantity is stated explicitly (display format first, the
         // name only as a fallback). A bare "number" states none, and then the
         // quantity is unknown: no goal can be shown to be comparable with it.

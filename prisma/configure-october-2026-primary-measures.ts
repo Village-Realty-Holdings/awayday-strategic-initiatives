@@ -1,7 +1,8 @@
 import "dotenv/config";
-import { writeFile, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import {
   OCTOBER_PRIMARY_CONFIG,
   describeChange,
@@ -43,13 +44,9 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
-const valueOf = (flag: string) => {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
-};
 const APPLY = has("--apply");
 const REVERT = has("--revert");
-const SNAPSHOT = valueOf("--snapshot") ?? ".october-primary-measures-before.json";
+const SNAPSHOT = snapshotPath(args, ".october-primary-measures-before.json");
 
 const MAPPING_SELECT = {
   active: true,
@@ -163,7 +160,7 @@ async function snapshot(pillars: readonly PillarState[], after: readonly Snapsho
     before: toSnapshotPillars(pillars),
     after,
   } satisfies ConfigurationSnapshot;
-  await writeFile(SNAPSHOT, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+  await writeNewSnapshot(SNAPSHOT, body);
   return SNAPSHOT;
 }
 
@@ -226,7 +223,7 @@ async function revert() {
       }
       return { applied: plan.restores.length, drift: [], restores: plan.restores.map(describeRestore) };
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
 
   if (result.drift.length > 0) {
@@ -263,11 +260,13 @@ async function main() {
     console.log("Already configured: nothing to write.");
     return;
   }
-  // Snapshot first, so the run is reversible even if a later statement fails.
-  // It records both what was found and what the plan will leave behind, which is
-  // what lets --revert refuse to overwrite a newer configuration.
-  const path = await snapshot(pillars, expectedAfter(pillars, plan.changes));
-  await prisma.$transaction(async (tx) => {
+  // Snapshot first, inside the transaction and before it commits, so the run is
+  // reversible and a failed snapshot write rolls everything back. It records both
+  // what was found and what the plan will leave behind, which is what lets
+  // --revert refuse to overwrite a newer configuration.
+  refuseExistingSnapshot(SNAPSHOT);
+  const path = await prisma.$transaction(async (tx) => {
+    const written = await snapshot(pillars, expectedAfter(pillars, plan.changes));
     // Guard against a concurrent change: re-read the active mappings inside the
     // transaction. A pillar that already has more than one active mapping is
     // ambiguous, and this script must not pick one for it.
@@ -278,7 +277,8 @@ async function main() {
       if (active > 1) throw new Error(`Refusing to write: ${pillar.pillar} already has ${active} active mappings. Resolve that on Admin > Measure mappings first.`);
     }
     await applyChanges(tx, pillars, plan.changes);
-  });
+    return written;
+  }, SCRIPT_TRANSACTION);
   console.log(JSON.stringify({ applied: plan.changes.length, snapshot: path }, null, 2));
 }
 

@@ -1,7 +1,8 @@
 import "dotenv/config";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import {
   OCTOBER_2026_EXEC_SOURCE,
   planExecComparisons,
@@ -44,13 +45,9 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
-const valueOf = (flag: string) => {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
-};
 const APPLY = has("--apply");
 const REVERT = has("--revert");
-const SNAPSHOT = valueOf("--snapshot") ?? ".october-exec-summary-before.json";
+const SNAPSHOT = snapshotPath(args, ".october-exec-summary-before.json");
 
 type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
 
@@ -131,6 +128,7 @@ async function apply() {
       updatedIds: summaryPlan.toUpdate.map((update) => update.before.id),
     },
   };
+  refuseExistingSnapshot(SNAPSHOT);
 
   await prisma.$transaction(
     async (tx: Tx) => {
@@ -173,11 +171,12 @@ async function apply() {
           data: { userId: null, action: "CREATE", entity: "ReviewSoWhat", entityId: bullet.id, before: {}, after: { ...bullet, scope: "SUMMARY", periodId: PERIOD, source: OCTOBER_2026_EXEC_SOURCE } },
         });
       }
+      // Written before the commit: a failed write rolls the change back.
+      await writeNewSnapshot(SNAPSHOT, snapshot);
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
 
-  await writeFile(SNAPSHOT, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
   console.log(
     `\nWrote ${execPlan.toCreate.length} comparison line(s) and ${summaryPlan.toCreate.length + summaryPlan.toUpdate.length} so-what(s). Snapshot: ${SNAPSHOT}`,
   );
@@ -214,7 +213,7 @@ async function revert() {
         });
       }
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
   console.log(`\nReverted October's executive-summary presentation from ${SNAPSHOT}.`);
 }

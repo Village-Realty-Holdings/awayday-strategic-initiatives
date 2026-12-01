@@ -1,7 +1,8 @@
 import "dotenv/config";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import {
   OCTOBER_SO_WHAT_TONE_CORRECTIONS,
   describeStructuralGap,
@@ -37,13 +38,9 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
-const valueOf = (flag: string) => {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
-};
 const APPLY = has("--apply");
 const REVERT = has("--revert");
-const SNAPSHOT = valueOf("--snapshot") ?? ".october-so-what-tones-before.json";
+const SNAPSHOT = snapshotPath(args, ".october-so-what-tones-before.json");
 
 type Snapshot = {
   version: 1;
@@ -94,6 +91,8 @@ async function apply() {
 
   const before: Snapshot["before"] = plan.changes.map((change) => ({ id: change.id, tone: change.from }));
   const after: Snapshot["after"] = plan.changes.map((change) => ({ id: change.id, tone: change.to }));
+  refuseExistingSnapshot(SNAPSHOT);
+  const body: Snapshot = { version: 1, capturedAt: new Date().toISOString(), before, after };
 
   await prisma.$transaction(
     async (tx: Tx) => {
@@ -114,12 +113,12 @@ async function apply() {
           },
         });
       }
+      // Written before the commit: a failed write rolls the change back.
+      await writeNewSnapshot(SNAPSHOT, body);
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
 
-  const body: Snapshot = { version: 1, capturedAt: new Date().toISOString(), before, after };
-  await writeFile(SNAPSHOT, `${JSON.stringify(body, null, 2)}\n`, "utf8");
   console.log(`\nWrote ${plan.changes.length} so-what tone(s). Snapshot: ${SNAPSHOT}`);
 }
 
@@ -152,7 +151,7 @@ async function revert() {
         });
       }
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
   console.log(`\nReverted ${body.before.length} so-what tone(s) from ${SNAPSHOT}.`);
 }

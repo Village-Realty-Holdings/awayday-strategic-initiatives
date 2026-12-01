@@ -1,7 +1,8 @@
 import "dotenv/config";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import {
   REVIEWED_STATUS_SOURCE,
   describePillarStatusChange,
@@ -37,13 +38,9 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
-const valueOf = (flag: string) => {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
-};
 const APPLY = has("--apply");
 const REVERT = has("--revert");
-const SNAPSHOT = valueOf("--snapshot") ?? ".october-pillar-statuses-before.json";
+const SNAPSHOT = snapshotPath(args, ".october-pillar-statuses-before.json");
 
 type Snapshot = {
   version: 2;
@@ -110,7 +107,7 @@ async function applyChanges(tx: Tx, changes: ReturnType<typeof planOctoberPillar
 
 async function snapshot(before: Snapshot["before"], after: Snapshot["after"]) {
   const body: Snapshot = { version: 2, capturedAt: new Date().toISOString(), periodId: PERIOD, before, after };
-  await writeFile(SNAPSHOT, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+  await writeNewSnapshot(SNAPSHOT, body);
   return SNAPSHOT;
 }
 
@@ -167,7 +164,7 @@ async function revert() {
       }
       return { restored, drift };
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
 
   if (result.drift.length > 0) {
@@ -232,8 +229,13 @@ async function main() {
     return { ...row, status: change ? change.to : row.status };
   });
 
-  const path = await snapshot(before, after);
-  await prisma.$transaction(async (tx) => applyChanges(tx, plan.changes), { isolationLevel: "Serializable" });
+  refuseExistingSnapshot(SNAPSHOT);
+  // The snapshot is written inside the transaction, before it commits: a failed write rolls the change back.
+  const path = await prisma.$transaction(async (tx) => {
+    const written = await snapshot(before, after);
+    await applyChanges(tx, plan.changes);
+    return written;
+  }, SCRIPT_TRANSACTION);
   console.log(JSON.stringify({ applied: plan.changes.length, snapshot: path }, null, 2));
 }
 

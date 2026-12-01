@@ -1,7 +1,8 @@
 import "dotenv/config";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import { OCTOBER_GOAL_LINES, describeGoalLineChange, planGoalLineChanges } from "../src/lib/october-goal-lines";
 
 // Prints — or, with --apply, writes — the reviewed October 2026 goal wording for
@@ -30,13 +31,9 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
-const valueOf = (flag: string) => {
-  const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
-};
 const APPLY = has("--apply");
 const REVERT = has("--revert");
-const SNAPSHOT = valueOf("--snapshot") ?? ".october-goal-lines-before.json";
+const SNAPSHOT = snapshotPath(args, ".october-goal-lines-before.json");
 
 type Snapshot = {
   version: 2;
@@ -97,6 +94,8 @@ async function apply() {
     id: change.id,
     target: change.line.to,
   }));
+  refuseExistingSnapshot(SNAPSHOT);
+  const body: Snapshot = { version: 2, capturedAt: new Date().toISOString(), before, after };
 
   await prisma.$transaction(
     async (tx: Tx) => {
@@ -117,12 +116,12 @@ async function apply() {
           },
         });
       }
+      // Written before the commit: a failed write rolls the change back.
+      await writeNewSnapshot(SNAPSHOT, body);
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
 
-  const body: Snapshot = { version: 2, capturedAt: new Date().toISOString(), before, after };
-  await writeFile(SNAPSHOT, `${JSON.stringify(body, null, 2)}\n`, "utf8");
   console.log(`\nWrote ${plan.changes.length} goal line(s). Snapshot: ${SNAPSHOT}`);
 }
 
@@ -155,7 +154,7 @@ async function revert() {
         });
       }
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
   console.log(`\nReverted ${body.before.length} goal line(s) from ${SNAPSHOT}.`);
 }

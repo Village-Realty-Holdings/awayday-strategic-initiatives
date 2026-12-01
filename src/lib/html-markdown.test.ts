@@ -45,6 +45,26 @@ describe("HTML → Markdown for submitted sources", () => {
     expect(markdown).not.toMatch(/javascript|data:/);
   });
 
+  it("percent-encodes brackets and parentheses in a link, so it cannot break out of its (…)", () => {
+    const { markdown } = htmlToMarkdown(`<a href="https://x.example/a_(b)/[c]?d=(e)">pack</a>`);
+    expect(markdown).toBe("pack (https://x.example/a_%28b%29/%5Bc%5D?d=%28e%29)");
+  });
+
+  it("drops an unmatched opening tag and everything after it, in linear time", () => {
+    expect(htmlToMarkdown(`<p>Shown</p><style>.x{} <p>hidden</p>`).markdown).toBe("Shown");
+    expect(htmlToMarkdown(`<p>Shown</p><p>also</p><! never closed hidden`).markdown).toBe("Shown\n\nalso");
+    expect(htmlToMarkdown(`<p>Shown</p><p class="x hidden`).markdown).toBe("Shown");
+    // A void or self-closing dropped element has no closing tag and drops only itself.
+    expect(htmlToMarkdown(`<p>a</p><embed src="x"><p>b</p><svg/><p>c</p>`).markdown).toBe("a\n\nb\n\nc");
+    // Each of these took about a second or more when every unmatched opening tag
+    // searched on to the end of the input; linear, they take a few milliseconds.
+    for (const html of ["<style>".repeat(40000), "<!".repeat(40000), "<?".repeat(40000), "<a ".repeat(40000), "<embed>".repeat(40000)]) {
+      const start = performance.now();
+      htmlToMarkdown(html);
+      expect(performance.now() - start).toBeLessThan(250);
+    }
+  });
+
   it("decodes numeric and named entities; unknown ones stay as written", () => {
     expect(decodeEntities("&minus;$1.2M &middot; &#8722; &#x2014; &bogus; &#xD800;")).toBe("−$1.2M · − — &bogus; ");
   });

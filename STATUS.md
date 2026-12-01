@@ -1,6 +1,25 @@
 # Status
 
-## Release candidate `release/si-2026-12-01` (2026-12-01, PR #39, not deployed)
+## Released: SI review work live in production (2026-12-01, PR #39, `master` `f89fc40`)
+
+- **Production runs `master` `f89fc40`**, released from PR #39. Angel checked
+  it signed in and tested MCP live; both were fine.
+- **Backup:** Neon branch `pre-si-release-2026-12-01`.
+- **Data steps** (in order; each a dry run first):
+  1. `configure-october-2026-goal-lines.ts` — **already applied** before this
+     release, so nothing was written.
+  2. `configure-fy27-grow-count.ts` — **applied.**
+  3. `configure-fy27-targets-2026-10.ts` — **applied.**
+  4. `configure-guest-review-measure-2026-12.ts` — **applied.**
+  5. `configure-deck-review-pillars-2026-12.ts` — **applied.**
+- **Follow-ups** (fix PR after the release): source downloads limited to
+  editors and admins; plain-number measures with an FY27 budget and stretch
+  are rated against their goal (Guest); linear HTML→Markdown stripping and
+  escaped link URLs; the configure scripts write their snapshot before the
+  commit, refuse a missing or existing snapshot file and use a 60 s
+  serializable transaction (plans and outputs unchanged).
+
+## Release candidate `release/si-2026-12-01` (2026-12-01, PR #39 — released, see above)
 
 Cut from `origin/master` (`7e508ea`, Next.js 16.4.6 already on master). It
 carries the SI work reviewed locally since 2026-11-30, as plain commits with no
@@ -40,8 +59,9 @@ before this code runs, after a backup and with approval.
   FY27, 4.70 stretch) and makes `user_review:guest_review_score` Guest's
   primary measure (2026 goal 4.65, one active mapping). The October figures
   (4.64 month, 4.65 YTD) are existing approved observations. The review shows
-  the goal but does not rate a plain-number measure, so Guest's status stays
-  neutral; enablers cannot carry a hand-set status ("floor breached").
+  the goal; since the post-release follow-up PR a plain-number measure with
+  an FY27 budget and stretch is rated against it, so Guest (YTD 4.65 against
+  4.65) reads on track; enablers cannot carry a hand-set status ("floor breached").
 - **Pillar objectives and owners** from the v3 deck's pending deck-review items:
   `prisma/configure-deck-review-pillars-2026-12.ts` sets nine objectives
   (TRevPAR's included) and five owner lists. Initiative-level deck items and
@@ -64,8 +84,7 @@ _Last updated 2026-11-20. **The October parity corrections and the executive
 summary reproduction are merged and deployed.** PR #30 squashed to `a3ee1c5`; Cloudflare Workers Builds
 reported success for that commit and deployed version `58331ab7` at 100% traffic.
 The seven October So-What tones are stored; the two October goal-line corrections
-remain prepared but **not applied** because this session had no production
-database credentials (see below)._
+are applied in production (see the Release state row)._
 
 ## Release state
 
@@ -83,7 +102,7 @@ database credentials (see below)._
 | Post-deploy verification | Every authenticated route redirects to `/login` (307) with no 5xx; `/login` 200; `/api/mcp` 405 on GET; the review page's exact `reviewPeriod` + `soWhats(tone)` query and the five-pillar primary query both succeed against the migrated schema. Authenticated browser rendering was not performed (no production sign-in on this machine) |
 | Pillar colours (hotfix) | **Restored.** The reviewed 2026 primary measures are applied and the five October status statements are stored; the house renders green / green / red / amber / amber with the combined wording. See `docs/october-2026-status-regression-hotfix.md` |
 | So-What tones | **Stored.** All 7 October rows carry a semantic tone — POSITIVE 1, WARNING 5, NEGATIVE 1 — applied by `prisma/configure-october-2026-so-what-tones.ts`. The script writes its snapshot `.october-so-what-tones-before.json` only after the serializable write transaction commits, so the snapshot timestamp (2026-11-19T17:20:41Z) evidences a successful production write; identity, scope, order and wording were not touched and each record has an audit row. This session had no production credentials, so the rows were not re-read afterwards |
-| October goal lines | **Prepared, not applied.** `prisma/configure-october-2026-goal-lines.ts` computes the Grow and M&A `KpiDefinition.target` corrections and refuses to write on drift, but no production snapshot exists, so the write has not been made. It needs a production `DATABASE_URL` (dry run first, then `--apply --snapshot`). Until then Grow shows no goal line and M&A keeps its stored `$26M total` wording — which the gauge no longer plots as a goal |
+| October goal lines | **Applied in production.** The Grow and M&A goal lines from `prisma/configure-october-2026-goal-lines.ts` were found already in place (verified read-only on 2026-11-20, see below), and the 2026-12-01 release recorded the script as already applied. An earlier version of this row said the script had never been applied in production; that was wrong |
 
 ## Latest: the executive summary reproduces the reviewed report (PR #34, `4dbbc66`, 2026-11-20)
 

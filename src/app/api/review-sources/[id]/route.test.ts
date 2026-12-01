@@ -4,7 +4,7 @@ const m = vi.hoisted(() => ({
   findUnique: vi.fn(),
   getAttachment: vi.fn(),
   audit: vi.fn(),
-  requireApp: vi.fn(async () => ({ user: { id: "u1" } })),
+  requireApp: vi.fn(async () => ({ user: { id: "u1", role: "admin" } })),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { reviewSourceFile: { findUnique: m.findUnique } } }));
 vi.mock("@/lib/session", () => ({ requireApp: m.requireApp }));
@@ -22,6 +22,19 @@ describe("GET /api/review-sources/[id]", () => {
     m.requireApp.mockRejectedValueOnce(new Error("UNAUTHORIZED"));
     await expect(call("f1")).rejects.toThrow("UNAUTHORIZED");
     expect(m.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("refuses a viewer before reading anything, and lets an editor or an admin download", async () => {
+    m.requireApp.mockResolvedValueOnce({ user: { id: "v1", role: "viewer" } });
+    expect((await call("f1")).status).toBe(403);
+    expect(m.findUnique).not.toHaveBeenCalled();
+    expect(m.audit).not.toHaveBeenCalled();
+    for (const role of ["editor", "admin"]) {
+      m.requireApp.mockResolvedValueOnce({ user: { id: "u1", role } });
+      m.findUnique.mockResolvedValueOnce({ id: "f1", storageKey: "review-sources/2026-10/a.pdf", filename: "a.pdf", contentType: "application/pdf" });
+      m.getAttachment.mockResolvedValueOnce({ body: "data", size: 4 });
+      expect((await call("f1")).status).toBe(200);
+    }
   });
 
   it("returns 404 for unknown rows and missing objects, without auditing", async () => {

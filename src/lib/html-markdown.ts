@@ -11,6 +11,8 @@
 export const HTML_MARKDOWN_LIMITS = { inputBytes: 25 * 1024 * 1024, outputChars: 2 * 1024 * 1024 } as const;
 
 const DROP = ["script", "style", "template", "noscript", "iframe", "object", "embed", "svg", "math", "canvas", "form", "select", "textarea", "button", "head", "title"];
+/** DROP elements that never have a closing tag. */
+const VOID_DROP = new Set(["embed"]);
 const BLOCK = new Set(["p", "div", "section", "article", "header", "footer", "main", "aside", "nav", "figure", "figcaption", "blockquote", "address", "details", "summary", "dl", "dt", "dd", "hr", "pre"]);
 
 const NAMED: Record<string, string> = {
@@ -53,6 +55,12 @@ function safeLink(href: string | null): string | null {
   }
 }
 
+/** A URL percent-encoded where Markdown would read it as syntax: an unescaped
+ *  "(", ")", "[" or "]" could close the "(…)" around it or start a link. */
+function markdownHref(href: string): string {
+  return href.replace(/[()[\]]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 type Cell = string[];
 type Table = { rows: Cell[][]; row: Cell[] | null; cell: Cell | null };
 
@@ -75,16 +83,51 @@ export function htmlTitle(html: string): string | null {
 /** Comments, CDATA, doctypes/processing instructions and the DROP elements
  *  removed, repeated until nothing changes: one pass can join the pieces of a
  *  nested construct ("<!<!-- x -->-- y -->", "<scr<script></script>ipt>")
- *  into a new one. An unterminated comment or CDATA runs to the end of the
- *  input, as the HTML spec reads it. */
+ *  into a new one. An unterminated comment, CDATA, doctype or processing
+ *  instruction runs to the end of the input, as the HTML spec reads it, and so
+ *  does a DROP element with no closing tag: everything after an unmatched
+ *  opening tag is dropped. Each pass is linear; searching on from every
+ *  unmatched opening tag made "<style>".repeat(40000) take seconds. */
 function stripUntilStable(html: string): string {
   let s = html;
   for (let prev = ""; prev !== s; ) {
     prev = s;
-    s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").replace(/<![^>]*>|<\?[^>]*>/g, "");
-    for (const tag of DROP) s = s.replace(new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}\\s*>`, "gi"), " ").replace(new RegExp(`<${tag}\\b[^>]*\\/?>`, "gi"), " ");
+    s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").replace(/<![^>]*(?:>|$)|<\?[^>]*(?:>|$)/g, "");
+    for (const tag of DROP) s = dropElements(s, tag);
   }
   return s;
+}
+
+/** Every `tag` element removed (replaced by a space), in one linear pass. An
+ *  opening tag with a closing tag after it is dropped with everything between.
+ *  A self-closing or void opening tag (`<svg/>`, `<embed>`) with no closing tag
+ *  is dropped alone; any other opening tag with no closing tag is dropped with
+ *  everything after it. Once no closing tag follows, none follows any later
+ *  opening tag either, so the closing tag is never searched for twice. */
+function dropElements(s: string, tag: string): string {
+  const open = new RegExp(`<${tag}\\b`, "gi");
+  const close = new RegExp(`<\\/${tag}\\s*>`, "gi");
+  let out = "";
+  let pos = 0;
+  let closeMayFollow = true;
+  for (;;) {
+    open.lastIndex = pos;
+    const o = open.exec(s);
+    if (!o) return out + s.slice(pos);
+    out += `${s.slice(pos, o.index)} `;
+    if (closeMayFollow) {
+      close.lastIndex = o.index;
+      const c = close.exec(s);
+      if (c) {
+        pos = c.index + c[0].length;
+        continue;
+      }
+      closeMayFollow = false;
+    }
+    const end = s.indexOf(">", o.index);
+    if (end < 0 || !(VOID_DROP.has(tag) || s[end - 1] === "/")) return out;
+    pos = end + 1;
+  }
 }
 
 export function htmlToMarkdown(html: string): { markdown: string; truncated: boolean } {
@@ -118,10 +161,13 @@ export function htmlToMarkdown(html: string): { markdown: string; truncated: boo
     if (marker) out.push(marker);
   };
 
-  const TOKEN = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>|([^<]+)|(<)/g;
+  // A tag with no closing ">" runs to the end of the input and is dropped with
+  // everything after it; matching it as text one "<" at a time was quadratic.
+  const TOKEN = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)(>|$)|([^<]+)|(<)/g;
   for (const m of s.matchAll(TOKEN)) {
-    if (m[4] !== undefined || m[5] !== undefined) {
-      const raw = decodeEntities(m[4] ?? "<");
+    if (m[2] !== undefined && m[4] === "") break;
+    if (m[5] !== undefined || m[6] !== undefined) {
+      const raw = decodeEntities(m[5] ?? "<");
       inline += escapeText(raw);
       continue;
     }
@@ -200,7 +246,7 @@ export function htmlToMarkdown(html: string): { markdown: string; truncated: boo
     } else if (tag === "a") {
       if (closing) {
         const href = links.pop();
-        inline += href ? ` (${href}) ` : " ";
+        inline += href ? ` (${markdownHref(href)}) ` : " ";
       } else links.push(safeLink(attr(attrs, "href")));
     } else if (tag === "pre") {
       if (closing) {
