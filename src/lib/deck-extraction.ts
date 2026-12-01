@@ -19,6 +19,7 @@ import {
   readDeck,
   reviewItems,
   suggestMapping,
+  earlierMappingsFrom,
   type CurrentValues,
   type DeckContent,
   type DeckExportResult,
@@ -310,6 +311,13 @@ export async function createDeckExtraction(actor: Actor, input: { file: unknown;
       status: 409,
     };
 
+  // An admin's mapping choices in earlier uploads of this plan carry over to the same charters.
+  const earlierRows = await prisma.deckExtraction.findMany({
+    where: { planCode: stored.plan.planCode, status: { not: "DISCARDED" } },
+    orderBy: { createdAt: "desc" },
+    take: 10,
+    select: { content: true, mapping: true },
+  });
   const contentHash = createHash("sha256").update(bytes).digest("hex");
   const fileName = file.name.slice(0, 200);
   const id = crypto.randomUUID();
@@ -326,7 +334,7 @@ export async function createDeckExtraction(actor: Actor, input: { file: unknown;
       parser: deck.parser,
       planCode: stored.plan.planCode,
       content: deck as unknown as Prisma.InputJsonValue,
-      mapping: suggestMapping(deck, stored.plan) as Prisma.InputJsonValue,
+      mapping: suggestMapping(deck, stored.plan, earlierMappingsFrom(earlierRows)) as Prisma.InputJsonValue,
       createdById: actor.id,
       createdBy: actor.name,
     },

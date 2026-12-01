@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Slide, SlideShape } from "./pptx";
-import { buildDecisionsFrom, buildDeckExport, deckLabels, matchArea, onlyApproved, readDeck, readStatus, suggestMapping, type StoredPlan } from "./deck-charters";
+import { buildDecisionsFrom, buildDeckExport, deckLabels, earlierMappingsFrom, matchArea, onlyApproved, readDeck, readStatus, suggestMapping, type StoredPlan } from "./deck-charters";
 import type { ImportPlan } from "./charter-import-plan";
 
 // Synthetic slides in the post-board template's layout. No business figures.
@@ -138,6 +138,22 @@ describe("reading the deck", () => {
 
   it("suggests a stored SI by name within the pillar, and new otherwise", () => {
     expect(suggestMapping(deck, plan)).toEqual({ 4: "FY27-SI-003", 5: "new" });
+  });
+
+  it("keeps an admin's earlier mapping for the same charter on re-upload, over the name match", () => {
+    const named = deck.charters.find((c) => c.slide === 5)!;
+    const earlier = earlierMappingsFrom([{ content: { charters: [{ slide: 9, section: named.section, name: named.name }] }, mapping: { 9: "FY27-SI-004" } }]);
+    expect(earlier).toEqual([{ section: named.section, name: named.name, code: "FY27-SI-004" }]);
+    expect(suggestMapping(deck, plan, earlier)).toEqual({ 4: "FY27-SI-003", 5: "FY27-SI-004" });
+    // The earlier choice also outranks a name match that would take the same SI.
+    const top = deck.charters.find((c) => c.slide === 4)!;
+    expect(suggestMapping(deck, plan, [{ section: named.section, name: named.name, code: "FY27-SI-003" }])).toEqual({ 4: "new", 5: "FY27-SI-003" });
+    // A retired SI, one in another pillar, an unknown code, or "new" is not carried over.
+    const retired = { ...plan, sis: plan.sis.map((s) => (s.code === "FY27-SI-004" ? { ...s, retiredAt: new Date("2026-11-01") } : s)) };
+    expect(suggestMapping(deck, retired, earlier)).toEqual({ 4: "FY27-SI-003", 5: "new" });
+    expect(suggestMapping(deck, plan, [{ section: "Somewhere else entirely", name: named.name, code: "FY27-SI-004" }])).toEqual({ 4: "FY27-SI-003", 5: "new" });
+    expect(suggestMapping(deck, plan, [{ section: top.section, name: top.name, code: "FY27-SI-999" }])).toEqual({ 4: "FY27-SI-003", 5: "new" });
+    expect(earlierMappingsFrom([{ content: { charters: [{ slide: 4, section: top.section, name: top.name }] }, mapping: { 4: "new" } }, { content: null, mapping: null }])).toEqual([]);
   });
 
   it("builds the export: pillar values on the area, new codes after the highest, missing SIs retired unless kept", () => {

@@ -318,11 +318,51 @@ export function matchArea(name: string, areas: readonly StoredArea[]): StoredAre
 export const NEW_SI = "new";
 export type DeckMapping = Record<string, string>; // charter slide → stored SI code, or "new"
 
-/** One-to-one best name matches within each pillar; the rest are new. */
-export function suggestMapping(deck: DeckContent, plan: StoredPlan): DeckMapping {
+/** An admin's earlier choice for a charter in an earlier upload: the charter's pillar and name, and the stored SI it was mapped to. */
+export type EarlierMapping = { section: string; name: string; code: string };
+
+const charterKey = (section: string, name: string) => `${[...words(section)].sort().join(" ")}|${[...words(name)].sort().join(" ")}`;
+
+/** Earlier choices from stored extractions (newest first): each charter's mapped SI code, skipping "new". */
+export function earlierMappingsFrom(rows: readonly { content: unknown; mapping: unknown }[]): EarlierMapping[] {
+  const out: EarlierMapping[] = [];
+  for (const row of rows) {
+    const charters = (row.content as { charters?: unknown } | null)?.charters;
+    const mapping = row.mapping as Record<string, unknown> | null;
+    if (!Array.isArray(charters) || !mapping || typeof mapping !== "object") continue;
+    for (const c of charters as { slide?: unknown; section?: unknown; name?: unknown }[]) {
+      const code = mapping[String(c.slide)];
+      if (typeof code !== "string" || code === NEW_SI || typeof c.section !== "string" || typeof c.name !== "string") continue;
+      out.push({ section: c.section, name: c.name, code });
+    }
+  }
+  return out;
+}
+
+/**
+ * One-to-one best name matches within each pillar; the rest are new.
+ * An admin's earlier choice for the same charter (same pillar and name, newest
+ * upload first) wins over the name match, while that SI is still active in the
+ * same pillar and not already taken.
+ */
+export function suggestMapping(deck: DeckContent, plan: StoredPlan, earlier: readonly EarlierMapping[] = []): DeckMapping {
   const mapping: DeckMapping = {};
   const candidates: { slide: number; code: string; score: number }[] = [];
+  const remembered = new Map<string, string>();
+  for (const e of earlier) if (!remembered.has(charterKey(e.section, e.name))) remembered.set(charterKey(e.section, e.name), e.code);
+  const usedSlides = new Set<number>();
+  const usedCodes = new Set<string>();
   for (const c of deck.charters) {
+    const code = remembered.get(charterKey(c.section, c.name));
+    const area = matchArea(c.section, plan.areas);
+    const si = code ? plan.sis.find((s) => s.code === code) : undefined;
+    if (!si || si.retiredAt || !area || si.areaCode !== area.code || usedCodes.has(si.code)) continue;
+    mapping[c.slide] = si.code;
+    usedSlides.add(c.slide);
+    usedCodes.add(si.code);
+  }
+  for (const c of deck.charters) {
+    if (usedSlides.has(c.slide)) continue;
     mapping[c.slide] = NEW_SI;
     const area = matchArea(c.section, plan.areas);
     for (const si of plan.sis) {
@@ -340,8 +380,6 @@ export function suggestMapping(deck: DeckContent, plan: StoredPlan): DeckMapping
     const scores = candidates.filter((x) => x.slide === c.slide).map((x) => x.score).sort((a, b) => b - a);
     if (scores.length > 1 && scores[0] - scores[1] < 1e-9) tied.add(c.slide);
   }
-  const usedSlides = new Set<number>();
-  const usedCodes = new Set<string>();
   for (const cand of candidates.sort((a, b) => b.score - a.score)) {
     if (tied.has(cand.slide)) continue;
     if (usedSlides.has(cand.slide) || usedCodes.has(cand.code)) continue;
