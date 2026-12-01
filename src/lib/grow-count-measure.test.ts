@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GROW_METRIC_KEY, planGrowCount, type GrowState } from "./grow-count-measure";
+import { GROW_METRIC_KEY, growRevertDrift, planGrowCount, type GrowState } from "./grow-count-measure";
 import { metricKind } from "./review-format";
 
 const percent: GrowState = { id: "k1", metricKey: GROW_METRIC_KEY, unit: "percent", displayFormat: "percent", mapping: { id: "m1", displayFormat: "percent" } };
@@ -31,5 +31,22 @@ describe("planGrowCount", () => {
     expect(planGrowCount({ ...percent, metricKey: "FY27:M&A" }).state).toBe("missing");
     expect(planGrowCount({ ...percent, unit: "currency" })).toMatchObject({ state: "drifted", writes: [] });
     expect(planGrowCount({ ...percent, mapping: { id: "m1", displayFormat: "currency" } })).toMatchObject({ state: "drifted", writes: [] });
+  });
+});
+
+describe("growRevertDrift", () => {
+  const writes = planGrowCount(percent).writes;
+  const applied: GrowState = { ...percent, unit: "units", displayFormat: "number", mapping: { id: "m1", displayFormat: "number" } };
+
+  it("allows a revert only while every record holds what the correction wrote", () => {
+    expect(growRevertDrift(applied, writes)).toEqual([]);
+  });
+
+  it("refuses when a record was edited since, moved, or is gone", () => {
+    expect(growRevertDrift({ ...applied, displayFormat: "percent" }, writes)).toHaveLength(1);
+    expect(growRevertDrift({ ...applied, mapping: { id: "m1", displayFormat: "currency" } }, writes)).toHaveLength(1);
+    expect(growRevertDrift({ ...applied, mapping: null }, writes)).toHaveLength(1);
+    expect(growRevertDrift({ ...applied, id: "other" }, writes)).toHaveLength(1);
+    expect(growRevertDrift(null, writes)).toEqual([`${GROW_METRIC_KEY} is missing.`]);
   });
 });

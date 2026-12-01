@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireApp } from "@/lib/session";
+import { canEdit } from "@/lib/roles";
 import { audit } from "@/lib/audit";
 import { contentDisposition, getAttachment } from "@/lib/storage";
 
@@ -7,6 +8,7 @@ import { contentDisposition, getAttachment } from "@/lib/storage";
 // review-sources/…). Always a download with nosniff, never shown inline.
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireApp("initiatives");
+  if (!canEdit(session.user.role)) return new Response("Forbidden", { status: 403 });
   const { id } = await params;
   const row = await prisma.reviewSourceFile.findUnique({ where: { id }, select: { id: true, storageKey: true, filename: true, contentType: true } });
   if (!row) return new Response("Not found", { status: 404 });

@@ -11,6 +11,10 @@
 export const HTML_MARKDOWN_LIMITS = { inputBytes: 25 * 1024 * 1024, outputChars: 2 * 1024 * 1024 } as const;
 
 const DROP = ["script", "style", "template", "noscript", "iframe", "object", "embed", "svg", "math", "canvas", "form", "select", "textarea", "button", "head", "title"];
+/** DROP elements that never have a closing tag. */
+const VOID_DROP = new Set(["embed"]);
+/** DROP elements whose content is raw text: with no closing tag they run to the end of the input. */
+const RAW_TEXT_DROP = new Set(["script", "style", "textarea", "title", "iframe", "noscript"]);
 const BLOCK = new Set(["p", "div", "section", "article", "header", "footer", "main", "aside", "nav", "figure", "figcaption", "blockquote", "address", "details", "summary", "dl", "dt", "dd", "hr", "pre"]);
 
 const NAMED: Record<string, string> = {
@@ -53,6 +57,12 @@ function safeLink(href: string | null): string | null {
   }
 }
 
+/** A URL percent-encoded where Markdown would read it as syntax: an unescaped
+ *  "(", ")", "[" or "]" could close the "(…)" around it or start a link. */
+function markdownHref(href: string): string {
+  return href.replace(/[()[\]]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 type Cell = string[];
 type Table = { rows: Cell[][]; row: Cell[] | null; cell: Cell | null };
 
@@ -74,17 +84,64 @@ export function htmlTitle(html: string): string | null {
 
 /** Comments, CDATA, doctypes/processing instructions and the DROP elements
  *  removed, repeated until nothing changes: one pass can join the pieces of a
- *  nested construct ("<!<!-- x -->-- y -->", "<scr<script></script>ipt>")
- *  into a new one. An unterminated comment or CDATA runs to the end of the
- *  input, as the HTML spec reads it. */
+ *  nested construct ("<!<!-- x -->-- y -->") into a new one. An unterminated
+ *  comment, CDATA, doctype or processing instruction runs to the end of the
+ *  input, as the HTML spec reads it.
+ *
+ *  Each pass is linear, and real documents settle in one or two. Nesting can
+ *  need one pass per level ("<".repeat(n) + "<!---->" + "!---->".repeat(n)),
+ *  so passes are capped; after the cap, every "<" that could still open a
+ *  comment, CDATA, doctype, processing instruction or DROP tag is replaced by a
+ *  space. A single character cannot be rejoined into markup, so the result is
+ *  fully stripped, and the whole strip stays linear in the input. */
 function stripUntilStable(html: string): string {
   let s = html;
-  for (let prev = ""; prev !== s; ) {
+  for (let pass = 0, prev = ""; prev !== s; pass++) {
+    if (pass === MAX_STRIP_PASSES) return s.replace(LEFTOVER_OPENER, " ");
     prev = s;
-    s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").replace(/<![^>]*>|<\?[^>]*>/g, "");
-    for (const tag of DROP) s = s.replace(new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}\\s*>`, "gi"), " ").replace(new RegExp(`<${tag}\\b[^>]*\\/?>`, "gi"), " ");
+    s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").replace(/<![^>]*(?:>|$)|<\?[^>]*(?:>|$)/g, "");
+    for (const tag of DROP) s = dropElements(s, tag);
   }
   return s;
+}
+
+const MAX_STRIP_PASSES = 8;
+const LEFTOVER_OPENER = new RegExp(`<(?=[!?]|\\/?(?:${DROP.join("|")})\\b)`, "gi");
+
+/** Every `tag` element removed (replaced by a space), in one linear pass.
+ *  - A void or self-closing opening tag (`<embed>`, `<svg/>`) is dropped alone.
+ *  - Any other opening tag is dropped with everything up to its closing tag.
+ *  - With no closing tag after it, a raw-text element (`<script>`, `<style>`,
+ *    `<textarea>`, `<title>`…) runs to the end of the input, as a browser reads
+ *    it; any other (`<head>`, whose closing tag is optional, `<form>`,
+ *    `<select>`…) drops only its opening tag and the rest is read on.
+ *  Once no closing tag follows, none follows any later opening tag either, so
+ *  the closing tag is never searched for twice. */
+function dropElements(s: string, tag: string): string {
+  const open = new RegExp(`<${tag}\\b`, "gi");
+  const close = new RegExp(`<\\/${tag}\\s*>`, "gi");
+  let out = "";
+  let pos = 0;
+  let closeMayFollow = true;
+  for (;;) {
+    open.lastIndex = pos;
+    const o = open.exec(s);
+    if (!o) return out + s.slice(pos);
+    out += `${s.slice(pos, o.index)} `;
+    const end = s.indexOf(">", o.index);
+    if (end < 0) return out;
+    if (!VOID_DROP.has(tag) && s[end - 1] !== "/" && closeMayFollow) {
+      close.lastIndex = end + 1;
+      const c = close.exec(s);
+      if (c) {
+        pos = c.index + c[0].length;
+        continue;
+      }
+      closeMayFollow = false;
+    }
+    if (!VOID_DROP.has(tag) && s[end - 1] !== "/" && RAW_TEXT_DROP.has(tag)) return out;
+    pos = end + 1;
+  }
 }
 
 export function htmlToMarkdown(html: string): { markdown: string; truncated: boolean } {
@@ -118,10 +175,13 @@ export function htmlToMarkdown(html: string): { markdown: string; truncated: boo
     if (marker) out.push(marker);
   };
 
-  const TOKEN = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>|([^<]+)|(<)/g;
+  // A tag with no closing ">" runs to the end of the input and is dropped with
+  // everything after it; matching it as text one "<" at a time was quadratic.
+  const TOKEN = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)(>|$)|([^<]+)|(<)/g;
   for (const m of s.matchAll(TOKEN)) {
-    if (m[4] !== undefined || m[5] !== undefined) {
-      const raw = decodeEntities(m[4] ?? "<");
+    if (m[2] !== undefined && m[4] === "") break;
+    if (m[5] !== undefined || m[6] !== undefined) {
+      const raw = decodeEntities(m[5] ?? "<");
       inline += escapeText(raw);
       continue;
     }
@@ -200,7 +260,7 @@ export function htmlToMarkdown(html: string): { markdown: string; truncated: boo
     } else if (tag === "a") {
       if (closing) {
         const href = links.pop();
-        inline += href ? ` (${href}) ` : " ";
+        inline += href ? ` (${markdownHref(href)}) ` : " ";
       } else links.push(safeLink(attr(attrs, "href")));
     } else if (tag === "pre") {
       if (closing) {

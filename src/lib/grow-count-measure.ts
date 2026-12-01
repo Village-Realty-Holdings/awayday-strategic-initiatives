@@ -61,3 +61,23 @@ export function planGrowCount(row: GrowState | null): GrowPlan {
   }
   return { state: writes.length ? "ready" : "already-applied", writes, found };
 }
+
+/**
+ * Why a snapshot's writes cannot be reverted, or an empty list when every
+ * written record still holds exactly what the correction wrote. A revert puts
+ * the old values back only then: an edit made since is never overwritten.
+ */
+export function growRevertDrift(row: GrowState | null, writes: readonly GrowWrite[]): string[] {
+  if (!row || row.metricKey !== GROW_METRIC_KEY) return [`${GROW_METRIC_KEY} is missing.`];
+  const drift: string[] = [];
+  for (const w of writes) {
+    if (w.kind === "definition") {
+      if (w.id !== row.id || row.unit !== w.after.unit || row.displayFormat !== w.after.displayFormat) {
+        drift.push(`definition ${w.id} holds unit=${row.unit ?? "∅"} displayFormat=${row.displayFormat ?? "∅"}, not what the correction wrote.`);
+      }
+    } else if (!row.mapping || w.id !== row.mapping.id || row.mapping.displayFormat !== w.after.displayFormat) {
+      drift.push(`mapping ${w.id} holds displayFormat=${row.mapping?.displayFormat ?? "none"}, not what the correction wrote.`);
+    }
+  }
+  return drift;
+}

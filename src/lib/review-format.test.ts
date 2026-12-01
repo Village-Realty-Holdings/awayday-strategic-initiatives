@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isPlanningFigure, parseTargetMarkers, parseTargetNumber, primaryGoalMarker, targetMarkerLabel } from "@/lib/review-format";
+import { isPlanningFigure, parseTargetMarkers, parseTargetNumber, primaryGoalMarker, ratingKind, targetMarkerLabel } from "@/lib/review-format";
 
 // Target prose is definition data, so these fixtures are illustrative labels and
 // numbers of the kind a KPI definition contains, not report figures.
@@ -172,5 +172,21 @@ describe("isPlanningFigure", () => {
     expect(isPlanningFigure(23, [null, undefined])).toBe(false);
     expect(isPlanningFigure(Number.NaN, [23])).toBe(false);
     expect(isPlanningFigure(23, [Number.NaN])).toBe(false);
+  });
+});
+
+describe("ratingKind", () => {
+  it("rates a plain-number measure in its own scale only when the mapping states a budget and a stretch", () => {
+    expect(ratingKind("number", { targetBudget: 4.65, targetStretch: 4.7 })).toBe("count");
+    expect(ratingKind("number", { targetBudget: 4.65, targetStretch: null })).toBe("number");
+    expect(ratingKind("number", { targetBudget: null, targetStretch: 4.7 })).toBe("number");
+    expect(ratingKind("number", null)).toBe("number");
+    expect(ratingKind("percent", { targetBudget: 23, targetStretch: 25 })).toBe("percent");
+  });
+
+  it("still refuses a percentage goal for a plain-number measure", () => {
+    const kind = ratingKind("number", { targetBudget: 4.65, targetStretch: 4.7 });
+    expect(primaryGoalMarker(parseTargetMarkers("2026 goal 75%"), kind)).toBeNull();
+    expect(primaryGoalMarker(parseTargetMarkers("2026 goal 4.65 · 4.70 stretch"), kind)).toMatchObject({ value: 4.65 });
   });
 });

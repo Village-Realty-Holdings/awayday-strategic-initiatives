@@ -913,7 +913,7 @@ export function ReviewView({
         >
           Sources
         </SectionTitle>
-        <BriefSources sources={period.reviewSources} notes={period.notes} />
+        <BriefSources sources={period.reviewSources} notes={period.notes} canDownload={canEdit} />
         <ul className="list-disc space-y-1.5 pl-4 text-xs text-ink-muted">
           {plan.sourceFileName && <li>{plan.sourceFileName} · pillars, targets, SIs and milestones</li>}
           {period.sources.map((s) => (

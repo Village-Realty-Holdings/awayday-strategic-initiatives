@@ -1,7 +1,8 @@
 import "dotenv/config";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import { FY27_TARGET_CORRECTIONS, describeTargetCorrection, planTargetCorrections, type CurrentValue, type TargetCorrection } from "../src/lib/fy27-target-corrections";
 
 // Prints — or, with --apply, writes — the FY27 targets from the board pre-read
@@ -26,8 +27,7 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 const args = process.argv.slice(2);
 const APPLY = args.includes("--apply");
 const REVERT = args.includes("--revert");
-const snapshotIndex = args.indexOf("--snapshot");
-const SNAPSHOT = snapshotIndex >= 0 ? args[snapshotIndex + 1] : ".fy27-targets-before.json";
+const SNAPSHOT = snapshotPath(args, ".fy27-targets-before.json");
 const PLAN_CODE = "FY27";
 
 type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
@@ -80,7 +80,13 @@ async function apply() {
     throw new Error("Refusing to apply: a record is missing or has changed.");
   }
   if (plan.changes.length === 0) return console.log("Nothing to do: every FY27 target already reads as reviewed.");
-  await prisma.$transaction(
+  refuseExistingSnapshot(SNAPSHOT);
+  const body: Snapshot = {
+    version: 1,
+    capturedAt: new Date().toISOString(),
+    changes: plan.changes.map(({ correction: c, id }) => ({ entity: c.entity, id, key: c.key, field: c.field, before: c.from, after: c.to })),
+  };
+  await setAsideIfUncommitted(SNAPSHOT, () => prisma.$transaction(
     async (tx: Tx) => {
       const recheck = planTargetCorrections(await loadCurrent(tx));
       if (blocking(recheck).length || recheck.changes.length !== plan.changes.length) throw new Error("Refusing to write: a record changed while the correction was being applied.");
@@ -90,15 +96,11 @@ async function apply() {
           data: { userId: null, action: "UPDATE", entity: c.entity, entityId: id, before: { [c.field]: c.from }, after: { [c.field]: c.to, key: c.key, source: "fy27-targets-board-pre-read" } },
         });
       }
+      // Written before the commit: a failed write rolls the change back.
+      await writeNewSnapshot(SNAPSHOT, body);
     },
-    { isolationLevel: "Serializable" },
-  );
-  const body: Snapshot = {
-    version: 1,
-    capturedAt: new Date().toISOString(),
-    changes: plan.changes.map(({ correction: c, id }) => ({ entity: c.entity, id, key: c.key, field: c.field, before: c.from, after: c.to })),
-  };
-  await writeFile(SNAPSHOT, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+    SCRIPT_TRANSACTION,
+  ));
   console.log(`\nWrote ${plan.changes.length} FY27 target change(s). Snapshot: ${SNAPSHOT}`);
 }
 
@@ -117,7 +119,7 @@ async function revert() {
         await tx.auditLog.create({ data: { userId: null, action: "UPDATE", entity: c.entity, entityId: c.id, before: { [c.field]: c.after }, after: { [c.field]: c.before, key: c.key, reverted: true } } });
       }
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
   console.log(`\nReverted ${body.changes.length} FY27 target change(s) from ${SNAPSHOT}.`);
 }

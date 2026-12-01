@@ -45,6 +45,45 @@ describe("HTML → Markdown for submitted sources", () => {
     expect(markdown).not.toMatch(/javascript|data:/);
   });
 
+  it("percent-encodes brackets and parentheses in a link, so it cannot break out of its (…)", () => {
+    const { markdown } = htmlToMarkdown(`<a href="https://x.example/a_(b)/[c]?d=(e)">pack</a>`);
+    expect(markdown).toBe("pack (https://x.example/a_%28b%29/%5Bc%5D?d=%28e%29)");
+  });
+
+  it("drops an unmatched raw-text or unterminated tag and everything after it, in linear time", () => {
+    expect(htmlToMarkdown(`<p>Shown</p><style>.x{} <p>hidden</p>`).markdown).toBe("Shown");
+    expect(htmlToMarkdown(`<p>Shown</p><p>also</p><! never closed hidden`).markdown).toBe("Shown\n\nalso");
+    expect(htmlToMarkdown(`<p>Shown</p><p class="x hidden`).markdown).toBe("Shown");
+    // A void or self-closing dropped element has no closing tag and drops only itself.
+    expect(htmlToMarkdown(`<p>a</p><embed src="x"><p>b</p><svg/><p>c</p>`).markdown).toBe("a\n\nb\n\nc");
+    // …even when a stray closing tag follows later: the text between is kept.
+    expect(htmlToMarkdown(`<svg/>visible</svg><p>kept</p>`).markdown).toBe("visible\n\nkept");
+    expect(htmlToMarkdown(`<embed>visible</embed><p>kept</p>`).markdown).toBe("visible\n\nkept");
+    // </head> is optional and <form> may never close: only the opening tag goes.
+    expect(htmlToMarkdown(`<html><head><title>T</title><body><h1>Report</h1><p>Hello</p>`).markdown).toBe("# Report\n\nHello");
+    expect(htmlToMarkdown(`<p data-x='<form'>Kept?</p><p>More</p>`).markdown).toBe("More");
+    expect(htmlToMarkdown(`<form><p>In a form</p><select><option>x`).markdown).toBe("In a form\n\nx");
+    // Each of these took about a second or more when every unmatched opening tag
+    // searched on to the end of the input; linear, they take a few milliseconds.
+    for (const html of ["<style>".repeat(40000), "<!".repeat(40000), "<?".repeat(40000), "<a ".repeat(40000), "<embed>".repeat(40000), "<svg/>".repeat(40000), "<svg>".repeat(40000), "<head>".repeat(40000), "<form x>".repeat(40000)]) {
+      const start = performance.now();
+      htmlToMarkdown(html);
+      expect(performance.now() - start).toBeLessThan(250);
+    }
+  });
+
+  it("strips deeply nested comments in linear time and leaves no markup", () => {
+    const nest = (n: number) => "<".repeat(n) + "<!---->" + "!---->".repeat(n);
+    // Shallow nesting is stripped exactly, as before.
+    expect(htmlToMarkdown(`<p>a</p>${nest(3)}<p>b</p>`).markdown).toBe("a\n\nb");
+    for (const n of [14_000, 56_000]) {
+      const start = performance.now();
+      const { markdown } = htmlToMarkdown(nest(n));
+      expect(performance.now() - start).toBeLessThan(250);
+      expect(markdown).not.toMatch(/(^|[^\\])<[!?]/);
+    }
+  });
+
   it("decodes numeric and named entities; unknown ones stay as written", () => {
     expect(decodeEntities("&minus;$1.2M &middot; &#8722; &#x2014; &bogus; &#xD800;")).toBe("−$1.2M · − — &bogus; ");
   });

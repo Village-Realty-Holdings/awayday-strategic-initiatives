@@ -5,10 +5,10 @@ import { prisma } from "@/lib/prisma";
 import { getActivePlan } from "@/lib/active-plan";
 import { retiredWithinReview, reviewPeriodInitiativeWhere } from "@/lib/retirement";
 import { PUBLICATION_APPROVED } from "@/lib/kpi";
-import { deriveMeasure, formatDerivedMeasure, mappingInputKeys, mappingRag, measureOrigin, parseMeasureNumber, statusGap } from "@/lib/kpi-measure-mapping";
+import { deriveMeasure, formatDerivedMeasure, mappingInputKeys, mappingRag, measureOrigin, parseMeasureNumber, plainNumberRag, PLAIN_NUMBER_STATUS_RULE, statusGap } from "@/lib/kpi-measure-mapping";
 import { ambiguousMeasureNames, selectPrimaryMeasure } from "@/lib/primary-measure";
 import { MANUAL_SOURCE_CATEGORY, measureValue, type KpiRow } from "@/lib/review-kpi";
-import { goalQuantityFor, isPlanningFigure, metricKind, pairedBasisName, pairedCounterpartNames, parseTargetMarkers, primaryGoalMarker, quantityOfKind, sameQuantity } from "@/lib/review-format";
+import { goalQuantityFor, isPlanningFigure, metricKind, pairedBasisName, pairedCounterpartNames, parseTargetMarkers, primaryGoalMarker, quantityOfKind, ratingKind, sameQuantity } from "@/lib/review-format";
 import {
   FINANCIALS_SCOPE,
   READING_SCOPE,
@@ -419,7 +419,12 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
         // is written in the measure's own quantity; otherwise NO status is
         // claimed. A goal labelled FY27, or one in a different quantity, is never
         // substituted — not even as a fallback.
-        const measureKind = metricKind({ name: kpi?.name ?? a.kpiName ?? a.name, displayFormat: mapping?.displayFormat || kpi?.displayFormat || null, unit: kpi?.unit || null });
+        // A plain-number measure with its own FY27 budget and stretch is rated in
+        // that scale, as a percentage measure is rated in percent.
+        const statedKind = metricKind({ name: kpi?.name ?? a.kpiName ?? a.name, displayFormat: mapping?.displayFormat || kpi?.displayFormat || null, unit: kpi?.unit || null });
+        const measureKind = ratingKind(statedKind, mapping);
+        // Such a measure is banded by its budget and stretch, not by 10%.
+        const banded = measureKind !== statedKind;
         // The measure's quantity is stated explicitly (display format first, the
         // name only as a fallback). A bare "number" states none, and then the
         // quantity is unknown: no goal can be shown to be comparable with it.
@@ -458,7 +463,11 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
                 : measuredIn === "unknown"
                   ? "goal-quantity-unknown"
                   : "goal-not-comparable";
-        const calculatedRag = mapping ? mappingRag(numericValue, mapping, quality, reference, measuredIn) : "GREY";
+        const calculatedRag = mapping
+          ? banded
+            ? plainNumberRag(numericValue, mapping, quality, reference, measuredIn)
+            : mappingRag(numericValue, mapping, quality, reference, measuredIn)
+          : "GREY";
         // Only pillars can have a status set by hand. The stored value may carry
         // the reviewer's own wording after the status word ("Ahead · CAC off
         // track"); the status word picks the colour and the wording is shown as
@@ -482,6 +491,7 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
               mapping,
               reference,
               gap,
+              statusRule: banded ? PLAIN_NUMBER_STATUS_RULE : undefined,
               rows: inputRows,
               names: inputNames,
               period,

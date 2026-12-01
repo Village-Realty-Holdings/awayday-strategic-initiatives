@@ -1,7 +1,8 @@
 import "dotenv/config";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath as snapshotFile, writeNewSnapshot } from "./script-snapshot";
 import {
   blockingDrift,
   describeChange,
@@ -89,8 +90,9 @@ async function apply(prisma: PrismaClient, set: string, corrections: readonly Co
     throw new Error("Refusing to apply: a record is missing or has changed.");
   }
   if (plan.changes.length === 0) return console.log(`Nothing to do: every ${set} correction is already in place.`);
+  refuseExistingSnapshot(snapshotPath);
   const changes: SnapshotChange[] = [];
-  await prisma.$transaction(
+  await setAsideIfUncommitted(snapshotPath, () => prisma.$transaction(
     async (tx: Tx) => {
       const state = await loadState(tx);
       const recheck = planCorrections(state, corrections);
@@ -106,11 +108,12 @@ async function apply(prisma: PrismaClient, set: string, corrections: readonly Co
           changes.push({ kind: "mapping", entity: "KpiMeasureMapping", id: created.id, key: c.key, definitionId: id, before: null, after: { ...c.to, active: true } });
         }
       }
+      // Written before the commit (the created mapping ids are known only here): a failed write rolls the change back.
+      const body: Snapshot = { version: 1, set, capturedAt: new Date().toISOString(), changes };
+      await writeNewSnapshot(snapshotPath, body);
     },
-    { isolationLevel: "Serializable" },
-  );
-  const body: Snapshot = { version: 1, set, capturedAt: new Date().toISOString(), changes };
-  await writeFile(snapshotPath, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+    SCRIPT_TRANSACTION,
+  ));
   console.log(`\nWrote ${changes.length} ${set} change(s). Snapshot: ${snapshotPath}`);
 }
 
@@ -139,7 +142,7 @@ async function revert(prisma: PrismaClient, set: string, snapshotPath: string) {
         }
       }
     },
-    { isolationLevel: "Serializable" },
+    SCRIPT_TRANSACTION,
   );
   console.log(`\nReverted ${body.changes.length} ${set} change(s) from ${snapshotPath}.`);
 }
@@ -150,9 +153,7 @@ export function runCorrections(set: string, corrections: readonly Correction[], 
   if (!connectionString) throw new Error("Set DATABASE_URL to the target Postgres connection string.");
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
   const args = process.argv.slice(2);
-  const snapshotIndex = args.indexOf("--snapshot");
-  const snapshot = snapshotIndex >= 0 ? args[snapshotIndex + 1] : defaultSnapshot;
-  if (!snapshot) throw new Error("--snapshot needs a file name.");
+  const snapshot = snapshotFile(args, defaultSnapshot);
   const run = args.includes("--revert")
     ? revert(prisma, set, snapshot)
     : args.includes("--apply")

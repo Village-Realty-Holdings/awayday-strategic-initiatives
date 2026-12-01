@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deriveMeasure, formatDerivedMeasure, mappingRag, measureOrigin, missingMeasureInputs, parseMeasureNumber, ragAgainstTarget, statusGap, type MeasureMapping, type MeasureOriginInput } from "./kpi-measure-mapping";
+import { deriveMeasure, formatDerivedMeasure, mappingRag, measureOrigin, missingMeasureInputs, parseMeasureNumber, plainNumberBand, plainNumberRag, ragAgainstTarget, statusGap, type MeasureMapping, type MeasureOriginInput } from "./kpi-measure-mapping";
 import type { KpiRow } from "./review-kpi";
 
 const PERIOD = "2026-09";
@@ -321,5 +321,43 @@ describe("measureOrigin", () => {
     expect(origin.calculated.note).toContain("TRevPAR: YTD Actual");
     expect(origin.status.difference).toBeNull();
     expect(origin.status.gap).toBe("no-value");
+  });
+});
+
+describe("plain-number bands from the FY27 budget and stretch", () => {
+  const guest = { higherIsBetter: true, timeBasis: "YTD", displayFormat: "number", targetBudget: 4.65, targetStretch: 4.7 } as const;
+  const goal = { value: 4.65, label: "2026 goal", quantity: "count" as const };
+
+  it("bands Guest absolutely: 4.70+ ahead, 4.65 on track, 4.60–4.64 at risk, under 4.60 off track", () => {
+    const band = (v: number) => plainNumberBand(v, 4.65, 4.7, true);
+    expect([4.75, 4.7, 4.69, 4.65, 4.64, 4.6, 4.59, 4.2].map(band)).toEqual(["ahead", "ahead", "on_track", "on_track", "at_risk", "at_risk", "off_track", "off_track"]);
+  });
+
+  it("mirrors the bands for lower-is-better", () => {
+    const band = (v: number) => plainNumberBand(v, 10, 8, false);
+    expect([7, 8, 9, 10, 11, 12, 12.5].map(band)).toEqual(["ahead", "ahead", "on_track", "on_track", "at_risk", "at_risk", "off_track"]);
+  });
+
+  it("draws no band without a direction, both figures, or a stretch beyond the budget", () => {
+    expect(plainNumberBand(4.65, 4.65, 4.7, null)).toBeNull();
+    expect(plainNumberBand(4.65, null, 4.7, true)).toBeNull();
+    expect(plainNumberBand(4.65, 4.65, undefined, true)).toBeNull();
+    expect(plainNumberBand(4.65, 4.7, 4.65, true)).toBeNull();
+    expect(plainNumberBand(null, 4.65, 4.7, true)).toBeNull();
+  });
+
+  it("rates Guest's YTD 4.65 on track and 4.20 behind, where the 10% band called both on track", () => {
+    expect(plainNumberRag(4.65, guest, "VALID", goal, "count")).toBe("AMBER");
+    expect(plainNumberRag(4.64, guest, "VALID", goal, "count")).toBe("RED");
+    expect(plainNumberRag(4.2, guest, "VALID", goal, "count")).toBe("RED");
+    expect(mappingRag(4.2, guest, "VALID", goal, "count")).toBe("AMBER");
+    expect(plainNumberRag(4.72, guest, "VALID", goal, "count")).toBe("GREEN");
+  });
+
+  it("keeps mappingRag's gates: no goal, no stretch, or a stale value", () => {
+    expect(plainNumberRag(4.65, guest, "VALID", null, "count")).toBe("GREY");
+    expect(plainNumberRag(4.65, { ...guest, targetStretch: null }, "VALID", goal, "count")).toBe("GREY");
+    expect(plainNumberRag(4.65, guest, "STALE", goal, "count")).toBe("AMBER");
+    expect(plainNumberRag(4.65, guest, "UNAVAILABLE", goal, "count")).toBe("GREY");
   });
 });
