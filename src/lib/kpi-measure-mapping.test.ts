@@ -259,6 +259,14 @@ describe("measureOrigin", () => {
     expect(origin.status.basis).toContain("2026 goal");
   });
 
+  it("explains a banded status against the FY27 budget and stretch, not the 2026 goal", () => {
+    const basis = measureOrigin({ ...base, banded: true }).status.basis;
+    expect(basis).toContain("Compared with the FY27 budget $26.0M and stretch $47.0M.");
+    expect(basis).toContain("Ahead at or beyond the stretch");
+    expect(basis).not.toContain("2026 goal");
+    expect(measureOrigin({ ...base, banded: true, mapping: mapping({ calculation: "DIRECT", displayFormat: "currency", targetBudget: 26_000_000 }) }).status.basis).toContain("Compared with the FY27 budget and stretch.");
+  });
+
   it("reports the FY27 budget and stretch as context, never as the yardstick", () => {
     expect(measureOrigin(base).status.context).toBe("FY27 budget $26.0M · stretch $47.0M");
   });
