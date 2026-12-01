@@ -750,7 +750,88 @@ export type ScorecardRow = {
    */
   approvedLabel?: string | null;
   metricName: string | null;
+  /**
+   * The row's figures by period, for the report layout's metric table. Every
+   * cell comes from the same population as `value`, so a table row never mixes
+   * the reported figure with the ex-OTA budget. Absent on expected-only rows.
+   */
+  columns?: ScorecardColumns;
 };
+
+/** One metric's month, year-to-date and trailing figures, with the goals its target text states. */
+export type ScorecardColumns = {
+  /** The month's figure: the MONTHLY row, or the POINT_IN_TIME row for a stock measure. */
+  month: ComparisonCell;
+  monthBudget: ComparisonCell;
+  monthPriorYear: ComparisonCell;
+  ytd: ComparisonCell;
+  ytdBudget: ComparisonCell;
+  ytdPriorYear: ComparisonCell;
+  /** Trailing-twelve-month figure (LTM time basis). */
+  ltm: ComparisonCell;
+} & TargetColumns;
+
+export type TargetColumns = {
+  /** Target text segments labelled 2026, without the "2026 goal" lead the column header already says. */
+  goal2026: string | null;
+  /** Target text segments labelled FY27 (and the stretch that follows them), without the "FY27" lead. */
+  fy27: string | null;
+  /** Target text that names neither year, kept as written rather than assigned to one. */
+  otherTarget: string | null;
+};
+
+/**
+ * Splits a definition's free-text target into the report layout's goal columns.
+ * Only what the text itself labels is assigned: a segment naming 2026 is the
+ * 2026 goal, a segment naming FY27 (and an unlabelled segment straight after it,
+ * such as "$47M stretch") is FY27, and anything else stays as written in
+ * `otherTarget` instead of being guessed into a year.
+ */
+export function splitTargetColumns(target: string | null | undefined): TargetColumns {
+  const goal: string[] = [];
+  const fy27: string[] = [];
+  const other: string[] = [];
+  let afterFy27 = false;
+  for (const raw of (target ?? "").split(/\s+·\s+|;\s+/)) {
+    const segment = raw.trim();
+    if (!segment) continue;
+    if (/\bfy\s*-?27\b/i.test(segment)) {
+      fy27.push(segment.replace(/^fy\s*-?27\b[\s:]*/i, ""));
+      afterFy27 = true;
+    } else if (/\b2026\b/.test(segment)) {
+      goal.push(segment.replace(/^2026\s+goal\b[\s:]*/i, ""));
+      afterFy27 = false;
+    } else if (afterFy27) {
+      fy27.push(segment);
+    } else {
+      other.push(segment);
+    }
+  }
+  const join = (parts: string[]) => (parts.length > 0 ? parts.join(" · ") : null);
+  return { goal2026: join(goal), fy27: join(fy27), otherTarget: join(other) };
+}
+
+type ColumnTimeBasis = "MONTHLY" | "POINT_IN_TIME" | "YTD" | "LTM";
+
+/** The row for one time and comparison basis inside a population that is already fixed. */
+function columnRow(rows: readonly ReportObservation[], timeBasis: ColumnTimeBasis, basis: Basis): ReportObservation | undefined {
+  return rows.find((row) => (row.timeBasis ?? "YTD") === timeBasis && (row.comparisonBasis ?? "ACTUAL") === basis);
+}
+
+function scorecardColumns(metric: ReportMetric, rows: readonly ReportObservation[]): ScorecardColumns {
+  const monthBasis: ColumnTimeBasis = columnRow(rows, "MONTHLY", "ACTUAL") ? "MONTHLY" : "POINT_IN_TIME";
+  const at = (timeBasis: ColumnTimeBasis, basis: Basis) => cell(metric, columnRow(rows, timeBasis, basis));
+  return {
+    month: at(monthBasis, "ACTUAL"),
+    monthBudget: at(monthBasis, "BUDGET"),
+    monthPriorYear: at(monthBasis, "PRIOR_YEAR"),
+    ytd: at("YTD", "ACTUAL"),
+    ytdBudget: at("YTD", "BUDGET"),
+    ytdPriorYear: at("YTD", "PRIOR_YEAR"),
+    ltm: at("LTM", "ACTUAL"),
+    ...splitTargetColumns(metric.target),
+  };
+}
 
 export type PillarScorecard = {
   rows: ScorecardRow[];
@@ -963,6 +1044,12 @@ export function buildPillarScorecard(
       // An approved ReviewPillarStatus outranks a derived one: the reviewer's
       // judgement is the pillar's status, and the scorecard line for the primary
       // measure must say the same thing as the headline and the gauge.
+      // The table's cells all come from the value's population; with no value,
+      // from the population the definition's name states (or its first one).
+      const columnScope = actualRow ?? rowsInPopulation[0];
+      const columnRows = columnScope
+        ? own.filter((row) => row.reportingScope === columnScope.reportingScope && (row.entityScope ?? "") === (columnScope.entityScope ?? ""))
+        : [];
       const isPrimary = options.primaryName != null && metric.name.trim().toLowerCase() === options.primaryName.trim().toLowerCase();
       const approved = isPrimary && options.approvedStatus ? parseApprovedPillarStatus(options.approvedStatus) : null;
       const approvedRowStatus = approved ? APPROVED_ROW_STATUS[approved.status] : undefined;
@@ -981,6 +1068,7 @@ export function buildPillarScorecard(
         statusReason: approvedRowStatus ? "approved" : judgement.reason,
         ...(approvedRowStatus && approved ? { approvedLabel: approved.wording } : {}),
         metricName: metric.name,
+        columns: scorecardColumns(metric, columnRows),
       } satisfies ScorecardRow;
     });
   const rows: ScorecardRow[] = built.filter((row): row is ScorecardRow => row !== null);
@@ -1138,6 +1226,32 @@ export const TREND_CHART_SPECS: TrendChartSpec[] = [
     ],
   },
 ];
+
+/**
+ * Where each chart sits on the review page, following the reviewed report: the
+ * lender EBITDA history belongs to the financials, next to the bridge so-whats;
+ * the AwayDNA TRevPAR history belongs to the TRevPAR pillar. A pattern is matched
+ * against the pillar's code and name. A chart with no placement, or whose pillar
+ * is not in the plan, stays in the financials so nothing silently disappears.
+ */
+export const TREND_CHART_PLACEMENT: Record<string, "financials" | RegExp> = {
+  "ltm-ebitda": "financials",
+  "awaydna-trevpar": /trevpar/i,
+};
+
+/** The reviewed report shows brand-level churn inside the Owner Retention pillar. */
+export const BRAND_CHURN_AREA = /retention/i;
+
+export function areaMatches(area: { code: string; name: string }, pattern: RegExp): boolean {
+  return pattern.test(area.code) || pattern.test(area.name);
+}
+
+/** The value-driver code a chart belongs to, or null when it sits in the financials. */
+export function chartAreaCode(chartId: string, areas: readonly { code: string; name: string }[]): string | null {
+  const placement = TREND_CHART_PLACEMENT[chartId];
+  if (!placement || placement === "financials") return null;
+  return areas.find((area) => areaMatches(area, placement))?.code ?? null;
+}
 
 type TrendResolution = { series: TrendSeries; basisLabel: string } | { series: null; note: string };
 

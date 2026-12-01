@@ -3,19 +3,22 @@ import type { InitiativeMeasure, InitiativeMeasureReading } from "@/generated/pr
 import { formatMeasureValue, headlineMeasure, latestReading, measureRag } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
 import { getActivePlan } from "@/lib/active-plan";
+import { retiredWithinReview, reviewPeriodInitiativeWhere } from "@/lib/retirement";
 import { PUBLICATION_APPROVED } from "@/lib/kpi";
 import { deriveMeasure, formatDerivedMeasure, mappingInputKeys, mappingRag, measureOrigin, parseMeasureNumber, statusGap } from "@/lib/kpi-measure-mapping";
 import { ambiguousMeasureNames, selectPrimaryMeasure } from "@/lib/primary-measure";
-import { buildFinanceTable, MANUAL_SOURCE_CATEGORY, measureValue, type FinanceTable, type KpiRow } from "@/lib/review-kpi";
-import { REVIEWED_METRIC_PREFIX } from "@/lib/review-report";
+import { MANUAL_SOURCE_CATEGORY, measureValue, type KpiRow } from "@/lib/review-kpi";
 import { goalQuantityFor, isPlanningFigure, metricKind, pairedBasisName, pairedCounterpartNames, parseTargetMarkers, primaryGoalMarker, quantityOfKind, sameQuantity } from "@/lib/review-format";
 import {
   FINANCIALS_SCOPE,
+  READING_SCOPE,
+  NOTES_SCOPE,
   PILLAR_STATUS_RAG,
   parseApprovedPillarStatus,
-  homeReviewPeriod,
+  DEFAULT_MONTH_SETTING_KEY,
+  defaultPeriod,
   isoDay,
-  openUpdatePeriod,
+  parseDefaultMonth,
   periodLabel,
   periodMonthName,
   reviewBasisLabel,
@@ -65,6 +68,14 @@ export type ReviewPeriod = {
   /** The data-as-of Strategy typed in, if any. */
   dataAsOfOverride: string | null;
   sources: string[];
+  /** How to read the month (the reviewed report's "Reading <month>" box), in order. */
+  reading: SoWhat[];
+  /** The month's data notes (bases, restatements, disagreements between packs), in order. */
+  notes: SoWhat[];
+  /** The sources the month's review brief listed, in order. */
+  reviewSources: ReviewSourceEntry[];
+  /** Source keys each section cites, by so-what scope (READING, SUMMARY, FINANCIALS, NOTES or an area code). */
+  citations: Record<string, string[]>;
   /** The summary so-whats, in order. */
   summary: SoWhat[];
   /** The financial bridge so-whats (the commentary under the financial tables), in order. */
@@ -72,6 +83,35 @@ export type ReviewPeriod = {
   /** So-whats per StrategicArea code, in order. */
   areaSoWhats: Record<string, SoWhat[]>;
 };
+
+/** A source as the review brief listed it. `href` is set only for a location a browser can open safely. */
+export type ReviewSourceEntry = {
+  key: string;
+  title: string;
+  kind: string;
+  location: string | null;
+  href: string | null;
+  retrieved: string | null;
+  covers: string | null;
+};
+
+/** Where a source opens: https links as given, an uploaded file through the app's guarded download route. */
+export function sourceHref(kind: string, location: string | null, fileIds: ReadonlyMap<string, string>): string | null {
+  if (!location) return null;
+  if (kind === "link" || kind === "sharepoint") {
+    try {
+      const url = new URL(location);
+      return url.protocol === "https:" ? url.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+  if (kind === "r2") {
+    const id = fileIds.get(location);
+    return id ? `/api/review-sources/${id}` : null;
+  }
+  return null;
+}
 
 type InitiativeMeasureWithReadings = InitiativeMeasure & { readings: InitiativeMeasureReading[] };
 
@@ -149,16 +189,26 @@ export const getReviewPeriod = cache(async (id: string): Promise<ReviewPeriod> =
     }),
     prisma.reviewPeriod.findUnique({
       where: { id },
-      include: { soWhats: { orderBy: [{ scope: "asc" }, { order: "asc" }], select: { id: true, scope: true, headline: true, body: true, tone: true } } },
+      include: {
+        soWhats: { orderBy: [{ scope: "asc" }, { order: "asc" }], select: { id: true, scope: true, headline: true, body: true, tone: true } },
+        sources: { orderBy: { order: "asc" }, select: { key: true, title: true, kind: true, location: true, retrieved: true, covers: true } },
+        citations: { orderBy: [{ scope: "asc" }, { order: "asc" }], select: { scope: true, sourceKey: true } },
+        sourceFiles: { select: { id: true, storageKey: true } },
+      },
     }),
   ]);
   const latest = rows.reduce<Date | null>((max, r) => (!max || r.observedAt > max ? r.observedAt : max), null);
   const sources = [...new Set(rows.map((r) => r.sourceDocumentName).filter((s): s is string => Boolean(s)))].sort();
+  const reading: SoWhat[] = [];
+  const notes: SoWhat[] = [];
   const summary: SoWhat[] = [];
   const financials: SoWhat[] = [];
   const areaSoWhats: Record<string, SoWhat[]> = {};
   for (const { scope, ...soWhat } of stored?.soWhats ?? []) {
     if (scope === SUMMARY_SCOPE) summary.push(soWhat);
+    // The reading notes qualify the whole page, so they are their own section too.
+    else if (scope === READING_SCOPE) reading.push(soWhat);
+    else if (scope === NOTES_SCOPE) notes.push(soWhat);
     // The financial-bridge commentary is its own section, so it is never
     // mistaken for an area of the plan.
     else if (scope === FINANCIALS_SCOPE) financials.push(soWhat);
@@ -177,6 +227,18 @@ export const getReviewPeriod = cache(async (id: string): Promise<ReviewPeriod> =
     observedAsOf: isoDay(latest),
     dataAsOfOverride: isoDay(stored?.dataAsOf),
     sources,
+    reading,
+    notes,
+    reviewSources: (stored?.sources ?? []).map((source) => ({
+      key: source.key,
+      title: source.title,
+      kind: source.kind,
+      location: source.location,
+      href: sourceHref(source.kind, source.location, new Map((stored?.sourceFiles ?? []).map((f) => [f.storageKey, f.id]))),
+      retrieved: isoDay(source.retrieved),
+      covers: source.covers,
+    })),
+    citations: (stored?.citations ?? []).reduce<Record<string, string[]>>((acc, c) => ((acc[c.scope] ??= []).push(c.sourceKey), acc), {}),
     summary,
     financials,
     areaSoWhats,
@@ -208,8 +270,10 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
           },
         })
       : [],
+    // SIs live for at least part of the month: one retired before the month
+    // began is left out, one retired during it is shown and marked retired.
     prisma.initiative.findMany({
-      where: planWhere,
+      where: { AND: [planWhere, reviewPeriodInitiativeWhere(period)] },
       orderBy: { code: "asc" },
       include: {
         updates: { orderBy: { createdAt: "desc" } },
@@ -497,6 +561,8 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
         whatNext: update?.pathForward ?? null,
         updatedThisPeriod: Boolean(update),
         updatedBy: update?.updatedBy ?? null,
+        retiredOn: isoDay(retiredWithinReview(i.retiredAt, period)),
+        retiredReason: retiredWithinReview(i.retiredAt, period) ? i.retiredReason : null,
         milestones: i.milestones.map((m) => ({
           id: m.id,
           siId: i.id,
@@ -529,48 +595,31 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
   };
 });
 
-/**
- * The approved, consolidated financial table for the period. Reviewed-report
- * definitions are shaped separately (review-report-data.ts) so they keep their
- * own populations, whether or not a definition is linked to a pillar.
- */
-export const getFinanceTable = cache(async (period: string): Promise<FinanceTable> => {
-  const defs = await prisma.kpiDefinition.findMany({
-    where: {
-      strategicAreaId: null,
-      metricKey: { not: { startsWith: REVIEWED_METRIC_PREFIX } },
-      observations: { some: { ...currentObservationWhere, reportingPeriod: period } },
-    },
-    orderBy: { name: "asc" },
-    select: {
-      id: true,
-      metricKey: true,
-      name: true,
-      unit: true,
-      displayFormat: true,
-      observations: { where: { ...currentObservationWhere, reportingPeriod: period }, select: OBSERVATION_SELECT },
-    },
-  });
-  return buildFinanceTable(defs, defs.flatMap((d) => d.observations as KpiRow[]), period);
-});
-
 export function allSis(plan: ReviewPlan): ReviewSi[] {
   return plan.areas.flatMap((a) => a.sis);
 }
 
 /**
- * The requested period when it exists, otherwise the default: for the review
- * (`/` and the pages beside it) the newest published month, for SI updates
- * (Inbox) the newest month still open. `home` is that default, which the
- * period switchers link to without a period.
+ * The requested period when it exists, otherwise the default month: the one an
+ * admin set, else the last active month. The review (`/` and the pages beside
+ * it) and SI updates (Inbox) use the same default; Inbox also lists last month.
+ * `home` is that default, which the period switchers link to without a period.
  */
 export async function resolvePeriod(
   requested?: string | null,
   fallback: "review" | "updates" = "review",
 ): Promise<{ id: string; periods: string[]; home: string; published: string[] }> {
-  const index = await getReviewPeriodIndex();
+  const [index, adminDefault] = await Promise.all([getReviewPeriodIndex(), getDefaultMonth()]);
   const published = index.published;
-  const periods = fallback === "updates" ? updatePeriods(index.periods) : index.periods;
-  const home = fallback === "updates" ? openUpdatePeriod(periods, published) : homeReviewPeriod(periods, published);
+  const listed = fallback === "updates" ? updatePeriods(index.periods) : index.periods;
+  // One rule for the review and Inbox: the admin's default month, else the last active month.
+  const home = defaultPeriod(index.periods, adminDefault);
+  const periods = listed.includes(home) ? listed : reviewPeriods([...listed, home]);
   return { id: requested && periods.includes(requested) ? requested : home, periods, home, published };
 }
+
+/** The admin-set default month (Admin → Strategy reference), or null when unset. */
+export const getDefaultMonth = cache(async (): Promise<string | null> => {
+  const row = await prisma.setting.findUnique({ where: { key: DEFAULT_MONTH_SETTING_KEY } });
+  return parseDefaultMonth(row?.value);
+});

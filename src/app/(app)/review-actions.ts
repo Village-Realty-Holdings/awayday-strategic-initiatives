@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { snapshotPublishedReview, withdrawReviewSnapshots } from "@/lib/review-snapshots";
 import { str, date } from "@/lib/form";
 import { audit } from "@/lib/audit";
 import { flash } from "@/lib/flash";
@@ -20,6 +21,8 @@ import {
 } from "@/lib/review-model";
 import { parseStatus } from "@/lib/initiatives";
 import { recordSiUpdate } from "@/lib/si-updates";
+import { retiredUpdateError } from "@/lib/retirement";
+import { appNow } from "@/lib/clock";
 import { setActionItemDone, setMilestoneDone } from "@/lib/initiative-edits";
 
 
@@ -36,7 +39,7 @@ export async function saveInitiativeUpdate(formData: FormData) {
   const [initiative, review] = await Promise.all([
     prisma.initiative.findUnique({
       where: { id: initiativeId },
-      select: { id: true, ownerUserId: true, teamLead: true },
+      select: { id: true, ownerUserId: true, teamLead: true, retiredAt: true },
     }),
     period ? prisma.reviewPeriod.findUnique({ where: { id: period }, select: { status: true } }) : null,
   ]);
@@ -44,6 +47,12 @@ export async function saveInitiativeUpdate(formData: FormData) {
   if (!canEdit(session.user.role) && !initiativeOwnerMatches(initiative, session.user)) redirect("/inbox");
   // A published review is final: its month takes no more updates, for anyone.
   if (review?.status === "PUBLISHED") redirect(str(formData, "returnTo") === "initiative" ? `/initiatives/${initiativeId}` : `/inbox?period=${period}`);
+  // A retired SI takes updates only for months it was live in.
+  const retired = retiredUpdateError(initiative.retiredAt, period, appNow());
+  if (retired) {
+    await flash(retired, "error");
+    redirect(str(formData, "returnTo") === "initiative" ? `/initiatives/${initiativeId}` : `/inbox${period ? `?period=${period}` : ""}`);
+  }
 
   const status = parseStatus(str(formData, "status"));
   const created = await recordSiUpdate({
@@ -178,6 +187,8 @@ export async function saveReview(formData: FormData) {
     before: existing ? { ...summary(existing), soWhats: existing.soWhats } : undefined,
     after: { ...summary({ status: existing?.status ?? "DRAFT", ...fields }), soWhats: soWhats.map(({ scope, headline, tone }) => ({ scope, headline, tone })) },
   });
+  // The published review's Markdown, for Ask (a snapshot failing never undoes the publish).
+  if (publish) await snapshotPublishedReview(id, { id: session.user.id, name: session.user.name ?? null }).catch((e: unknown) => console.error("review snapshot failed", id, e instanceof Error ? e.message : e));
   revalidateReview();
   await flash(publish ? `${periodLabel(id)} review published` : "Review saved");
   redirect(publish ? `/review/${id}` : editPath);
@@ -192,6 +203,7 @@ export async function unpublishReview(formData: FormData) {
   const existing = await prisma.reviewPeriod.findUnique({ where: { id }, select: { status: true, publishedAt: true, publishedBy: true } });
   if (existing?.status !== "PUBLISHED") redirect(editPath);
   await prisma.reviewPeriod.update({ where: { id }, data: { status: "DRAFT", publishedAt: null, publishedBy: null } });
+  await withdrawReviewSnapshots(id);
   await audit(session.user.id, "UPDATE", "ReviewPeriod", id, { before: existing, after: { status: "DRAFT" } });
   revalidateReview();
   await flash(`${periodLabel(id)} review unpublished`);

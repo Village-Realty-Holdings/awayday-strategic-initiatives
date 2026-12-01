@@ -10,6 +10,9 @@ import { parseStatus } from "@/lib/initiatives";
 import { canEdit } from "@/lib/roles";
 import { initiativeOwnerMatches, isApprovedPillarStatus, isoDay, normalizeSoWhats, parseIsoDay, PERIOD_PATTERN, reviewSoWhatScopeList } from "@/lib/review-model";
 import { recordSiUpdate } from "@/lib/si-updates";
+import { retiredUpdateError } from "@/lib/retirement";
+import { appNow } from "@/lib/clock";
+import { recordManualInput, type ManualParts } from "@/lib/review-manual-input";
 
 // ---------------------------------------------------------------------------
 // Monthly review edits, shared by Edit Mode's server actions and the MCP
@@ -74,8 +77,24 @@ export async function updateReviewDetails(actor: Actor, input: ReviewDetailsInpu
   await prisma.reviewPeriod.upsert({ where: { id }, create: { id, ...fields }, update: fields });
   const days = (p: typeof fields) => ({ preparedBy: p.preparedBy, meetingDate: isoDay(p.meetingDate), updatesDueDate: isoDay(p.updatesDueDate), dataAsOf: isoDay(p.dataAsOf) });
   await audit(actor.id, existing ? "UPDATE" : "CREATE", "ReviewPeriod", id, { before: existing ? days(existing) : undefined, after: days(fields) });
+  // The values typed here are this person's manual input (a Resource naming them).
+  const typed = days(fields);
+  await recordManualInput(actor, id, {
+    details: {
+      preparedBy: input.preparedBy !== undefined ? typed.preparedBy : undefined,
+      dataAsOf: input.dataAsOf !== undefined ? typed.dataAsOf : undefined,
+      meetingDate: input.meetingDate !== undefined ? typed.meetingDate : undefined,
+    },
+  });
   revalidateReview();
   return { ok: true };
+}
+
+/** The review brief's heading for a so-what scope (Reading, Summary, Financials, Pillar <code>, Enabler <code>). */
+export function briefHeading(scope: string, areas: readonly { code: string; kind: string }[]): string {
+  const fixed: Record<string, string> = { READING: "Reading", SUMMARY: "Summary", FINANCIALS: "Financials", NOTES: "Data notes" };
+  if (fixed[scope]) return fixed[scope];
+  return `${areas.find((a) => a.code === scope)?.kind === "ENABLER" ? "Enabler" : "Pillar"} ${scope}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +131,7 @@ export async function setSoWhats(actor: Actor, input: { periodId: string; scope:
     before: existing?.soWhats.map((s) => ({ headline: s.headline, tone: s.tone })) ?? [],
     after: soWhats.map((s) => ({ headline: s.headline, tone: s.tone })),
   });
+  if (soWhats.length) await recordManualInput(actor, id, { sections: [{ heading: briefHeading(scope, plan.areas), items: soWhats }] });
   revalidateReview();
   return { ok: true };
 }
@@ -131,12 +151,15 @@ export async function addSiUpdate(
 ): Promise<EditResult> {
   const id = input.periodId;
   if (!validPeriod(id)) return UNKNOWN_MONTH;
-  const initiative = await prisma.initiative.findUnique({ where: { id: input.initiativeId }, select: { id: true, ownerUserId: true, teamLead: true } });
+  const initiative = await prisma.initiative.findUnique({ where: { id: input.initiativeId }, select: { id: true, ownerUserId: true, teamLead: true, retiredAt: true } });
   if (!initiative) return { ok: false, error: "That SI no longer exists." };
   if (!canEdit(actor.role) && !initiativeOwnerMatches({ ownerUserId: initiative.ownerUserId ?? null, teamLead: initiative.teamLead ?? null }, actor)) {
     return { ok: false, error: "Only admins, editors and the SI's lead can update it." };
   }
   if (await isPublished(id)) return LOCKED;
+  // A retired SI takes updates only for months it was live in.
+  const retired = retiredUpdateError(initiative.retiredAt, id, appNow());
+  if (retired) return { ok: false, error: retired };
   const status = parseStatus(input.status);
   const created = await recordSiUpdate({
     initiativeId: initiative.id,
@@ -183,7 +206,7 @@ export async function setPillarMeasure(actor: Actor, input: PillarMeasureInput):
     // Every KPI the pillar owns. The measure value is written to the KPI with
     // the active measure mapping — the same persisted rule the review reads —
     // never to whichever KPI happens to come first in a name-ordered list.
-    select: { planVersionId: true, kind: true, kpis: { select: { id: true, name: true, measureMapping: { select: { active: true } } } } },
+    select: { planVersionId: true, kind: true, code: true, kpis: { select: { id: true, name: true, metricKey: true, measureMapping: { select: { active: true } } } } },
   });
   if (!plan || !area || area.planVersionId !== plan.id) return { ok: false, error: "That pillar is not in the active plan." };
   const statusField = input.status || null;
@@ -194,16 +217,22 @@ export async function setPillarMeasure(actor: Actor, input: PillarMeasureInput):
   if (statusField && statusField !== "calculated" && !isApprovedPillarStatus(statusField)) return { ok: false, error: "Unknown status." };
   if (statusField && statusField.length > 80) return { ok: false, error: "That status is too long." };
 
+  const manual: ManualParts = {};
   if (input.value !== undefined) {
     // A value needs a primary measure to belong to. No mapping, or two, is a
     // neutral configuration gap: refuse the write rather than guess the KPI.
     const selection = selectPrimaryMeasure(area.kpis);
     if (selection.status === "missing") return { ok: false, error: "This pillar has no primary measure. Choose one on Admin > Measure mappings." };
     if (selection.status === "ambiguous") return { ok: false, error: "This pillar has more than one primary measure. Leave exactly one mapping active on Admin > Measure mappings." };
-    const saved = await saveMeasureValue(actor, selection.kpi.id, id, trimmed(input.value, 60));
+    const value = trimmed(input.value, 60);
+    const saved = await saveMeasureValue(actor, selection.kpi.id, id, value);
     if (!saved.ok) return saved;
+    if (value) manual.figures = [{ heading: `Pillar ${area.code}`, metric: selection.kpi.name, key: selection.kpi.metricKey, value }];
   }
   if (statusField) await saveMeasureStatus(actor, input.areaId, id, statusField === "calculated" ? null : statusField);
+  if (statusField && statusField !== "calculated") manual.sections = [{ heading: `Pillar ${area.code}`, status: statusField }];
+  // What was typed is this person's manual input (a Resource naming them).
+  if (manual.figures || manual.sections) await recordManualInput(actor, id, manual);
   return { ok: true };
 }
 

@@ -22,6 +22,7 @@ export default async function ReviewEditPage({ params }: { params: Promise<{ per
   const [{ periods, home }, plan, period] = await Promise.all([resolvePeriod(), getReviewPlan(id), getReviewPeriod(id)]);
   const months = periods.includes(id) ? periods : [...periods, id].sort((a, b) => b.localeCompare(a));
   const sis = allSis(plan);
+  const scopes = reviewSoWhatScopes(plan.areas.map((a) => a.code));
 
   return (
     <div className="mx-auto flex max-w-review flex-col gap-8">
@@ -56,9 +57,11 @@ export default async function ReviewEditPage({ params }: { params: Promise<{ per
         updatesDueDate={period.updatesDueDate}
         dataAsOf={period.dataAsOfOverride}
         observedAsOf={period.observedAsOf}
+        reading={period.reading}
+        readingOpen={scopes.reading !== null}
         summary={period.summary}
         financials={period.financials}
-        financialsOpen={reviewSoWhatScopes(plan.areas.map((a) => a.code)).financials !== null}
+        financialsOpen={scopes.financials !== null}
         areas={plan.areas.map((a) => ({
           code: a.code,
           name: a.name,

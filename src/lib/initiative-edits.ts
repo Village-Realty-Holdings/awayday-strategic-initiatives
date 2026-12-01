@@ -130,6 +130,32 @@ export async function createInitiative(
 }
 
 /**
+ * Retire an initiative from a given day, or restore it (admins). Nothing else
+ * about the SI changes: its code, charter, updates and files stay, and reviews
+ * of the months it was live keep showing it. The reason is plain text.
+ */
+export async function setInitiativeRetirement(
+  actor: Actor,
+  initiativeId: string,
+  input: { retiredOn: string | null; reason?: string | null },
+): Promise<InitiativeEditResult> {
+  if (actor.role !== "admin") return { ok: false, error: "Only admins can retire or restore initiatives." };
+  const before = await prisma.initiative.findUnique({ where: { id: initiativeId }, select: { retiredAt: true, retiredReason: true } });
+  if (!before) return NO_INITIATIVE;
+  let retiredAt: Date | null = null;
+  if (input.retiredOn !== null) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.retiredOn)) return { ok: false, error: "Give the retirement day as YYYY-MM-DD." };
+    retiredAt = dayOf(input.retiredOn);
+    if (!retiredAt || retiredAt.toISOString().slice(0, 10) !== input.retiredOn) return { ok: false, error: "That is not a real day." };
+  }
+  const retiredReason = retiredAt ? clean(input.reason, 2000) : null;
+  const after = await prisma.initiative.update({ where: { id: initiativeId }, data: { retiredAt, retiredReason }, select: { retiredAt: true, retiredReason: true } });
+  await audit(actor.id, "UPDATE", "Initiative", initiativeId, { before, after });
+  revalidateInitiatives();
+  return { ok: true, id: initiativeId };
+}
+
+/**
  * Value created and value to create, in dollars. Percent complete is worked
  * out from them, or from the first KPI without both; there is no manual percent.
  */

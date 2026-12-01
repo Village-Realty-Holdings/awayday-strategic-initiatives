@@ -12,6 +12,7 @@ import { buildTrustedOrigins } from "@/lib/trusted-origins";
 // credential here, and authenticateMcpRequest checks it on every request.
 
 const NO_STORE = { "Cache-Control": "no-store" };
+const MCP_MAX_BODY = 48 * 1024 * 1024;
 const trustedOrigins = buildTrustedOrigins(process.env);
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
@@ -33,6 +34,8 @@ export async function POST(request: Request) {
     return json({ error: auth.error }, auth.status, headers);
   }
 
+  // The largest message is send_review_source: a 25 MB file and its Markdown, base64.
+  if (Number(request.headers.get("content-length") ?? "0") > MCP_MAX_BODY) return json(rpcError(null, PARSE_ERROR, "The message is too large."), 413);
   let body: unknown;
   try {
     body = await request.json();

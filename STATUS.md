@@ -1,5 +1,35 @@
 # Status
 
+## Release candidate `release/si-2026-12-01` (2026-12-01, not pushed, not deployed)
+
+Cut from `origin/master` (`7e508ea`, Next.js 16.4.6 already on master). It
+carries the SI work reviewed locally since 2026-11-30, as plain commits with no
+local-only setup (dev ports, local agent rules). **Not pushed, no PR, nothing
+deployed.** Production needs `prisma migrate deploy` for the new migrations
+before this code runs, after a backup and with approval.
+
+- **Plans:** charter-export importer with previewed dry runs and SI retirement
+  (ADR 0004); charter decks uploaded, reviewed and applied by admins.
+- **Review brief** (ADR 0005): Markdown brief with a linter (CLI, MCP, UI),
+  cited sources, preview/apply for admins; figures written as observations
+  with revisions and provenance.
+- **Resources** (ADR 0006/0007): ranked sources across months (SI App and
+  people's manual input included), per-field decisions by admins, "Accept all
+  from priority" and "Accept all single-source values", the review assistant
+  chat in Edit Mode (suggests only); MCP `send_review_brief` /
+  `send_review_source` (sending defaults to admins).
+- **Ask** answers by role; published reviews saved as Markdown snapshots; the
+  Board Narrative is retired (`/reporting` redirects).
+- **Account menu** with Light/Dark/System saved per account (new `User.theme`,
+  cookie fallback when signed out); admin AI on/off switch (AI hidden with no key);
+  admin default month for the review and Inbox.
+- **FY27:GROW** is measured as a count: `prisma/configure-fy27-grow-count.ts`
+  (dry run by default) changes only its unit and display format. Targets
+  `23% budget; 28% stretch` are unchanged: Angel to confirm count targets
+  with Alex.
+- **Checks on this branch:** see the commit body; lint, typecheck, build and
+  the full test suite were run before cutting.
+
 _Last updated 2026-11-20. **The October parity corrections and the executive
 summary reproduction are merged and deployed.** PR #30 squashed to `a3ee1c5`; Cloudflare Workers Builds
 reported success for that commit and deployed version `58331ab7` at 100% traffic.

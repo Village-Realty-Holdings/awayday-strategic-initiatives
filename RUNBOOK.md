@@ -1,0 +1,5 @@
+# Operations runbook
+
+If the app is unavailable locally, check whether the app port (3000 by default) has a listener and whether the matching Postgres container is healthy. Check the app log for startup or binding failures. Restart the app from the intended branch with the matching local database and origin settings from [SETUP.md](SETUP.md). Verify the home review and an archived month in the browser.
+
+For release verification and rollback, follow [DEPLOYMENT.md](DEPLOYMENT.md). For KPI data maintenance, use the approved authenticated MCP tools and follow the applicable scope, publication and audit rules in [AGENTS.md](AGENTS.md). For plan imports from a charter export and SI retirement, see the [README](README.md#importing-a-plan-from-a-charter-export) and [ADR 0004](docs/adr/0004-si-retirement-and-charter-export-import.md). To fill in a month's review from a Markdown brief, see [docs/review-brief-format.md](docs/review-brief-format.md) and [ADR 0005](docs/adr/0005-review-brief.md): lint, preview and apply on Admin › Review brief or over MCP (admins), and upload cited source files there.

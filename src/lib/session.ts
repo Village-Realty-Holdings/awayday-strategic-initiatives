@@ -12,7 +12,7 @@ import { canEdit } from "@/lib/roles";
 // repeated calls within a single request, so the app layout and requireApp (and
 // any other caller) don't each issue their own query (#15).
 export const getSessionUserRow = cache(async (userId: string) => {
-  return prisma.user.findUnique({ where: { id: userId }, select: { role: true, appAccess: true } });
+  return prisma.user.findUnique({ where: { id: userId }, select: { role: true, appAccess: true, theme: true } });
 });
 
 const mfaExempt = cache(async (userId: string): Promise<boolean> => {
@@ -34,6 +34,15 @@ const mfaExempt = cache(async (userId: string): Promise<boolean> => {
 const getSession = cache(async () =>
   auth.api.getSession({ headers: await headers(), query: { disableRefresh: true } }),
 );
+
+/** The signed-in user's id, or null: for pages that also render signed out (the root layout). */
+export async function getOptionalSessionUserId(): Promise<string | null> {
+  try {
+    return (await getSession())?.user.id ?? null;
+  } catch {
+    return null;
+  }
+}
 
 type RequireOptions = {
   /** Require completed MFA enrollment (default true). Set false only for the MFA setup flow. */

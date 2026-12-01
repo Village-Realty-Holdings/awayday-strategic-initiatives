@@ -2,8 +2,10 @@
 // client toggle and the tests. No React and no database, so both sides resolve
 // a preference the same way.
 //
-// The preference is stored in a plain cookie (never in the database) so the
-// server can stamp `data-theme` on <html> before the first paint. That removes
+// A signed-in person's choice is saved on their account (User.theme), so it
+// follows them to every device; the plain cookie is the fallback for signed-out
+// pages and for anyone who has not chosen yet. Either way the server can stamp
+// `data-theme` on <html> before the first paint. That removes
 // the hydration flash and needs no inline script, which keeps the existing CSP
 // unchanged. "system" stores no attribute at all: the CSS media query then
 // follows the operating system, including when the OS preference changes while
@@ -39,6 +41,11 @@ export function isThemePreference(value: unknown): value is ThemePreference {
 /** A stored value we no longer recognise falls back to following the system. */
 export function parseThemePreference(value: string | null | undefined): ThemePreference {
   return isThemePreference(value) ? value : DEFAULT_THEME_PREFERENCE;
+}
+
+/** The account's saved choice wins; with none (or signed out) the cookie decides. */
+export function resolveThemePreference(account: string | null | undefined, cookie: string | null | undefined): ThemePreference {
+  return isThemePreference(account) ? account : parseThemePreference(cookie);
 }
 
 /**

@@ -1,4 +1,7 @@
+import Link from "next/link";
 import { appNow } from "@/lib/clock";
+import { notRetiredWhere } from "@/lib/retirement";
+import { RetiredBadge } from "@/components/badges";
 import { prisma } from "@/lib/prisma";
 import { getActivePlan, planInitiativeWhere } from "@/lib/active-plan";
 import { requireAdmin, canEdit } from "@/lib/session";
@@ -18,8 +21,12 @@ export default async function InitiativesPage({
   // The active plan doesn't depend on the session: look both up at once.
   const [session, { group }, activePlan] = await Promise.all([requireAdmin(), searchParams, getActivePlan()]);
   const editable = canEdit(session.user.role);
-  const where = planInitiativeWhere(activePlan);
-  const [initiatives, groups] = await Promise.all([
+  const now = appNow();
+  const plan = planInitiativeWhere(activePlan);
+  // Live SIs fill the table and its figures; retired ones are listed below it,
+  // linked to their charters, so their history stays one click away.
+  const where = { AND: [plan, notRetiredWhere(now)] };
+  const [initiatives, groups, retired] = await Promise.all([
     // Project only what the table needs (#34) — avoids pulling the large text
     // columns (problem / objective / deliverables) on every list load.
     prisma.initiative.findMany({
@@ -33,9 +40,13 @@ export default async function InitiativesPage({
       },
     }),
     prisma.initiativeGroup.findMany({ where: { archived: false }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.initiative.findMany({
+      where: { AND: [plan, { retiredAt: { lte: now } }] },
+      orderBy: { code: "asc" },
+      select: { id: true, code: true, name: true, retiredAt: true, retiredReason: true },
+    }),
   ]);
 
-  const now = appNow();
   const avg = initiatives.reduce((s, i) => s + i.pctComplete, 0) / Math.max(initiatives.length, 1);
   let behind = 0;
 
@@ -83,6 +94,26 @@ export default async function InitiativesPage({
       />
 
       <InitiativesTable rows={rows} owners={owners} cims={cims} groups={groups} initialGroup={group ?? ""} />
+
+      {retired.length > 0 && (
+        <section className="mt-8 grid gap-2" aria-labelledby="retired-initiatives" data-retired-list>
+          <h2 id="retired-initiatives" className="text-micro font-semibold uppercase tracking-eyebrow text-ink-faint">
+            Retired ({retired.length})
+          </h2>
+          <ul className="grid gap-1 text-sm">
+            {retired.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-2">
+                <Link href={`/initiatives/${r.id}`} className="text-ink hover:text-navy-deep">
+                  <span className="tabular mr-2 text-micro text-ink-faint">{r.code}</span>
+                  {r.name}
+                </Link>
+                <RetiredBadge on={r.retiredAt!} reason={r.retiredReason} />
+                {r.retiredReason && <span className="text-note text-ink-muted">{r.retiredReason}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

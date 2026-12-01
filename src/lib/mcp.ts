@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { BRIEF_TOOLS } from "@/lib/mcp-brief-tools";
 import { getReviewPeriod, getReviewPlan, resolvePeriod } from "@/lib/review-data";
 import { addSiUpdate, setPillarMeasure, setSoWhats, updateReviewDetails } from "@/lib/review-edits";
-import { FINANCIALS_SCOPE, initiativeOwnerMatches, PILLAR_STATUSES, ragLabel, shortCode, SO_WHAT_LIMITS, SO_WHAT_TONES, SUMMARY_SCOPE, type SoWhatToneValue } from "@/lib/review-model";
+import { FINANCIALS_SCOPE, initiativeOwnerMatches, READING_SCOPE, PILLAR_STATUSES, ragLabel, shortCode, SO_WHAT_LIMITS, SO_WHAT_TONES, SUMMARY_SCOPE, type SoWhatToneValue } from "@/lib/review-model";
 import { STATUS_ORDER } from "@/lib/initiatives";
 import { canEdit } from "@/lib/roles";
 import type { McpActor } from "@/lib/mcp-auth";
@@ -302,7 +303,12 @@ const TOOLS: Tool[] = [
           dataAsOf: header.dataAsOf,
           sources: header.sources,
         },
+        // The sources the month's review brief lists, and which ones each section cites.
+        reviewSources: header.reviewSources.map(({ key, title, kind, location, retrieved, covers }) => ({ key, title, kind, location, retrieved, covers })),
+        sectionSources: header.citations,
+        dataNotes: soWhats(header.notes),
         plan: { code: plan.code, title: plan.title, mission: plan.mission, goal: plan.goal },
+        readingNotes: soWhats(header.reading),
         summarySoWhats: soWhats(header.summary),
         financialsSoWhats: soWhats(header.financials),
         pillars: plan.areas.map((a) => ({
@@ -329,6 +335,8 @@ const TOOLS: Tool[] = [
             youLeadIt: initiativeOwnerMatches({ ownerUserId: s.ownerUserId, teamLead: s.lead }, actor),
             status: s.status,
             updatedThisPeriod: s.updatedThisPeriod,
+            // Set when the SI retired before this month ended; it then takes no later updates.
+            retiredOn: s.retiredOn,
             latestProgress: s.latestProgress,
             whatNext: s.whatNext,
             openMilestones: s.milestones.filter((m) => !m.done).map((m) => ({ title: m.title, due: m.date, owner: m.owner })),
@@ -362,7 +370,7 @@ const TOOLS: Tool[] = [
     access: "editor",
     input: z.object({
       period,
-      scope: z.string().min(1).describe(`"${SUMMARY_SCOPE}" for the review summary, "${FINANCIALS_SCOPE}" for the financial bridge commentary, or a pillar's code or id.`),
+      scope: z.string().min(1).describe(`"${READING_SCOPE}" for the notes on how to read the month, "${SUMMARY_SCOPE}" for the review summary, "${FINANCIALS_SCOPE}" for the financial bridge commentary, or a pillar's code or id.`),
       soWhats: z
         .array(
           z.object({
@@ -378,6 +386,7 @@ const TOOLS: Tool[] = [
       let scope = SUMMARY_SCOPE;
       const key = norm(ref);
       if (key === norm(FINANCIALS_SCOPE)) scope = FINANCIALS_SCOPE;
+      else if (key === norm(READING_SCOPE)) scope = READING_SCOPE;
       else if (key !== norm(SUMMARY_SCOPE)) {
         const plan = await getReviewPlan(id);
         const area = plan.areas.find((a) => a.id === ref || norm(a.code) === key || norm(shortCode(a.code)) === key);
@@ -385,7 +394,7 @@ const TOOLS: Tool[] = [
         scope = area.code;
       }
       const result = await setSoWhats(actor, { periodId: id, scope, items: soWhats.map((s) => ({ scope, headline: s.headline, body: s.body ?? null, tone: s.tone ?? null })) });
-      return fromEdit(result, `Saved ${soWhats.length} so-what${soWhats.length === 1 ? "" : "s"} for ${scope === SUMMARY_SCOPE ? "the summary" : scope === FINANCIALS_SCOPE ? "the financial bridge" : scope} in ${id}.`);
+      return fromEdit(result, `Saved ${soWhats.length} so-what${soWhats.length === 1 ? "" : "s"} for ${scope === SUMMARY_SCOPE ? "the summary" : scope === FINANCIALS_SCOPE ? "the financial bridge" : scope === READING_SCOPE ? "the reading notes" : scope} in ${id}.`);
     },
   }),
 
@@ -430,6 +439,6 @@ const TOOLS: Tool[] = [
   }),
 ];
 
-TOOLS.push(...INITIATIVE_TOOLS);
+TOOLS.push(...INITIATIVE_TOOLS, ...BRIEF_TOOLS);
 
 export const TOOL_NAMES = TOOLS.map((t) => t.name);

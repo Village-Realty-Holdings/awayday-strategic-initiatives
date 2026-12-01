@@ -3,6 +3,7 @@ import { Alert } from "@/components/ui/alert";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { requireAdmin } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { getAiFeatures } from "@/lib/ai-features";
 import { InitiativeForm } from "@/components/initiative-form";
 import { createInitiative } from "@/app/(app)/initiatives/actions";
 import { getCimKpiMap } from "@/lib/strategy-reference-data";
@@ -51,7 +52,8 @@ export default async function NewInitiativePage({
           </Alert>
         )}
 
-        <InitiativeForm action={createInitiative} submitLabel="Create initiative" cancelHref="/admin/initiatives" owners={owners} usedCodes={usedCodes} cimKpis={cimKpis} areas={areas} />
+        <InitiativeForm
+          aiDraft={(await getAiFeatures()).available} action={createInitiative} submitLabel="Create initiative" cancelHref="/admin/initiatives" owners={owners} usedCodes={usedCodes} cimKpis={cimKpis} areas={areas} />
       </div>
     </div>
   );

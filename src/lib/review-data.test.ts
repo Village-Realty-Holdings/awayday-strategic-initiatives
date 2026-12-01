@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // getReviewPlan with Prisma mocked: FY27-style plans use their StrategicArea
 // rows; FY26-style plans (no areas) get areas synthesised from cimDriver. The
 // SI status and update text come only from the requested period's update.
 
-const { getActivePlan, planFindUnique, areaFindMany, definitionFindMany, initiativeFindMany, observationFindMany, updateFindMany, periodFindMany, periodFindUnique } = vi.hoisted(() => ({
+const { getActivePlan, planFindUnique, areaFindMany, definitionFindMany, initiativeFindMany, observationFindMany, updateFindMany, periodFindMany, periodFindUnique, settingFindUnique } = vi.hoisted(() => ({
   definitionFindMany: vi.fn(),
   getActivePlan: vi.fn(),
   planFindUnique: vi.fn(),
@@ -14,6 +14,7 @@ const { getActivePlan, planFindUnique, areaFindMany, definitionFindMany, initiat
   updateFindMany: vi.fn(),
   periodFindMany: vi.fn(),
   periodFindUnique: vi.fn(),
+  settingFindUnique: vi.fn(),
 }));
 
 vi.mock("@/lib/active-plan", () => ({ getActivePlan }));
@@ -26,6 +27,7 @@ vi.mock("@/lib/prisma", () => ({
     kpiObservation: { findMany: observationFindMany },
     initiativeUpdate: { findMany: updateFindMany },
     reviewPeriod: { findMany: periodFindMany, findUnique: periodFindUnique },
+    setting: { findUnique: settingFindUnique },
   },
 }));
 
@@ -159,6 +161,32 @@ describe("getReviewPlan", () => {
     expect(plan.areas[0].measure).toMatchObject({ name: "Acquired EBITDA closed", value: null, target: "$26M total", rag: "GREY" });
     // No update for the period falls back to the SI's current status.
     expect(plan.areas[1].sis[0]).toMatchObject({ status: "ON_TRACK", latestProgress: null, updatedThisPeriod: false });
+  });
+
+  it("shows only SIs live during the month, and marks one that retired in it", async () => {
+    getActivePlan.mockResolvedValue({ id: "fy27", code: "FY27", title: "FY27" });
+    areaFindMany.mockResolvedValue([{ id: "a-ma", code: "M&A", name: "M&A", kind: "VALUE_DRIVER", goal: null, owner: null, kpiName: null, kpiTarget: null, kpis: [] }]);
+    const retiredAt = new Date("2026-11-24T00:00:00.000Z");
+    initiativeFindMany.mockResolvedValue([
+      initiative({ retiredAt, retiredReason: "Merged into FY27-SI-002" }),
+      initiative({ id: "i2", code: "FY27-SI-002", retiredAt: null, retiredReason: null }),
+    ]);
+
+    // The query leaves out SIs retired before the month began, inside the plan scope.
+    let plan = await getReviewPlan("2026-11");
+    expect(initiativeFindMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { AND: [{ planVersionId: "fy27" }, { OR: [{ retiredAt: null }, { retiredAt: { gt: new Date("2026-11-01T00:00:00.000Z") } }] }] },
+      }),
+    );
+    expect(plan.areas[0].sis.map((s) => [s.code, s.retiredOn, s.retiredReason])).toEqual([
+      ["FY27-SI-001", "2026-11-24", "Merged into FY27-SI-002"],
+      ["FY27-SI-002", null, null],
+    ]);
+
+    // October's review shows the same SI as it was then: live, unmarked.
+    plan = await getReviewPlan("2026-10");
+    expect(plan.areas[0].sis[0]).toMatchObject({ code: "FY27-SI-001", retiredOn: null, retiredReason: null });
   });
 
   it("synthesises areas from cimDriver when the plan has none", async () => {
@@ -607,16 +635,51 @@ describe("primary measure selection", () => {
 });
 
 describe("review periods", () => {
-  it("includes stored months, opens the review on the newest published one and Inbox on the newest open one", async () => {
+  // Inbox also lists last month, so pin the clock to keep these from depending on the day they run.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function stored(defaultMonth: string | null) {
     observationFindMany.mockResolvedValue([{ reportingPeriod: "2026-09" }]);
     updateFindMany.mockResolvedValue([{ reportingPeriod: "2026-08" }]);
     periodFindMany.mockResolvedValue([
-      { id: "2026-10", status: "DRAFT" },
       { id: "2026-09", status: "PUBLISHED" },
+      { id: "2026-07", status: "DRAFT" },
     ]);
-    expect(await resolvePeriod()).toEqual({ id: "2026-09", periods: ["2026-10", "2026-09", "2026-08"], home: "2026-09", published: ["2026-09"] });
-    expect((await resolvePeriod(null, "updates")).id).toBe("2026-10");
-    expect((await resolvePeriod("2026-08")).id).toBe("2026-08");
+    settingFindUnique.mockResolvedValue(defaultMonth === null ? null : { key: "review_default_month", value: defaultMonth });
+  }
+
+  it("opens the review and Inbox on the last active month when no default month is set", async () => {
+    stored(null);
+    expect(await resolvePeriod()).toEqual({ id: "2026-09", periods: ["2026-09", "2026-08", "2026-07"], home: "2026-09", published: ["2026-09"] });
+    // Inbox also lists last month, but opens on the same month as the review.
+    expect(await resolvePeriod(null, "updates")).toEqual({ id: "2026-09", periods: ["2026-10", "2026-09", "2026-08", "2026-07"], home: "2026-09", published: ["2026-09"] });
+  });
+
+  it("opens both on the admin's default month when one is set, listing it even without data", async () => {
+    stored("2026-08");
+    expect((await resolvePeriod()).id).toBe("2026-08");
+    expect((await resolvePeriod(null, "updates")).id).toBe("2026-08");
+    stored("2026-11");
+    expect(await resolvePeriod()).toMatchObject({ id: "2026-11", home: "2026-11", periods: ["2026-11", "2026-09", "2026-08", "2026-07"] });
+  });
+
+  it("ignores a stored default that isn't a month", async () => {
+    stored("soon");
+    expect((await resolvePeriod()).id).toBe("2026-09");
+  });
+
+  it("still opens a month named in the address, set or unset", async () => {
+    stored("2026-08");
+    expect(await resolvePeriod("2026-07")).toMatchObject({ id: "2026-07", home: "2026-08" });
+    stored(null);
+    expect((await resolvePeriod("2026-07", "updates")).id).toBe("2026-07");
+    expect((await resolvePeriod("2030-01")).id).toBe("2026-09");
   });
 
   it("reads the stored header and groups so-whats by scope", async () => {
@@ -635,6 +698,7 @@ describe("review periods", () => {
         { id: "s2", scope: "M&A", headline: "Four closes", body: "942 units", tone: "POSITIVE" },
         { id: "s1", scope: "SUMMARY", headline: "Shops beat", body: null, tone: null },
         { id: "s3", scope: "FINANCIALS", headline: "Bridge: shops beat, centre spent it", body: null, tone: "WARNING" },
+        { id: "s4", scope: "READING", headline: "Storm", body: "hit the coast in September.", tone: null },
       ],
     });
     const period = await getReviewPeriod("2026-09");
@@ -650,6 +714,8 @@ describe("review periods", () => {
       summary: [{ id: "s1", headline: "Shops beat", body: null, tone: null }],
       // The financial bridge is its own list, never an area of the plan.
       financials: [{ id: "s3", headline: "Bridge: shops beat, centre spent it", body: null, tone: "WARNING" }],
+      // So are the reading notes.
+      reading: [{ id: "s4", headline: "Storm", body: "hit the coast in September.", tone: null }],
       areaSoWhats: { "M&A": [{ id: "s2", headline: "Four closes", body: "942 units", tone: "POSITIVE" }] },
     });
   });

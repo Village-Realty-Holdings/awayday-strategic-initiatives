@@ -158,6 +158,10 @@ export type ReviewSi = {
   whatNext: string | null;
   updatedThisPeriod: boolean;
   updatedBy: string | null;
+  /** YYYY-MM-DD when the SI's retirement took effect before this month ended, else null. */
+  retiredOn: string | null;
+  /** The plain-text retirement reason, shown with retiredOn. */
+  retiredReason: string | null;
   milestones: ReviewMilestone[];
   actions: ReviewAction[];
   asks: ReviewAsk[];
@@ -408,6 +412,24 @@ export function homeReviewPeriod(periods: readonly string[], published: readonly
   return periods.find((p) => published.includes(p)) ?? periods[0];
 }
 
+/** Setting key for the admin-set default month (YYYY-MM, stored as plain text). */
+export const DEFAULT_MONTH_SETTING_KEY = "review_default_month";
+
+/** The stored default month, or null when it is unset or not a YYYY-MM month. */
+export function parseDefaultMonth(raw: string | null | undefined): string | null {
+  const value = raw?.trim() ?? "";
+  return PERIOD_PATTERN.test(value) ? value : null;
+}
+
+/**
+ * The month the review and Inbox open on when the address names none: the
+ * admin's default month, else the last active month (the newest month with a
+ * stored review, KPI data or SI updates). `activePeriods` is newest first.
+ */
+export function defaultPeriod(activePeriods: readonly string[], adminDefault: string | null): string {
+  return adminDefault ?? activePeriods[0];
+}
+
 /** The month Inbox opens on: the newest month still open for updates. */
 /** Items under their SI, keeping their order: SIs with past-due items first, then open ones, then finished ones. */
 export function groupItemsBySi<T extends { siId: string; done: boolean; pastDue: boolean }>(items: readonly T[]): { siId: string; items: T[] }[] {
@@ -444,6 +466,25 @@ export const SUMMARY_SCOPE = "SUMMARY";
  * neither.
  */
 export const FINANCIALS_SCOPE = "FINANCIALS";
+
+/**
+ * So-what scope for the notes on how to read the month — the reviewed report's
+ * "Reading October" box (a one-off event behind the numbers, the basis the
+ * figures use, a restatement). Plain text like every so-what, shown at the top
+ * of the review. Its own scope because it is neither the summary nor the
+ * financial bridge: it qualifies every figure on the page.
+ */
+export const READING_SCOPE = "READING";
+
+/**
+ * So-what scope for the month's data notes (the reviewed report's "Sources and
+ * data notes": bases, restatements, where two packs disagree). Written by the
+ * review brief and shown with the month's sources. It is not one of the month
+ * editor's scopes, so saving the month never deletes it.
+ */
+export const NOTES_SCOPE = "NOTES";
+/** Not a so-what scope: the review's details line (prepared by, data as of, meeting date), for marking where a source's details are used. */
+export const DETAILS_SCOPE = "DETAILS";
 
 /**
  * The tones a so-what can carry, as stored. These are meanings, not CSS class
@@ -506,22 +547,27 @@ export function normalizeSoWhatTone(value: unknown): SoWhatToneValue | null {
 }
 
 /**
- * Which scopes a month may store so-whats for: the summary, the financial
- * bridge, and one per area of the active plan.
+ * Which scopes a month may store so-whats for: the reading notes, the summary,
+ * the financial bridge, and one per area of the active plan.
  *
- * `FINANCIALS` is reserved. If an active plan happens to name a strategic area
- * with that code, the area keeps its own rows and the bridge scope is not
- * offered — a stored row is then never attributed to the wrong section.
+ * `READING` and `FINANCIALS` are reserved. If an active plan happens to name a
+ * strategic area with either code, the area keeps its own rows and that scope
+ * is not offered — a stored row is then never attributed to the wrong section.
  */
-export function reviewSoWhatScopes(areaCodes: readonly string[]): { summary: string; financials: string | null; areas: string[] } {
+export function reviewSoWhatScopes(areaCodes: readonly string[]): { reading: string | null; summary: string; financials: string | null; areas: string[] } {
   const areas = [...areaCodes];
-  return { summary: SUMMARY_SCOPE, financials: areas.includes(FINANCIALS_SCOPE) ? null : FINANCIALS_SCOPE, areas };
+  return {
+    reading: areas.includes(READING_SCOPE) ? null : READING_SCOPE,
+    summary: SUMMARY_SCOPE,
+    financials: areas.includes(FINANCIALS_SCOPE) ? null : FINANCIALS_SCOPE,
+    areas,
+  };
 }
 
 /** Every scope a month may write, in the order the editor offers them. */
 export function reviewSoWhatScopeList(areaCodes: readonly string[]): string[] {
-  const { financials, areas } = reviewSoWhatScopes(areaCodes);
-  return [SUMMARY_SCOPE, ...(financials ? [financials] : []), ...areas];
+  const { reading, financials, areas } = reviewSoWhatScopes(areaCodes);
+  return [...(reading ? [reading] : []), SUMMARY_SCOPE, ...(financials ? [financials] : []), ...areas];
 }
 
 /** "2026-11-05" → a Date at UTC midnight; anything else → null. */

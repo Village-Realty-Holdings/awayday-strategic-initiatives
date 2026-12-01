@@ -7,6 +7,7 @@ import { str, num, clampInt, pick } from "@/lib/form";
 import { flash } from "@/lib/flash";
 import { audit } from "@/lib/audit";
 import { requireSession } from "@/lib/session";
+import { DEFAULT_MONTH_SETTING_KEY, PERIOD_PATTERN, parseDefaultMonth } from "@/lib/review-model";
 import {
   EBITDA_SETTING_KEY,
   PILLARS_SETTING_KEY,
@@ -19,6 +20,8 @@ import {
   type EbitdaBuildInput,
   type Pillar,
 } from "@/lib/strategy-reference";
+import { PILLAR_LAYOUT_SETTING_KEY, parsePillarLayout } from "@/lib/review-layout";
+import { AI_FEATURES_SETTING_KEY, AI_FEATURES_VALUES, parseAiFeaturesValue, type AiFeaturesValue } from "@/lib/ai-features";
 
 const PAGE = "/admin/reference";
 const all = (fd: FormData, k: string) => fd.getAll(k).map((v) => (typeof v === "string" ? v : ""));
@@ -48,6 +51,27 @@ export async function adminSetEbitdaBuild(fd: FormData): Promise<void> {
   await saveSetting(EBITDA_SETTING_KEY, after);
   await audit(session.user.id, "UPDATE", "Setting", EBITDA_SETTING_KEY, { before: parseEbitdaBuild(before?.value), after });
   await done("EBITDA build saved", "ebitda");
+}
+
+/**
+ * The month the review and Inbox open on when the address names none. Blank
+ * clears it, so they open on the last active month again.
+ */
+export async function adminSetDefaultMonth(fd: FormData): Promise<void> {
+  const session = await requireSession({ role: "admin" });
+  const month = str(fd, "month") ?? "";
+  if (month && !PERIOD_PATTERN.test(month)) redirect(`${PAGE}?error=default-month#default-month`);
+  const row = await prisma.setting.findUnique({ where: { key: DEFAULT_MONTH_SETTING_KEY } });
+  const before = parseDefaultMonth(row?.value);
+  if (month) {
+    await prisma.setting.upsert({ where: { key: DEFAULT_MONTH_SETTING_KEY }, update: { value: month }, create: { key: DEFAULT_MONTH_SETTING_KEY, value: month } });
+  } else {
+    await prisma.setting.deleteMany({ where: { key: DEFAULT_MONTH_SETTING_KEY } });
+  }
+  await audit(session.user.id, "UPDATE", "Setting", DEFAULT_MONTH_SETTING_KEY, { before, after: month || null });
+  // Every page that opens on the default month reads it.
+  revalidatePath("/", "layout");
+  await done(month ? "Default month saved" : "Default month cleared", "default-month");
 }
 
 // Pillars are stored without ids (re-derived from position on read).
@@ -126,4 +150,34 @@ export async function adminDeleteScorecardGoal(fd: FormData): Promise<void> {
   await audit(session.user.id, "DELETE", "ScorecardGoal", before.id, { before });
   revalidatePath("/admin/initiatives", "layout");
   await done(`Goal "${before.name}" deleted`, "goals");
+}
+
+/** The review page's pillar layout, for everyone. `?layout=` on a review URL still overrides it per view. */
+export async function adminSetPillarLayout(fd: FormData): Promise<void> {
+  const session = await requireSession({ role: "admin" });
+  const layout = parsePillarLayout(fd.get("layout"));
+  if (!layout) redirect(`${PAGE}?error=layout#layout`);
+  const before = await prisma.setting.findUnique({ where: { key: PILLAR_LAYOUT_SETTING_KEY } });
+  await saveSetting(PILLAR_LAYOUT_SETTING_KEY, layout);
+  await audit(session.user.id, before ? "UPDATE" : "CREATE", "Setting", PILLAR_LAYOUT_SETTING_KEY, {
+    before: parsePillarLayout(before?.value),
+    after: layout,
+  });
+  revalidatePath("/");
+  revalidatePath("/review", "layout");
+  await done("Review layout saved", "layout");
+}
+
+/** Turns the app's AI features (Ask, the review assistant, charter assists, draft from name) on or off for everyone. */
+export async function adminSetAiFeatures(fd: FormData): Promise<void> {
+  const session = await requireSession({ role: "admin" });
+  const value = fd.get("ai");
+  if (typeof value !== "string" || !(AI_FEATURES_VALUES as readonly string[]).includes(value)) redirect(`${PAGE}?error=ai#ai`);
+  const next = value as AiFeaturesValue;
+  const before = await prisma.setting.findUnique({ where: { key: AI_FEATURES_SETTING_KEY } });
+  await prisma.setting.upsert({ where: { key: AI_FEATURES_SETTING_KEY }, update: { value: next }, create: { key: AI_FEATURES_SETTING_KEY, value: next } });
+  await audit(session.user.id, before ? "UPDATE" : "CREATE", "Setting", AI_FEATURES_SETTING_KEY, { before: parseAiFeaturesValue(before?.value), after: next });
+  // The shell (Ask, the Reporting link) and every AI button read this.
+  revalidatePath("/", "layout");
+  await done(next === "on" ? "AI features turned on" : "AI features turned off", "ai");
 }

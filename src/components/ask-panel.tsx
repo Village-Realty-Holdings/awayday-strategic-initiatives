@@ -15,14 +15,17 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 
-const SUGGESTIONS = [
-  "What should the board worry about most this quarter?",
-  "Which initiatives are slipping and why does it matter?",
-  "Summarize progress toward the 2026 EBITDA target.",
-];
+// Suggested questions by role: the board for everyone, how-to for what the role can do.
+const SUGGESTIONS: Record<"admin" | "editor" | "user", string[]> = {
+  user: ["What did the latest review say about churn?", "Which initiatives are slipping and why does it matter?", "How do I post my monthly SI update?"],
+  editor: ["What changed between the last two reviews?", "Which initiatives are slipping and why does it matter?", "How do I edit a section of the review?"],
+  admin: ["What should the board worry about most this quarter?", "Summarize progress toward the 2026 EBITDA target.", "How do I publish a month?"],
+};
 
 // `ask` is injectable so /dev/comparison can drive the panel with mock answers.
-export function AskPanel({ ask: askFn = askBoard }: { ask?: (question: string) => Promise<AiResult> } = {}) {
+export function AskPanel({ ask: askFn = askBoard, role = "user" }: { ask?: (question: string) => Promise<AiResult>; role?: string | null } = {}) {
+  const suggestions = SUGGESTIONS[role === "admin" ? "admin" : role === "editor" ? "editor" : "user"];
+  const [used, setUsed] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [answer, setAnswer] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +38,10 @@ export function AskPanel({ ask: askFn = askBoard }: { ask?: (question: string) =
     setAnswer(null);
     try {
       const r = await askFn(question);
-      if (r.ok) setAnswer(r.text);
+      if (r.ok) {
+        setAnswer(r.text);
+        setUsed(r.used ?? []);
+      }
       else setError(r.error);
     } catch {
       // A thrown server action (network drop, redeploy) must not leave the panel stuck on "Thinking…".
@@ -54,7 +60,7 @@ export function AskPanel({ ask: askFn = askBoard }: { ask?: (question: string) =
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <Button type="button" variant="accent" size="sm" title="AI board narrative">
+        <Button type="button" variant="accent" size="sm" title="Ask about SI and the board">
           <Sparkles size={13} strokeWidth={2} aria-hidden />
           Ask
         </Button>
@@ -64,11 +70,11 @@ export function AskPanel({ ask: askFn = askBoard }: { ask?: (question: string) =
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <Sparkles size={15} className="text-gold-deep" aria-hidden />
-            Ask the board narrative
+            Ask
           </SheetTitle>
           <SheetDescription>
-            Claude answers using a live snapshot of the portfolio: EBITDA build, initiative health,
-            and critical risks. Answers are generated, so sanity-check before quoting.
+            About SI and the board: how to use the app, the published reviews, and a live snapshot of the portfolio.
+            Answers are generated, so sanity-check before quoting.
           </SheetDescription>
         </SheetHeader>
 
@@ -76,7 +82,7 @@ export function AskPanel({ ask: askFn = askBoard }: { ask?: (question: string) =
           {!answer && !loading && (
             <div className="flex flex-col gap-1.5">
               <p className="text-note font-medium uppercase tracking-wide text-ink-faint">Try</p>
-              {SUGGESTIONS.map((s) => (
+              {suggestions.map((s) => (
                 <Button
                   key={s}
                   type="button"
@@ -100,8 +106,9 @@ export function AskPanel({ ask: askFn = askBoard }: { ask?: (question: string) =
           {answer && (
             <>
               <div className="rounded-lg border border-border bg-surface-2/40 px-4 py-3 text-sm leading-relaxed text-ink">
-                <p className="whitespace-pre-line">{answer}</p>
+                <p className="whitespace-pre-line">{answer.replace(/\*\*(.+?)\*\*/g, "$1")}</p>
               </div>
+              {used.length > 0 && <p className="mt-1.5 text-micro text-ink-faint">Using: {used.join(" · ")}</p>}
               <Button type="button" variant="ghost" size="xs" onClick={reset} className="mt-2">
                 <RotateCcw size={12} aria-hidden />
                 New question
@@ -117,7 +124,7 @@ export function AskPanel({ ask: askFn = askBoard }: { ask?: (question: string) =
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(q); } }}
               rows={2}
-              placeholder="Ask about the portfolio…"
+              placeholder="Ask about the board, or how to use SI…"
               aria-label="Question"
               className="min-w-0 flex-1 resize-none"
             />

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { fmtDay, type ReviewSi, type ReviewSiValue } from "@/lib/review-model";
 import { ValueRagBadge } from "./status";
-import { StatusBadge } from "@/components/badges";
+import { RetiredBadge, StatusBadge } from "@/components/badges";
 
 /** The SI's headline measure: latest value against target, with its red / yellow / green. */
 function SiValue({ value }: { value: ReviewSiValue }) {
@@ -38,7 +38,10 @@ export function SiCard({ si }: { si: ReviewSi }) {
             <span className="tabular mr-2 text-micro text-ink-faint">{si.shortCode}</span>
             {si.name}
           </button>
-          <StatusBadge status={si.status} />
+          <span className="flex flex-wrap items-center gap-1">
+            {si.retiredOn && <RetiredBadge on={si.retiredOn} reason={si.retiredReason} />}
+            <StatusBadge status={si.status} />
+          </span>
         </div>
         <p className="text-xs text-ink-faint">
           Lead: {si.lead ?? "TBD"}
@@ -75,8 +78,10 @@ export function SiCard({ si }: { si: ReviewSi }) {
               <span className="tabular text-micro text-ink-faint">{si.shortCode}</span>
               <span className="text-micro font-semibold uppercase tracking-eyebrow text-ink-faint">{si.areaName}</span>
               <StatusBadge status={si.status} />
+              {si.retiredOn && <RetiredBadge on={si.retiredOn} reason={si.retiredReason} />}
             </div>
             <DialogTitle className="text-xl">{si.name}</DialogTitle>
+            {si.retiredOn && si.retiredReason && <p className="text-note text-ink-muted">{si.retiredReason}</p>}
             <DialogDescription>Lead: {si.lead ?? "TBD"} · Sponsor: {si.sponsor ?? "TBD"}</DialogDescription>
           </DialogHeader>
           <DialogClose asChild><Button type="button" variant="ghost" size="icon" className="absolute right-3 top-3 h-8 w-8" aria-label="Close charter"><X size={17} aria-hidden /></Button></DialogClose>

@@ -234,12 +234,29 @@ describe("parseSoWhats", () => {
     expect(out[0].body).toHaveLength(2000);
   });
 
-  it("offers the summary, the financial bridge and each area, and reserves FINANCIALS", () => {
-    expect(reviewSoWhatScopeList(["M&A", "GROW"])).toEqual(["SUMMARY", "FINANCIALS", "M&A", "GROW"]);
-    // A plan that happens to name an area FINANCIALS keeps it: the bridge is then
-    // not offered, so a stored row is never read as the wrong section.
-    expect(reviewSoWhatScopes(["FINANCIALS", "GROW"])).toEqual({ summary: "SUMMARY", financials: null, areas: ["FINANCIALS", "GROW"] });
-    expect(reviewSoWhatScopeList(["FINANCIALS"])).toEqual(["SUMMARY", "FINANCIALS"]);
+  it("offers the reading notes, the summary, the financial bridge and each area, and reserves READING and FINANCIALS", () => {
+    expect(reviewSoWhatScopeList(["M&A", "GROW"])).toEqual(["READING", "SUMMARY", "FINANCIALS", "M&A", "GROW"]);
+    // A plan that happens to name an area FINANCIALS or READING keeps it: that
+    // section is then not offered, so a stored row is never read as the wrong one.
+    expect(reviewSoWhatScopes(["FINANCIALS", "GROW"])).toEqual({ reading: "READING", summary: "SUMMARY", financials: null, areas: ["FINANCIALS", "GROW"] });
+    expect(reviewSoWhatScopeList(["FINANCIALS"])).toEqual(["READING", "SUMMARY", "FINANCIALS"]);
+    expect(reviewSoWhatScopes(["READING"])).toEqual({ reading: null, summary: "SUMMARY", financials: "FINANCIALS", areas: ["READING"] });
+    expect(reviewSoWhatScopeList(["READING"])).toEqual(["SUMMARY", "FINANCIALS", "READING"]);
+  });
+
+  it("keeps reading notes as plain so-whats: trimmed, capped and numbered in their own scope", () => {
+    const rows = parseSoWhats(
+      JSON.stringify([
+        { scope: "READING", headline: "  Storm ", body: " hit the coast. " },
+        { scope: "SUMMARY", headline: "Summary item" },
+        { scope: "READING", headline: "Restated:", body: "September restated.", tone: "nonsense" },
+      ]),
+      ["READING", "SUMMARY"],
+    );
+    expect(rows.filter((r) => r.scope === "READING")).toEqual([
+      { scope: "READING", order: 0, headline: "Storm", body: "hit the coast.", tone: null },
+      { scope: "READING", order: 1, headline: "Restated:", body: "September restated.", tone: null },
+    ]);
   });
 
   it("yields nothing for invalid or non-array JSON", () => {

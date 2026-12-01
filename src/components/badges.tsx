@@ -3,6 +3,7 @@
 import type { InitiativeStatus, Quadrant } from "@/generated/prisma/client";
 import { statusDisplay, QUADRANT_META } from "@/lib/initiatives";
 import { Badge } from "@/components/ui/badge";
+import { retiredLabel } from "@/lib/retirement";
 
 export function StatusBadge({ status, className }: { status: InitiativeStatus | null; className?: string }) {
   const m = statusDisplay(status);
@@ -10,6 +11,19 @@ export function StatusBadge({ status, className }: { status: InitiativeStatus | 
     <Badge variant={m.variant} className={className}>
       <span aria-hidden className="text-nano leading-none">{m.glyph}</span>
       {m.label}
+    </Badge>
+  );
+}
+
+/**
+ * An SI whose retirement has taken effect. `on` is the effective day
+ * (YYYY-MM-DD or a Date); the plain-text reason is the tooltip.
+ */
+export function RetiredBadge({ on, reason, className }: { on: string | Date; reason?: string | null; className?: string }) {
+  const day = typeof on === "string" ? new Date(`${on}T00:00:00.000Z`) : on;
+  return (
+    <Badge variant="outline" data-retired={day.toISOString().slice(0, 10)} title={reason ?? undefined} className={className}>
+      {retiredLabel(day)}
     </Badge>
   );
 }

@@ -56,6 +56,23 @@ describe("review edits", () => {
     expect(m.recordSiUpdate).not.toHaveBeenCalled();
   });
 
+  it("refuse an update for a month that began after the SI retired, and keep earlier months open", async () => {
+    const editor = { id: "u-e", name: "Erin", role: "editor" };
+    m.initiativeFindUnique.mockResolvedValue({ id: "i1", ownerUserId: null, teamLead: null, retiredAt: new Date("2026-11-24T00:00:00.000Z") });
+    const later = await addSiUpdate(editor, { periodId: "2026-12", initiativeId: "i1", status: "ON_TRACK" });
+    expect(later).toEqual({ ok: false, error: expect.stringMatching(/retired on 24 Nov 2026/) });
+    expect(m.recordSiUpdate).not.toHaveBeenCalled();
+
+    expect(await addSiUpdate(editor, { periodId: "2026-11", initiativeId: "i1", status: "COMPLETE" })).toEqual({ ok: true });
+    expect(await addSiUpdate(editor, { periodId: "2026-10", initiativeId: "i1", status: "ON_TRACK" })).toEqual({ ok: true });
+    expect(m.recordSiUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("check the lead permission before saying anything about retirement", async () => {
+    m.initiativeFindUnique.mockResolvedValue({ id: "i1", ownerUserId: "u-other", teamLead: null, retiredAt: new Date("2026-11-24T00:00:00.000Z") });
+    expect(await addSiUpdate(viewer, { periodId: "2026-12", initiativeId: "i1" })).toEqual({ ok: false, error: "Only admins, editors and the SI's lead can update it." });
+  });
+
   it("only change the details fields that are sent", async () => {
     const editor = { id: "u-e", name: "Erin", role: "editor" };
     m.periodFindUnique.mockResolvedValue({ status: "DRAFT", preparedBy: "Alex", meetingDate: new Date("2026-11-05"), updatesDueDate: null, dataAsOf: null });

@@ -20,7 +20,6 @@ import {
 const LABELS: Record<string, string> = {
   initiatives: "Initiatives",
   groups: "Groups",
-  reporting: "Reporting",
   quadrant: "Lift × Value",
   risks: "CIM Risks",
   scorecard: "Owner Scorecard",
@@ -40,6 +39,10 @@ const LABELS: Record<string, string> = {
   "below-the-line": "Below the line",
   definitions: "Definitions",
   inbox: "Inbox",
+  resources: "Resources",
+  decks: "Charter decks",
+  "review-brief": "Review brief",
+  "review-data-quality": "Review data quality",
   review: "Review",
   timeline: "Timeline",
   new: "New",
