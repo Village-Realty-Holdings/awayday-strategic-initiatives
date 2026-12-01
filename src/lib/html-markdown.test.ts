@@ -29,6 +29,16 @@ describe("HTML → Markdown for submitted sources", () => {
     expect(markdown).not.toMatch(/(^|[^\\])<\/?script/);
   });
 
+  it("strips nested and unterminated comments, CDATA and dropped elements until none are left", () => {
+    // One pass over "<!<!-- a -->-- b -->" leaves "<!-- b -->"; the strip repeats until nothing changes.
+    const nested = htmlToMarkdown(`<p>Keep</p><!<!-- a -->-- hidden1 --><scr<!-- -->ipt>alert(2)</script><!-<!-- -->- hidden2 -->`).markdown;
+    expect(nested).toContain("Keep");
+    expect(nested).not.toMatch(/hidden1|hidden2|alert|<!--|(^|[^\\])<\/?script/);
+    // An unterminated comment or CDATA runs to the end, as the HTML spec reads it.
+    expect(htmlToMarkdown(`<p>Shown</p><!-- never closed <p>hidden3</p>`).markdown).toBe("Shown");
+    expect(htmlToMarkdown(`<p>Shown</p><![CDATA[ never closed hidden4`).markdown).toBe("Shown");
+  });
+
   it("keeps only https links, and never javascript: or data: ones", () => {
     const { markdown } = htmlToMarkdown(`<a href="https://contoso.sharepoint.com/a?b=1">pack</a> <a href="javascript:alert(1)">bad</a> <a href="data:text/html,x">d</a>`);
     expect(markdown).toContain("pack (https://contoso.sharepoint.com/a?b=1)");

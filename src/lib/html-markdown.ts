@@ -72,10 +72,24 @@ export function htmlTitle(html: string): string | null {
   return t ? t.slice(0, 200) : null;
 }
 
+/** Comments, CDATA, doctypes/processing instructions and the DROP elements
+ *  removed, repeated until nothing changes: one pass can join the pieces of a
+ *  nested construct ("<!<!-- x -->-- y -->", "<scr<script></script>ipt>")
+ *  into a new one. An unterminated comment or CDATA runs to the end of the
+ *  input, as the HTML spec reads it. */
+function stripUntilStable(html: string): string {
+  let s = html;
+  for (let prev = ""; prev !== s; ) {
+    prev = s;
+    s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").replace(/<![^>]*>|<\?[^>]*>/g, "");
+    for (const tag of DROP) s = s.replace(new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}\\s*>`, "gi"), " ").replace(new RegExp(`<${tag}\\b[^>]*\\/?>`, "gi"), " ");
+  }
+  return s;
+}
+
 export function htmlToMarkdown(html: string): { markdown: string; truncated: boolean } {
   if (html.length > HTML_MARKDOWN_LIMITS.inputBytes) throw new Error("The HTML is larger than allowed.");
-  let s = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "").replace(/<![^>]*>|<\?[^>]*>/g, "");
-  for (const tag of DROP) s = s.replace(new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}\\s*>`, "gi"), " ").replace(new RegExp(`<${tag}\\b[^>]*\\/?>`, "gi"), " ");
+  const s = stripUntilStable(html);
 
   const out: string[] = [];
   const tables: Table[] = [];
