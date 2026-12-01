@@ -26,14 +26,14 @@ describe("HTML → Markdown for submitted sources", () => {
     expect(markdown).not.toMatch(/alert|svg text|Go|secret|onclick/);
     // Markup written as text stays text, escaped so no Markdown renderer can turn it back into HTML.
     expect(markdown).toContain("Text \\<script\\>bad()\\</script\\>");
-    expect(markdown).not.toMatch(/(^|[^\\])<\/?script/);
+    expect(markdown).not.toMatch(/(^|[^\\])<\/?script/i);
   });
 
   it("strips nested and unterminated comments, CDATA and dropped elements until none are left", () => {
     // One pass over "<!<!-- a -->-- b -->" leaves "<!-- b -->"; the strip repeats until nothing changes.
-    const nested = htmlToMarkdown(`<p>Keep</p><!<!-- a -->-- hidden1 --><scr<!-- -->ipt>alert(2)</script><!-<!-- -->- hidden2 -->`).markdown;
+    const nested = htmlToMarkdown(`<p>Keep</p><!<!-- a -->-- hidden1 --><scr<!-- -->ipt>alert(2)</script><SCR<!-- -->IPT>alert(3)</SCRIPT><!-<!-- -->- hidden2 -->`).markdown;
     expect(nested).toContain("Keep");
-    expect(nested).not.toMatch(/hidden1|hidden2|alert|<!--|(^|[^\\])<\/?script/);
+    expect(nested).not.toMatch(/hidden1|hidden2|alert|<!--|(^|[^\\])<\/?script/i);
     // An unterminated comment or CDATA runs to the end, as the HTML spec reads it.
     expect(htmlToMarkdown(`<p>Shown</p><!-- never closed <p>hidden3</p>`).markdown).toBe("Shown");
     expect(htmlToMarkdown(`<p>Shown</p><![CDATA[ never closed hidden4`).markdown).toBe("Shown");
