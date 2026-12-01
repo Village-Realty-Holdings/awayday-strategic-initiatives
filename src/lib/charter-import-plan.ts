@@ -90,13 +90,31 @@ export const areaKpiKey = (planCode: string, areaCode: string) => `${planCode}:$
 // --- What the prior import wrote --------------------------------------------
 
 /**
- * The deck values an import read, kept on its ImportRun so the next import can
- * tell deck changes (export differs from this) from app edits (stored value
- * differs from this). Recorded whether each change was accepted or kept.
+ * One SI in a snapshot. Version 2 (a published version of a plan draft,
+ * plan-draft.ts) adds the SI's source key and retirement; version 1 has none.
+ */
+export type SnapshotSi = {
+  fields: Values<SiField>;
+  tables: CharterTables;
+  sourceKey?: string | null;
+  /** Effective day of the retirement, YYYY-MM-DD, or null when active. */
+  retiredAt?: string | null;
+  retiredReason?: string | null;
+};
+
+/**
+ * Version 1: the deck values an import read, kept on its ImportRun so the next
+ * import can tell deck changes (export differs from this) from app edits
+ * (stored value differs from this). Recorded whether each change was accepted
+ * or kept.
+ *
+ * Version 2: the published state of a plan's managed fields, kept on each
+ * published version of the plan draft. The importer reads it as `prior` the
+ * same way: every v1 field is there, and it ignores the additions.
  */
 export type ImportSnapshot = {
-  version: 1;
-  sis: Record<string, { fields: Values<SiField>; tables: CharterTables }>;
+  version: 1 | 2;
+  sis: Record<string, SnapshotSi>;
   areas: Record<string, Values<AreaField>>;
   kpis: Record<string, Values<KpiField>>;
 };
@@ -112,11 +130,11 @@ export function snapshotFromExport(data: CharterExport): ImportSnapshot {
   return snapshot;
 }
 
-/** A stored snapshot read back from ImportRun.summary, or null when it isn't one. */
+/** A stored snapshot (version 1 or 2) read back from ImportRun.summary or a published version, or null when it isn't one. */
 export function readSnapshot(value: unknown): ImportSnapshot | null {
   if (!value || typeof value !== "object") return null;
   const s = value as Partial<ImportSnapshot>;
-  return s.version === 1 && s.sis && s.areas && s.kpis ? (s as ImportSnapshot) : null;
+  return (s.version === 1 || s.version === 2) && s.sis && s.areas && s.kpis ? (s as ImportSnapshot) : null;
 }
 
 // --- The current state ------------------------------------------------------
