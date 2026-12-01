@@ -198,6 +198,58 @@ export function mappingRag(
   return ragAgainstTarget(value, goal.value, mapping.higherIsBetter);
 }
 
+/** Where a plain-number value sits against its FY27 budget and stretch. */
+export type PlainNumberBand = "ahead" | "on_track" | "at_risk" | "off_track";
+
+/** How the absolute bands decide a plain-number measure's status. */
+export const PLAIN_NUMBER_STATUS_RULE =
+  "Ahead at or beyond the stretch, on track at or beyond the budget; below the budget by no more than the budget-to-stretch gap is at risk, further is off track (both shown as Behind).";
+
+/**
+ * The band a plain-number value falls in, using absolute thresholds from the
+ * mapping's FY27 budget and stretch rather than a percentage: a 10% band is
+ * 0.47 on a 1–5 review score, so 4.20 would read on track against 4.65. With
+ * budget 4.65 and stretch 4.70: 4.70+ ahead, 4.65–4.69 on track, 4.60–4.64 at
+ * risk, below 4.60 off track. Mirrored for lower-is-better. Null when the band
+ * cannot be drawn: no direction, a missing or non-finite figure, or a stretch
+ * that is not beyond the budget in the measure's direction.
+ */
+export function plainNumberBand(value: number | null, budget: number | null | undefined, stretch: number | null | undefined, higherIsBetter: boolean | null): PlainNumberBand | null {
+  if (higherIsBetter === null || value === null || !Number.isFinite(value)) return null;
+  if (typeof budget !== "number" || typeof stretch !== "number" || !Number.isFinite(budget) || !Number.isFinite(stretch)) return null;
+  const sign = higherIsBetter ? 1 : -1;
+  const width = (stretch - budget) * sign;
+  if (!(width > 0)) return null;
+  // Decimal figures such as 4.65 and 4.70 are not exact in binary, so the
+  // comparisons allow a rounding tolerance: 4.60 is exactly one gap below 4.65.
+  const tolerance = 1e-9 * Math.max(1, Math.abs(budget), Math.abs(stretch));
+  const beyond = (target: number) => (value - target) * sign >= -tolerance;
+  if (beyond(stretch)) return "ahead";
+  if (beyond(budget)) return "on_track";
+  return (budget - value) * sign <= width + tolerance ? "at_risk" : "off_track";
+}
+
+const BAND_RAG: Record<PlainNumberBand, Rag> = { ahead: "GREEN", on_track: "AMBER", at_risk: "RED", off_track: "RED" };
+
+/**
+ * The status of a plain-number measure rated in its own scale: the same gates
+ * as `mappingRag` (direction, basis, a comparable goal, a usable value), then
+ * the absolute budget/stretch bands instead of the 10% band. The review has
+ * three status words, so at risk and off track both read Behind.
+ */
+export function plainNumberRag(
+  value: number | null,
+  mapping: Pick<MeasureMapping, "higherIsBetter" | "timeBasis" | "targetBudget"> & { targetStretch?: number | null; displayFormat?: string },
+  quality = "VALID",
+  goal: StatusReference | null = null,
+  quantity?: Quantity,
+): Rag {
+  const gated = mappingRag(value, mapping, quality, goal, quantity);
+  if (gated === "GREY" || quality === "STALE") return gated;
+  const band = plainNumberBand(value, mapping.targetBudget, mapping.targetStretch, mapping.higherIsBetter);
+  return band ? BAND_RAG[band] : "GREY";
+}
+
 /**
  * Whether the goal may be compared with the measure. The measure's quantity is
  * the caller's explicit statement when it makes one, otherwise what the
@@ -315,6 +367,8 @@ export type MeasureOriginInput = {
    * example "On track" beside an approved "Behind · October beat budget").
    */
   approvedLabel?: string | null;
+  /** The rule the status was decided by, when not the 10% band. */
+  statusRule?: string;
   rows: RowsByMetric;
   names: ReadonlyMap<string, string>;
   period: string;
@@ -323,6 +377,7 @@ export type MeasureOriginInput = {
 /** Where a measure's value came from and how its status was reached. */
 export function measureOrigin(input: MeasureOriginInput): MeasureOrigin {
   const { number, rag, target, mapping, reference, gap, approvedLabel } = input;
+  const rule = input.statusRule ?? STATUS_RULE;
   const value = valueOrigin(input);
   const calculated = calculatedOrigin(input);
   // The reviewer's approved status wins. The label beside the colour must be the
@@ -387,7 +442,7 @@ export function measureOrigin(input: MeasureOriginInput): MeasureOrigin {
       direction,
       basis: approved
         ? `The reviewer approved “${approved}”; the difference from the ${reference.label.toLowerCase()} is shown as context.`
-        : `Compared with the ${reference.label.toLowerCase()}, the figure this measure's definition states. ${STATUS_RULE}`,
+        : `Compared with the ${reference.label.toLowerCase()}, the figure this measure's definition states. ${rule}`,
     },
   };
 }

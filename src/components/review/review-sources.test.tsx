@@ -34,6 +34,7 @@ describe("review sources on the page", () => {
       <BriefSources
         sources={[source({ title: "<b>pack</b>", retrieved: "2026-11-16", covers: "P&L" }), source({ key: "S2", kind: "note", href: null, location: "DOMO query" }), source({ key: "S3", kind: "r2", href: "/api/review-sources/f1" })]}
         notes={[{ id: "n1", headline: "Final vs draft.", body: "Uses the final.", tone: null }]}
+        canDownload
       />,
     );
     expect(html).toContain('id="source-S1"');
@@ -43,5 +44,14 @@ describe("review sources on the page", () => {
     expect(html).toContain('href="/api/review-sources/f1"');
     expect(html).toContain("Data notes");
     expect(html).toContain("Final vs draft.");
+  });
+
+  it("lists an uploaded file without its download link for someone who cannot edit", () => {
+    const sources = [source({}), source({ key: "S3", kind: "r2", title: "October pack", href: "/api/review-sources/f1" })];
+    const viewer = renderToStaticMarkup(<BriefSources sources={sources} notes={[]} />);
+    expect(viewer).not.toContain("/api/review-sources/");
+    expect(viewer).toContain("October pack");
+    expect(viewer).toContain('href="https://example.com/a"');
+    expect(renderToStaticMarkup(<BriefSources sources={sources} notes={[]} canDownload />)).toContain('href="/api/review-sources/f1"');
   });
 });

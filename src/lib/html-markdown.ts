@@ -13,6 +13,8 @@ export const HTML_MARKDOWN_LIMITS = { inputBytes: 25 * 1024 * 1024, outputChars:
 const DROP = ["script", "style", "template", "noscript", "iframe", "object", "embed", "svg", "math", "canvas", "form", "select", "textarea", "button", "head", "title"];
 /** DROP elements that never have a closing tag. */
 const VOID_DROP = new Set(["embed"]);
+/** DROP elements whose content is raw text: with no closing tag they run to the end of the input. */
+const RAW_TEXT_DROP = new Set(["script", "style", "textarea", "title", "iframe", "noscript"]);
 const BLOCK = new Set(["p", "div", "section", "article", "header", "footer", "main", "aside", "nav", "figure", "figcaption", "blockquote", "address", "details", "summary", "dl", "dt", "dd", "hr", "pre"]);
 
 const NAMED: Record<string, string> = {
@@ -82,15 +84,20 @@ export function htmlTitle(html: string): string | null {
 
 /** Comments, CDATA, doctypes/processing instructions and the DROP elements
  *  removed, repeated until nothing changes: one pass can join the pieces of a
- *  nested construct ("<!<!-- x -->-- y -->", "<scr<script></script>ipt>")
- *  into a new one. An unterminated comment, CDATA, doctype or processing
- *  instruction runs to the end of the input, as the HTML spec reads it, and so
- *  does a DROP element with no closing tag: everything after an unmatched
- *  opening tag is dropped. Each pass is linear; searching on from every
- *  unmatched opening tag made "<style>".repeat(40000) take seconds. */
+ *  nested construct ("<!<!-- x -->-- y -->") into a new one. An unterminated
+ *  comment, CDATA, doctype or processing instruction runs to the end of the
+ *  input, as the HTML spec reads it.
+ *
+ *  Each pass is linear, and real documents settle in one or two. Nesting can
+ *  need one pass per level ("<".repeat(n) + "<!---->" + "!---->".repeat(n)),
+ *  so passes are capped; after the cap, every "<" that could still open a
+ *  comment, CDATA, doctype, processing instruction or DROP tag is replaced by a
+ *  space. A single character cannot be rejoined into markup, so the result is
+ *  fully stripped, and the whole strip stays linear in the input. */
 function stripUntilStable(html: string): string {
   let s = html;
-  for (let prev = ""; prev !== s; ) {
+  for (let pass = 0, prev = ""; prev !== s; pass++) {
+    if (pass === MAX_STRIP_PASSES) return s.replace(LEFTOVER_OPENER, " ");
     prev = s;
     s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, "").replace(/<![^>]*(?:>|$)|<\?[^>]*(?:>|$)/g, "");
     for (const tag of DROP) s = dropElements(s, tag);
@@ -98,16 +105,24 @@ function stripUntilStable(html: string): string {
   return s;
 }
 
-/** Every `tag` element removed (replaced by a space), in one linear pass. A
- *  void or self-closing opening tag (`<embed>`, `<svg/>`) is dropped alone,
- *  whatever follows it. Any other opening tag is dropped with everything up to
- *  its closing tag, or with everything after it when none follows, so no
- *  part of the input is searched twice. */
+const MAX_STRIP_PASSES = 8;
+const LEFTOVER_OPENER = new RegExp(`<(?=[!?]|\\/?(?:${DROP.join("|")})\\b)`, "gi");
+
+/** Every `tag` element removed (replaced by a space), in one linear pass.
+ *  - A void or self-closing opening tag (`<embed>`, `<svg/>`) is dropped alone.
+ *  - Any other opening tag is dropped with everything up to its closing tag.
+ *  - With no closing tag after it, a raw-text element (`<script>`, `<style>`,
+ *    `<textarea>`, `<title>`…) runs to the end of the input, as a browser reads
+ *    it; any other (`<head>`, whose closing tag is optional, `<form>`,
+ *    `<select>`…) drops only its opening tag and the rest is read on.
+ *  Once no closing tag follows, none follows any later opening tag either, so
+ *  the closing tag is never searched for twice. */
 function dropElements(s: string, tag: string): string {
   const open = new RegExp(`<${tag}\\b`, "gi");
   const close = new RegExp(`<\\/${tag}\\s*>`, "gi");
   let out = "";
   let pos = 0;
+  let closeMayFollow = true;
   for (;;) {
     open.lastIndex = pos;
     const o = open.exec(s);
@@ -115,14 +130,17 @@ function dropElements(s: string, tag: string): string {
     out += `${s.slice(pos, o.index)} `;
     const end = s.indexOf(">", o.index);
     if (end < 0) return out;
-    if (VOID_DROP.has(tag) || s[end - 1] === "/") {
-      pos = end + 1;
-      continue;
+    if (!VOID_DROP.has(tag) && s[end - 1] !== "/" && closeMayFollow) {
+      close.lastIndex = end + 1;
+      const c = close.exec(s);
+      if (c) {
+        pos = c.index + c[0].length;
+        continue;
+      }
+      closeMayFollow = false;
     }
-    close.lastIndex = end + 1;
-    const c = close.exec(s);
-    if (!c) return out;
-    pos = c.index + c[0].length;
+    if (!VOID_DROP.has(tag) && s[end - 1] !== "/" && RAW_TEXT_DROP.has(tag)) return out;
+    pos = end + 1;
   }
 }
 

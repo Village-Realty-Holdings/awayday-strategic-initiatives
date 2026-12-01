@@ -23,8 +23,12 @@ export function CitedSources({ keys, sources }: { keys: readonly string[] | unde
 
 const KIND_LABEL: Record<string, string> = { link: "Link", sharepoint: "SharePoint", r2: "File", app: "In the app", note: "Note" };
 
-/** The month's brief sources and data notes, inside the page's Sources card. */
-export function BriefSources({ sources, notes }: { sources: readonly ReviewSourceEntry[]; notes: readonly SoWhat[] }) {
+/**
+ * The month's brief sources and data notes, inside the page's Sources card. An
+ * uploaded file ("r2") downloads through a route only editors and admins may
+ * use, so for anyone else it is listed by title without a link.
+ */
+export function BriefSources({ sources, notes, canDownload = false }: { sources: readonly ReviewSourceEntry[]; notes: readonly SoWhat[]; canDownload?: boolean }) {
   if (sources.length === 0 && notes.length === 0) return null;
   return (
     <div className="mb-4 flex flex-col gap-4">
@@ -33,7 +37,7 @@ export function BriefSources({ sources, notes }: { sources: readonly ReviewSourc
           {sources.map((s) => (
             <li key={s.key} id={`source-${s.key}`} className="scroll-mt-24">
               <span className="font-semibold text-ink">{s.key}</span>{" "}
-              {s.href ? (
+              {s.href && (s.kind !== "r2" || canDownload) ? (
                 <a href={s.href} className="text-ink underline" {...(s.kind === "r2" ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
                   {s.title}
                 </a>

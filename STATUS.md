@@ -12,12 +12,23 @@
   3. `configure-fy27-targets-2026-10.ts` — **applied.**
   4. `configure-guest-review-measure-2026-12.ts` — **applied.**
   5. `configure-deck-review-pillars-2026-12.ts` — **applied.**
-- **Follow-ups** (fix PR after the release): source downloads limited to
-  editors and admins; plain-number measures with an FY27 budget and stretch
-  are rated against their goal (Guest); linear HTML→Markdown stripping and
-  escaped link URLs; the configure scripts write their snapshot before the
-  commit, refuse a missing or existing snapshot file and use a 60 s
-  serializable transaction (plans and outputs unchanged).
+- **Follow-ups** (fix PR #41 after the release):
+  - Source downloads are limited to editors and admins; viewers see uploaded
+    sources listed without a link.
+  - A plain-number measure with an FY27 budget and stretch (Guest) is rated
+    on absolute bands from them: ahead at or beyond the stretch, on track at or
+    beyond the budget, at risk within one budget-to-stretch gap below it, off
+    track further below. The review has three status words, so at risk and
+    off track both read Behind. Guest: YTD 4.65 on track, October 4.64 at risk.
+  - HTML→Markdown: each strip pass is linear and the passes are capped at 8,
+    so the whole strip is linear in the input. Deeper nesting is neutralised
+    rather than unwrapped: every "<" that could still open markup becomes a
+    space. Only raw-text elements (script, style, textarea, title, iframe,
+    noscript) with no closing tag run to the end of the input. Link URLs are
+    escaped.
+  - The configure scripts write their snapshot before the commit and move it
+    aside if the commit fails. They refuse a missing or existing snapshot file
+    and use a 60 s serializable transaction. Plans and outputs are unchanged.
 
 ## Release candidate `release/si-2026-12-01` (2026-12-01, PR #39 — released, see above)
 
@@ -59,9 +70,9 @@ before this code runs, after a backup and with approval.
   FY27, 4.70 stretch) and makes `user_review:guest_review_score` Guest's
   primary measure (2026 goal 4.65, one active mapping). The October figures
   (4.64 month, 4.65 YTD) are existing approved observations. The review shows
-  the goal; since the post-release follow-up PR a plain-number measure with
-  an FY27 budget and stretch is rated against it, so Guest (YTD 4.65 against
-  4.65) reads on track; enablers cannot carry a hand-set status ("floor breached").
+  the goal; since PR #41, a plain-number measure with an FY27 budget and
+  stretch is rated on absolute bands from them, so Guest (YTD 4.65, budget
+  4.65, stretch 4.70) reads on track; enablers cannot carry a hand-set status ("floor breached").
 - **Pillar objectives and owners** from the v3 deck's pending deck-review items:
   `prisma/configure-deck-review-pillars-2026-12.ts` sets nine objectives
   (TRevPAR's included) and five owner lists. Initiative-level deck items and

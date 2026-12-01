@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DECK_REVIEW_PILLAR_CORRECTIONS } from "./deck-review-pillars-2026-12";
 import { GUEST_REVIEW_MEASURE_CORRECTIONS } from "./guest-review-measure-2026-12";
 import { goalQuantityFor, metricKind, parseTargetMarkers, primaryGoalMarker, quantityOfKind, ratingKind } from "./review-format";
-import { mappingRag, statusGap } from "./kpi-measure-mapping";
+import { plainNumberRag, statusGap } from "./kpi-measure-mapping";
 import { blockingDrift, describeChange, describeDrift, planCorrections, type Correction, type StoredState } from "./reviewed-corrections";
 
 const guestTarget = "75% target; 80% stretch";
@@ -81,10 +81,12 @@ describe("Guest review score as Guest Experience's measure", () => {
     expect(goal).toMatchObject({ value: 4.65, reference: "2026" });
     const measuredIn = quantityOfKind(kind);
     const ref = { value: goal!.value, label: "2026 goal", quantity: goalQuantityFor(goal!.unit, measuredIn) };
-    const rated = { higherIsBetter: true, timeBasis: "YTD", displayFormat: "number" };
-    // October YTD 4.65 meets the 4.65 goal: on track, as the reviewed page says.
+    const rated = { ...to, timeBasis: "YTD" };
+    // YTD 4.65 meets the 4.65 budget: on track. October's 4.64 is within one
+    // budget-to-stretch gap below it: at risk, which the review shows as Behind.
     expect(statusGap(4.65, rated, "VALID", ref, measuredIn)).toBeNull();
-    expect(mappingRag(4.65, rated, "VALID", ref, measuredIn)).toBe("AMBER");
+    expect(plainNumberRag(4.65, rated, "VALID", ref, measuredIn)).toBe("AMBER");
+    expect(plainNumberRag(4.64, rated, "VALID", ref, measuredIn)).toBe("RED");
   });
 
   it("refuses to create a second active measure on Guest, or to overwrite an edited line", () => {
