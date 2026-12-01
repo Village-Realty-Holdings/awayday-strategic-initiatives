@@ -33,11 +33,30 @@ before this code runs, after a backup and with approval.
   +1 pt), the FY27 planning definitions and mappings (GROW as ~5,000 / ~6,800
   units), the October measures' FY27 lines and the plan's EBITDA line.
   Applied locally 2026-12-01 (19 changes).
+- **Guest Experience** is measured by the average guest review score, as the
+  October 2026 Results page measures it (decided 2026-12-01), replacing the
+  satisfaction score 75% / 80%: `prisma/configure-guest-review-measure-2026-12.ts`
+  rewrites the area's and FY27 planning definition's measure lines (4.65 in
+  FY27, 4.70 stretch) and makes `user_review:guest_review_score` Guest's
+  primary measure (2026 goal 4.65, one active mapping). The October figures
+  (4.64 month, 4.65 YTD) are existing approved observations. The review shows
+  the goal but does not rate a plain-number measure, so Guest's status stays
+  neutral; enablers cannot carry a hand-set status ("floor breached").
+- **Pillar objectives and owners** from the v3 deck's pending deck-review items:
+  `prisma/configure-deck-review-pillars-2026-12.ts` sets nine objectives
+  (TRevPAR's included) and five owner lists. Initiative-level deck items and
+  the enablers' FY27 target lines stay in the deck review for an admin.
+  Both scripts share `prisma/reviewed-corrections-runner.ts` (dry run by
+  default, drift guard, serializable transaction, audit rows, `--revert` from
+  the snapshot). Applied locally 2026-12-01 (7 + 14 changes); revert and
+  re-apply verified.
 - **Deck matcher** keeps an admin's earlier mapping for the same charter on
   re-upload.
-- **Production data steps after the migrations** (each a dry run first, with a
-  Neon backup): `configure-october-2026-goal-lines.ts`, then
-  `configure-fy27-grow-count.ts`, then `configure-fy27-targets-2026-10.ts`.
+- **Production data steps after the migrations** (each a dry run first, then
+  `--apply --snapshot`, with a Neon backup; stop on any drift):
+  `configure-october-2026-goal-lines.ts`, `configure-fy27-grow-count.ts`,
+  `configure-fy27-targets-2026-10.ts`, `configure-guest-review-measure-2026-12.ts`,
+  then `configure-deck-review-pillars-2026-12.ts`.
 - **Checks on this branch:** see the commit body; lint, typecheck, build and
   the full test suite were run before cutting.
 
