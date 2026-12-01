@@ -1,10 +1,10 @@
 # Status
 
-## Release candidate `release/si-2026-12-01` (2026-12-01, not pushed, not deployed)
+## Release candidate `release/si-2026-12-01` (2026-12-01, PR #39, not deployed)
 
 Cut from `origin/master` (`7e508ea`, Next.js 16.4.6 already on master). It
 carries the SI work reviewed locally since 2026-11-30, as plain commits with no
-local-only setup (dev ports, local agent rules). **Not pushed, no PR, nothing
+local-only setup (dev ports, local agent rules). **PR #39, nothing
 deployed.** Production needs `prisma migrate deploy` for the new migrations
 before this code runs, after a backup and with approval.
 
@@ -24,9 +24,20 @@ before this code runs, after a backup and with approval.
   cookie fallback when signed out); admin AI on/off switch (AI hidden with no key);
   admin default month for the review and Inbox.
 - **FY27:GROW** is measured as a count: `prisma/configure-fy27-grow-count.ts`
-  (dry run by default) changes only its unit and display format. Targets
-  `23% budget; 28% stretch` are unchanged: Angel to confirm count targets
-  with Alex.
+  (dry run by default) changes only its unit and display format.
+- **FY27 targets** follow the 12 Nov board pre-read, as the October 2026
+  Results page and the v3 charter deck state them:
+  `prisma/configure-fy27-targets-2026-10.ts` (dry run by default, drift guard,
+  audit, `--revert`) sets the areas' FY27 lines (M&A $33M, 1/3 tuck-ins, $47M
+  stretch; adds 22% / 30%; churn 12% / 11%; TRevPAR +1% / +3%; margin +25 bps /
+  +1 pt), the FY27 planning definitions and mappings (GROW as ~5,000 / ~6,800
+  units), the October measures' FY27 lines and the plan's EBITDA line.
+  Applied locally 2026-12-01 (19 changes).
+- **Deck matcher** keeps an admin's earlier mapping for the same charter on
+  re-upload.
+- **Production data steps after the migrations** (each a dry run first, with a
+  Neon backup): `configure-october-2026-goal-lines.ts`, then
+  `configure-fy27-grow-count.ts`, then `configure-fy27-targets-2026-10.ts`.
 - **Checks on this branch:** see the commit body; lint, typecheck, build and
   the full test suite were run before cutting.
 
