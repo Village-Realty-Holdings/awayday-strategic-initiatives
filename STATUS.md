@@ -1,5 +1,65 @@
 # Status
 
+## Release candidate `release/si-2026-12-01` (2026-12-01, PR #39, not deployed)
+
+Cut from `origin/master` (`7e508ea`, Next.js 16.4.6 already on master). It
+carries the SI work reviewed locally since 2026-11-30, as plain commits with no
+local-only setup (dev ports, local agent rules). **PR #39, nothing
+deployed.** Production needs `prisma migrate deploy` for the new migrations
+before this code runs, after a backup and with approval.
+
+- **Plans:** charter-export importer with previewed dry runs and SI retirement
+  (ADR 0004); charter decks uploaded, reviewed and applied by admins.
+- **Review brief** (ADR 0005): Markdown brief with a linter (CLI, MCP, UI),
+  cited sources, preview/apply for admins; figures written as observations
+  with revisions and provenance.
+- **Resources** (ADR 0006/0007): ranked sources across months (SI App and
+  people's manual input included), per-field decisions by admins, "Accept all
+  from priority" and "Accept all single-source values", the review assistant
+  chat in Edit Mode (suggests only); MCP `send_review_brief` /
+  `send_review_source` (sending defaults to admins).
+- **Ask** answers by role; published reviews saved as Markdown snapshots; the
+  Board Narrative is retired (`/reporting` redirects).
+- **Account menu** with Light/Dark/System saved per account (new `User.theme`,
+  cookie fallback when signed out); admin AI on/off switch (AI hidden with no key);
+  admin default month for the review and Inbox.
+- **FY27:GROW** is measured as a count: `prisma/configure-fy27-grow-count.ts`
+  (dry run by default) changes only its unit and display format.
+- **FY27 targets** follow the 12 Nov board pre-read, as the October 2026
+  Results page and the v3 charter deck state them:
+  `prisma/configure-fy27-targets-2026-10.ts` (dry run by default, drift guard,
+  audit, `--revert`) sets the areas' FY27 lines (M&A $33M, 1/3 tuck-ins, $47M
+  stretch; adds 22% / 30%; churn 12% / 11%; TRevPAR +1% / +3%; margin +25 bps /
+  +1 pt), the FY27 planning definitions and mappings (GROW as ~5,000 / ~6,800
+  units), the October measures' FY27 lines and the plan's EBITDA line.
+  Applied locally 2026-12-01 (19 changes).
+- **Guest Experience** is measured by the average guest review score, as the
+  October 2026 Results page measures it (decided 2026-12-01), replacing the
+  satisfaction score 75% / 80%: `prisma/configure-guest-review-measure-2026-12.ts`
+  rewrites the area's and FY27 planning definition's measure lines (4.65 in
+  FY27, 4.70 stretch) and makes `user_review:guest_review_score` Guest's
+  primary measure (2026 goal 4.65, one active mapping). The October figures
+  (4.64 month, 4.65 YTD) are existing approved observations. The review shows
+  the goal but does not rate a plain-number measure, so Guest's status stays
+  neutral; enablers cannot carry a hand-set status ("floor breached").
+- **Pillar objectives and owners** from the v3 deck's pending deck-review items:
+  `prisma/configure-deck-review-pillars-2026-12.ts` sets nine objectives
+  (TRevPAR's included) and five owner lists. Initiative-level deck items and
+  the enablers' FY27 target lines stay in the deck review for an admin.
+  Both scripts share `prisma/reviewed-corrections-runner.ts` (dry run by
+  default, drift guard, serializable transaction, audit rows, `--revert` from
+  the snapshot). Applied locally 2026-12-01 (7 + 14 changes); revert and
+  re-apply verified.
+- **Deck matcher** keeps an admin's earlier mapping for the same charter on
+  re-upload.
+- **Production data steps after the migrations** (each a dry run first, then
+  `--apply --snapshot`, with a Neon backup; stop on any drift):
+  `configure-october-2026-goal-lines.ts`, `configure-fy27-grow-count.ts`,
+  `configure-fy27-targets-2026-10.ts`, `configure-guest-review-measure-2026-12.ts`,
+  then `configure-deck-review-pillars-2026-12.ts`.
+- **Checks on this branch:** see the commit body; lint, typecheck, build and
+  the full test suite were run before cutting.
+
 _Last updated 2026-11-20. **The October parity corrections and the executive
 summary reproduction are merged and deployed.** PR #30 squashed to `a3ee1c5`; Cloudflare Workers Builds
 reported success for that commit and deployed version `58331ab7` at 100% traffic.

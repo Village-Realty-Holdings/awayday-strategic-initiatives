@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { saveReview, unpublishReview } from "@/app/(app)/review-actions";
-import { FINANCIALS_SCOPE, fmtLong, SUMMARY_SCOPE, type ReviewPeriodStatus, type SoWhat } from "@/lib/review-model";
+import { FINANCIALS_SCOPE, fmtLong, READING_SCOPE, SUMMARY_SCOPE, type ReviewPeriodStatus, type SoWhat } from "@/lib/review-model";
 import { type EditorSoWhat, SoWhatEditor } from "./so-what-editor";
 import { PeriodStatusBadge } from "./status";
 
@@ -27,6 +27,8 @@ export function ReviewEditor({
   updatesDueDate,
   dataAsOf,
   observedAsOf,
+  reading: initialReading = [],
+  readingOpen = true,
   summary: initialSummary,
   financials: initialFinancials,
   financialsOpen = true,
@@ -44,6 +46,10 @@ export function ReviewEditor({
   dataAsOf: string | null;
   /** Data-as-of derived from the month's KPI values. */
   observedAsOf: string | null;
+  /** Notes on how to read the month. Empty when the plan reserves the READING code. */
+  reading?: SoWhat[];
+  /** False when an area of the active plan already uses the READING code. */
+  readingOpen?: boolean;
   summary: SoWhat[];
   /** The financial-bridge commentary. Empty when the plan reserves the FINANCIALS code. */
   financials: SoWhat[];
@@ -53,13 +59,17 @@ export function ReviewEditor({
   /** SIs with an update for the month, out of all SIs. */
   updated: { done: number; total: number };
 }) {
+  const [reading, setReading] = useState(() => toEditor(initialReading));
   const [summary, setSummary] = useState(() => toEditor(initialSummary));
   const [financials, setFinancials] = useState(() => toEditor(initialFinancials));
   const [byArea, setByArea] = useState<Record<string, EditorSoWhat[]>>(() => Object.fromEntries(areas.map((a) => [a.code, toEditor(a.soWhats)])));
   const [confirming, setConfirming] = useState(false);
   const locked = status === "PUBLISHED";
 
+  // Saving replaces every scope the month offers, so every scope the month
+  // offers is sent — leaving one out would delete its stored rows.
   const payload = JSON.stringify([
+    ...(readingOpen ? reading.map((s) => ({ scope: READING_SCOPE, headline: s.headline, body: s.body, tone: s.tone || null })) : []),
     ...summary.map((s) => ({ scope: SUMMARY_SCOPE, headline: s.headline, body: s.body, tone: s.tone || null })),
     ...(financialsOpen ? financials.map((s) => ({ scope: FINANCIALS_SCOPE, headline: s.headline, body: s.body, tone: s.tone || null })) : []),
     ...areas.flatMap((a) => (byArea[a.code] ?? []).map((s) => ({ scope: a.code, headline: s.headline, body: s.body, tone: s.tone || null }))),
@@ -115,6 +125,14 @@ export function ReviewEditor({
               {updated.done} of {updated.total} SIs have an update for {periodLabel}. Publishing locks updates for the month in Inbox.
             </p>
           </Card>
+
+          {readingOpen && (
+            <section>
+              <h2 className="mb-1 text-sm font-semibold text-ink">Reading {periodLabel}</h2>
+              <p className="mb-3 text-xs text-ink-muted">Notes on how to read the month, shown at the top of the review: a one-off event, the basis the figures use, a restatement. A short bold lead, then the note.</p>
+              <SoWhatEditor scopeLabel="reading notes" items={reading} onChange={setReading} locked={locked} />
+            </section>
+          )}
 
           <section>
             <h2 className="mb-1 text-sm font-semibold text-ink">Summary so-whats</h2>

@@ -138,6 +138,14 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* The shell is a fixed-height frame whose content panel (.app-inset) scrolls;
+   the document itself never does, so it must not rubber-band either (a wheel
+   over the sidebar would otherwise pull the whole frame past its content). */
+html,
+body {
+  overscroll-behavior: none;
+}
+
 body {
   background: var(--color-bg);
   color: var(--color-ink);
@@ -279,6 +287,14 @@ body {
   outline: 1.5px dashed var(--color-border-strong);
 }
 
+/* The review assistant (components/review/review-chat.tsx): room for the panel
+   beside the review on wide screens. */
+@media (min-width: 1280px) {
+  .app-inset[data-side-panel] {
+    padding-right: 24rem;
+  }
+}
+
 ::selection {
   background: color-mix(in oklch, var(--color-navy) 22%, transparent);
 }
@@ -372,45 +388,8 @@ body {
   border-radius: 8px;
 }
 
-/* Board Narrative: render the generated markdown as a polished, board-grade
-   document (on screen and in the print-to-PDF export). Reuses the shared
-   [data-chrome] / .no-print print rules above. */
-.bn-doc {
-  color: var(--color-ink);
-  font-size: 0.92rem;
-}
-.bn-doc h2 {
-  color: var(--color-navy-deep);
-  font-size: 1.02rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  margin: 1.35rem 0 0.45rem;
-}
-.bn-doc > :first-child { margin-top: 0; }
-.bn-doc h3 {
-  color: var(--color-navy-deep);
-  font-size: 0.92rem;
-  font-weight: 600;
-  margin: 1rem 0 0.3rem;
-}
-.bn-doc p { margin: 0 0 0.65rem; line-height: 1.6; }
-.bn-doc ul, .bn-doc ol { margin: 0 0 0.75rem 1.2rem; }
-.bn-doc ul { list-style: disc; }
-.bn-doc ol { list-style: decimal; }
-.bn-doc li { margin: 0.2rem 0; line-height: 1.55; }
-.bn-doc li::marker { color: var(--color-gold-deep); }
-.bn-doc strong { color: var(--color-navy-deep); font-weight: 700; }
-
+/* Print page margins (the review and other print exports). */
 @media print {
-  .bn-card {
-    border: 0 !important;
-    box-shadow: none !important;
-    border-radius: 0 !important;
-    padding: 0 !important;
-    max-width: none !important;
-  }
-  .bn-doc h2, .bn-doc h3 { break-after: avoid; }
-  .bn-doc p, .bn-doc li { break-inside: avoid; }
   @page { margin: 0.85in 0.8in; }
 }
 

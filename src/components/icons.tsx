@@ -22,6 +22,19 @@ import {
   CheckmarkCircle02Icon,
   Clock01Icon,
   CloudUploadIcon,
+  Csv01Icon,
+  DatabaseImportIcon,
+  FolderLibraryIcon,
+  AiChat02Icon,
+  StopCircleIcon,
+  CheckListIcon,
+  Doc01Icon,
+  FileChartColumnIcon,
+  FileCodeIcon,
+  HtmlFile01Icon,
+  Pdf01Icon,
+  Ppt01Icon,
+  Txt01Icon,
   CompassIcon,
   Copy01Icon,
   DashboardSquare01Icon,
@@ -145,6 +158,21 @@ export const Send = make(SentIcon, "Send");
 export const Download = make(Download01Icon, "Download");
 export const Upload = make(Upload01Icon, "Upload");
 export const UploadCloud = make(CloudUploadIcon, "UploadCloud");
+
+// File types (the Sources panel's badges)
+export const FilePdf = make(Pdf01Icon, "FilePdf");
+export const FileHtml = make(HtmlFile01Icon, "FileHtml");
+export const FileSlides = make(Ppt01Icon, "FileSlides");
+export const FileCsv = make(Csv01Icon, "FileCsv");
+export const FileTxt = make(Txt01Icon, "FileTxt");
+export const FileDoc = make(Doc01Icon, "FileDoc");
+export const FileSheet = make(FileChartColumnIcon, "FileSheet");
+export const FileMarkdown = make(FileCodeIcon, "FileMarkdown");
+export const AppImports = make(DatabaseImportIcon, "AppImports");
+export const Resources = make(FolderLibraryIcon, "Resources");
+export const AiChat = make(AiChat02Icon, "AiChat");
+export const StopCircle = make(StopCircleIcon, "StopCircle");
+export const CheckList = make(CheckListIcon, "CheckList");
 export const Paperclip = make(Attachment01Icon, "Paperclip");
 export const Eye = make(ViewIcon, "Eye");
 export const SlidersHorizontal = make(SlidersHorizontalIcon, "SlidersHorizontal");

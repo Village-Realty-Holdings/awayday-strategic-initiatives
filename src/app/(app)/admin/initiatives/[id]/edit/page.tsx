@@ -3,6 +3,7 @@ import { TriangleAlert } from "@/components/icons";
 import { Alert } from "@/components/ui/alert";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { prisma } from "@/lib/prisma";
+import { getAiFeatures } from "@/lib/ai-features";
 import { requireEditor } from "@/lib/session";
 import { InitiativeForm } from "@/components/initiative-form";
 import { updateInitiative } from "@/app/(app)/initiatives/actions";
@@ -80,6 +81,7 @@ export default async function EditInitiativePage({
         )}
 
         <InitiativeForm
+          aiDraft={(await getAiFeatures()).available}
           action={updateInitiative}
           initiative={initiative}
           submitLabel="Save changes"

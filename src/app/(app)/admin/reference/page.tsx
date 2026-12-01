@@ -6,6 +6,8 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Textarea } from "@/components/ui/textarea";
 import { requireAdmin } from "@/lib/session";
+import { getDefaultMonth, getReviewPeriodIndex } from "@/lib/review-data";
+import { periodLabel } from "@/lib/review-model";
 import { getEbitdaBuild, getPillars, getScorecardGoals } from "@/lib/strategy-reference-data";
 import { BRIDGE_KINDS, GOAL_COLORS, formatPillarItems, type BridgeRow, type Goal, type Pillar } from "@/lib/strategy-reference";
 import {
@@ -13,8 +15,14 @@ import {
   adminDeleteScorecardGoal,
   adminSaveScorecardGoal,
   adminSavePillar,
+  adminSetDefaultMonth,
   adminSetEbitdaBuild,
+  adminSetPillarLayout,
+  adminSetAiFeatures,
 } from "./actions";
+import { getAiFeatures } from "@/lib/ai-features";
+import { PILLAR_LAYOUTS, PILLAR_LAYOUT_LABEL } from "@/lib/review-layout";
+import { getPillarLayout } from "@/lib/review-layout-data";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Strategy reference — Awayday" };
@@ -23,6 +31,9 @@ const ERRORS: Record<string, string> = {
   "pillar-name": "A pillar needs a name.",
   "goal-name": "A goal needs a category and a name.",
   "goal-missing": "That goal no longer exists.",
+  layout: "Choose one of the listed layouts.",
+  ai: "Choose on or off.",
+  "default-month": "Choose a month, or leave it blank.",
 };
 
 const SECTION = "scroll-mt-24 rounded-xl border border-border bg-surface p-5";
@@ -32,7 +43,16 @@ const BLANK_ROWS = 3;
 export default async function StrategyReferencePage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   await requireAdmin();
   const { error } = await searchParams;
-  const [ebitda, pillars, goals] = await Promise.all([getEbitdaBuild(), getPillars(), getScorecardGoals()]);
+  const [ebitda, pillars, goals, pillarLayout, ai, defaultMonth, periodIndex] = await Promise.all([
+    getEbitdaBuild(),
+    getPillars(),
+    getScorecardGoals(),
+    getPillarLayout(),
+    getAiFeatures(),
+    getDefaultMonth(),
+    getReviewPeriodIndex(),
+  ]);
+  const lastActive = periodIndex.periods[0];
   const bridge: (BridgeRow | null)[] = [...(ebitda?.bridge ?? []), ...Array<null>(BLANK_ROWS).fill(null)];
 
   return (
@@ -40,13 +60,80 @@ export default async function StrategyReferencePage({ searchParams }: { searchPa
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-ink">Strategy reference</h1>
         <p className="mt-1 text-sm text-ink-muted">
-          The EBITDA build, the 2026 pillars and the Financial &amp; Operating Scorecard goals. The AI board update and
+          The default month, the review layout, the EBITDA build, the 2026 pillars and the Financial &amp; Operating Scorecard goals. The AI board update and
           Ask panel quote these figures, and the scorecard goals&apos; CIM links suggest KPIs on the initiative form.
         </p>
         {error && ERRORS[error] && (
           <p className="mt-4 rounded-lg border border-risk/40 bg-risk-soft px-3.5 py-2.5 text-sm text-ink">{ERRORS[error]}</p>
         )}
       </div>
+
+      <section id="layout" className={SECTION}>
+        <h2 className="text-sm font-semibold text-ink">Review layout</h2>
+        <p className="mt-1 text-note text-ink-muted">
+          How each pillar&apos;s figures appear on the monthly review, for everyone. Both layouts read the same data. To compare
+          without changing this, add <code>?layout=scorecard</code> or <code>?layout=report</code> to a review address.
+        </p>
+        <form action={adminSetPillarLayout} className="mt-4 flex flex-wrap items-end gap-3">
+          <Label className={FIELD}>
+            Pillar layout
+            <NativeSelect name="layout" defaultValue={pillarLayout} size="sm">
+              {PILLAR_LAYOUTS.map((layout) => (
+                <option key={layout} value={layout}>
+                  {PILLAR_LAYOUT_LABEL[layout]}
+                </option>
+              ))}
+            </NativeSelect>
+          </Label>
+          <SubmitButton size="sm">Save layout</SubmitButton>
+        </form>
+      </section>
+
+      <section id="ai" className={SECTION}>
+        <h2 className="text-sm font-semibold text-ink">AI features</h2>
+        <p className="mt-1 text-note text-ink-muted">
+          The Ask panel, the review assistant, charter assists and Draft with Claude. When they are off, or when no
+          API key is set, they are hidden for everyone and their actions refuse to run. Everything else keeps working.
+        </p>
+        <p className="mt-2 text-note text-ink" role="status">
+          {ai.available ? "AI features are on." : ai.reason}
+        </p>
+        <form action={adminSetAiFeatures} className="mt-4 flex flex-wrap items-end gap-3">
+          <Label className={FIELD}>
+            AI features
+            <NativeSelect name="ai" defaultValue={ai.enabled ? "on" : "off"} size="sm">
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </NativeSelect>
+          </Label>
+          <SubmitButton size="sm">Save</SubmitButton>
+        </form>
+      </section>
+
+      <section id="default-month" className={SECTION}>
+        <h2 className="text-sm font-semibold text-ink">Default month</h2>
+        <p className="mt-1 text-note text-ink-muted">
+          The month the review and Inbox open on for everyone when the address names none. A month in the address, such as
+          <code> /review/2026-10</code>, still wins. Leave it blank to open on the last active month: the newest month with a
+          review, KPI data or SI updates.
+        </p>
+        <p className="mt-2 text-note text-ink" role="status">
+          {defaultMonth ? `Opens on ${periodLabel(defaultMonth)}.` : `Not set: opens on the last active month, ${periodLabel(lastActive)}.`}
+        </p>
+        <form action={adminSetDefaultMonth} className="mt-4 flex flex-wrap items-end gap-3">
+          <Label className={FIELD}>
+            Default month
+            <Input name="month" type="month" defaultValue={defaultMonth ?? ""} size="sm" />
+          </Label>
+          <SubmitButton size="sm">Save default month</SubmitButton>
+        </form>
+        {defaultMonth && (
+          <form action={adminSetDefaultMonth} className="mt-2">
+            <input type="hidden" name="month" value="" />
+            <SubmitButton size="sm" variant="outline">Clear default month</SubmitButton>
+          </form>
+        )}
+      </section>
 
       <section id="ebitda" className={SECTION}>
         <h2 className="text-sm font-semibold text-ink">EBITDA build</h2>

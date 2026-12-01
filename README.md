@@ -202,17 +202,61 @@ Then run `/mcp` in Claude Code and choose **Authenticate** for `awayday`. Your b
 
 ## FY27 strategic plan
 
-The FY27 refresh uses an explicit `PlanVersion` (`FY27`) and `StrategicArea` records rather than replacing or deleting the legacy FY26 initiatives. The repeatable import manifest is derived from the supplied September 2026 refresh deck and currently defines 31 stable `FY27-SI-###` initiatives across the five value drivers and five enablers.
+The FY27 refresh uses an explicit `PlanVersion` (`FY27`) and `StrategicArea` records rather than replacing or deleting the legacy FY26 initiatives. The last import (September 2026 refresh deck, revision v1) defines 31 stable `FY27-SI-###` initiatives across the five value drivers and five enablers.
 
 Administrators can switch the active plan from **Admin → Plan versions**. The switch is transactional: it deactivates the current plan, activates the selected version, writes an audit record, and refreshes the Strategy Review and the Initiatives list. The review works for any plan version: a plan without strategic areas (FY26) is grouped by its initiatives' CIM driver. It does not delete or modify initiatives belonging to the inactive plan.
 
-After applying the migration to the intended database branch, run:
+### Importing a plan from a charter export
+
+Plans are imported from a **validated structured export** of the approved
+charter source (the board deck). The export's contract is
+`src/lib/charter-export.ts`: format and version, source name and **revision**,
+plan, areas, initiatives and `retired[]` (code, effective date, reason). It
+refuses unknown fields and any markup, script URLs or control characters. The
+export is import-time input only and the application never reads it. Archived
+exports live in `prisma/data/charter-exports/` (see its README). The decisions
+behind this design are in [ADR 0004](docs/adr/0004-si-retirement-and-charter-export-import.md).
 
 ```bash
-DIRECT_URL=postgresql://… npm run db:import:fy27
+# Dry run (default): validates, compares and prints every change and flag; writes nothing
+DIRECT_URL=postgresql://… npm run db:import:charters -- --source export.json \
+  --baseline prisma/data/charter-exports/fy27-260930-si-refresh-v1.json
+
+# Apply once every flag has a decision
+DIRECT_URL=postgresql://… npm run db:import:charters -- --source export.json \
+  --accept FY27-SI-006:teamLead --keep kpi:FY27:M&A:target --by "Your name" --apply
 ```
 
-The import is safe to rerun: it deactivates prior plan versions, assigns unversioned legacy records to an archived FY26 version, upserts FY27 areas and initiatives, removes obsolete source-managed FY27 rows and their imported child records, and records an `ImportRun` summary. Each SI's charter comes from `src/lib/fy27-charters.json`, transcribed from the deck's one-page charters: objective, value (metric, baseline, target, EBITDA value, investment cost), sponsor and lead. Each run replaces an SI's risks, dependencies and milestones with the deck's, keeping completion by title, and sets the status only where the slide marks one. Monthly updates are never touched. Slide notes and unmarked statuses are listed in the `ImportRun` warnings.
+- **Nothing is deleted.** An SI the export retires gets its effective date. An
+  SI of the plan that the export neither lists nor retires stops the import.
+- **Only deck changes are written.** The importer compares the export with what
+  the prior import read (that run's snapshot, or a `--baseline` export whose
+  hash matches the run) and with what is stored. A field the deck did not
+  change is left alone, so app and MCP edits stand.
+- **Some changes need a decision.** These are flagged: a lead change (SI lead,
+  sponsor or area owner), a change to a value also edited in the app since the
+  prior import, a change with no record of the prior import, a retired SI
+  listed again, and a moved retirement date. Each takes `--accept KEY` (write
+  the export's value) or `--keep KEY` (keep the stored one), on the command
+  line or in a `--decisions file.json` (`{"accept": [], "keep": []}`).
+  `--apply` refuses while any flag is undecided.
+- A blank charter status or objective keeps the stored one. Risks, dependencies
+  and milestones are compared row by row. Only changed tables are replaced, and
+  completion carries over by title. Monthly updates are never touched.
+- One serializable transaction covers the whole import. Every write is audited
+  with the import run, source and revision. The `ImportRun` records the source
+  hash and revision, the decisions and a snapshot for the next import.
+
+### Retiring an SI
+
+`Initiative.retiredAt` retires an SI from an effective date, and its code,
+charter and history are kept. From that instant it leaves the active plan: SI
+lists, scorecards, quadrant, timeline, groups, AI summaries and MCP
+`list_initiatives` (unless `includeRetired`). Reviews still show it in every
+month it was live, marked in the month it retired. Its page and MCP
+`get_initiative` keep its history. Monthly updates are refused for months that
+began after it retired. Admins retire or restore an SI from its page, and the
+importer applies the export's `retired[]`.
 
 The KPI service (`src/lib/kpi.ts`) resolves active manual overrides before the latest automated observation and otherwise returns an explicit unavailable/stale state. Snowflake and Finance SharePoint workbook refresh jobs still require source identifiers, credentials, permissions, and query/workbook mappings; no production integration is claimed until those external prerequisites are configured and tested.
 

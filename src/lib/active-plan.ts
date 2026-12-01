@@ -1,6 +1,8 @@
 import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
+import { appNow } from "@/lib/clock";
+import { notRetiredWhere } from "@/lib/retirement";
 
 // The active plan (fiscal year) is the single source of truth for which
 // initiatives the dashboard shows. Every initiative listing / aggregate goes
@@ -21,9 +23,11 @@ export function planInitiativeWhere(plan: { id: string } | null): Prisma.Initiat
   return plan ? { planVersionId: plan.id } : {};
 }
 
-// Scope to the active plan, AND-ed with any extra filter.
+// Scope to the active plan's live initiatives, AND-ed with any extra filter.
+// An SI whose retirement has taken effect is left out (see lib/retirement.ts);
+// its history stays reachable from its own page and from past reviews.
 export async function activePlanInitiativeWhere(extra?: Prisma.InitiativeWhereInput): Promise<Prisma.InitiativeWhereInput> {
-  const scope = planInitiativeWhere(await getActivePlan());
+  const scope: Prisma.InitiativeWhereInput = { AND: [planInitiativeWhere(await getActivePlan()), notRetiredWhere(appNow())] };
   return extra ? { AND: [scope, extra] } : scope;
 }
 

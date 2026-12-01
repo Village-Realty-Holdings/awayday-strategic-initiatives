@@ -8,6 +8,7 @@ import { audit } from "@/lib/audit";
 import { flash } from "@/lib/flash";
 import { requireAdmin } from "@/lib/session";
 import { getActivePlan } from "@/lib/active-plan";
+import { appNow } from "@/lib/clock";
 
 
 export async function createGroup(fd: FormData) {
@@ -44,7 +45,8 @@ export async function updateGroup(fd: FormData) {
     const outOfPlan = await prisma.initiative.findMany({
       where: {
         groups: { some: { id } },
-        OR: [{ planVersionId: null }, { planVersionId: { not: activePlan.id } }],
+        // Retired SIs are not in the picker either, so they are kept too.
+        OR: [{ planVersionId: null }, { planVersionId: { not: activePlan.id } }, { retiredAt: { lte: appNow() } }],
       },
       select: { id: true },
     });

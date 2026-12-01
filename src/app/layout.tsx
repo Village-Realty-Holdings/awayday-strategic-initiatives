@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
-import { parseThemePreference, THEME_COOKIE, themeAttribute } from "@/lib/theme";
+import { themeAttribute } from "@/lib/theme";
+import { getThemePreference } from "@/lib/theme-data";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -32,10 +32,10 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // The theme preference is a presentation cookie, stamped on <html> before the
-  // first paint. "system" leaves the attribute off so the CSS media query follows
-  // the device. See src/lib/theme.ts.
-  const preference = parseThemePreference((await cookies()).get(THEME_COOKIE)?.value);
+  // The theme is stamped on <html> before the first paint: the signed-in
+  // account's saved choice, else the cookie. "system" leaves the attribute off
+  // so the CSS media query follows the device. See src/lib/theme.ts.
+  const preference = await getThemePreference();
   return (
     <html
       lang="en"

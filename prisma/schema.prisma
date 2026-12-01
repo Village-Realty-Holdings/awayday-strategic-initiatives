@@ -62,30 +62,30 @@ enum AttachmentKind {
 }
 
 model Initiative {
-  id                 String              @id @default(cuid())
-  code               String              @unique // e.g. "M&A-01"
+  id                 String                 @id @default(cuid())
+  code               String                 @unique // e.g. "M&A-01"
   name               String
   planVersionId      String?
-  planVersion        PlanVersion?        @relation(fields: [planVersionId], references: [id], onDelete: SetNull)
+  planVersion        PlanVersion?           @relation(fields: [planVersionId], references: [id], onDelete: SetNull)
   strategicAreaId    String?
-  strategicArea      StrategicArea?      @relation(fields: [strategicAreaId], references: [id], onDelete: SetNull)
+  strategicArea      StrategicArea?         @relation(fields: [strategicAreaId], references: [id], onDelete: SetNull)
   sourceKey          String?
-  sourceManaged      Boolean             @default(false)
+  sourceManaged      Boolean                @default(false)
   cimDriver          String? // broad driver ("M&A", "Owner retention", ...) — grouping + code prefix
   cimItemCode        String? // specific CIM register item (e.g. "CIM-02") — ties the initiative's KPIs to that item
   // "VALUE" = creates measurable $ value (targeted/realized $, scored, on the
   // Lift×Value map). "NON_VALUE" = enabler/milestone (e.g. a key hire): no
   // dollars, tracked by status, excluded from the quadrant.
-  valueType          String              @default("VALUE")
+  valueType          String                 @default("VALUE")
   boardTheme         String? // deprecated (replaced by cimDriver link); retained for legacy data
   teamLead           String? // primary lead — role title or person name, e.g. "Head of M&A"
   secondaryLead      String? // optional second lead (person name / role)
   supports           String? // free text; "(DEV)" marks developing-career talent
-  problem            String?             @db.Text // Problem statement: what's broken, for whom, what it costs
-  valueWhenComplete  String?             @db.Text // Objective: one measurable closeout sentence
-  workRequired       String?             @db.Text // Deliverables: concrete outputs
-  scopeOut           String?             @db.Text // Out of scope: adjacent work to exclude
-  plan               String?             @db.Text // High-level plan: 3-5 milestones / partners
+  problem            String?                @db.Text // Problem statement: what's broken, for whom, what it costs
+  valueWhenComplete  String?                @db.Text // Objective: one measurable closeout sentence
+  workRequired       String?                @db.Text // Deliverables: concrete outputs
+  scopeOut           String?                @db.Text // Out of scope: adjacent work to exclude
+  plan               String?                @db.Text // High-level plan: 3-5 milestones / partners
   value              Int // 1-5 (strategic value)
   lift               Int // 1-5 (effort)
   quadrant           Quadrant
@@ -93,19 +93,24 @@ model Initiative {
   endDate            DateTime?
   status             InitiativeStatus?
   stage              DmaicStage? // Six Sigma DMAIC delivery stage (Jakob's framework)
-  pctComplete        Float               @default(0) // 0..1
+  pctComplete        Float                  @default(0) // 0..1
   qualImpact         ImpactLevel?
   quantMetric        String? // "TTM owner churn"
   quantTarget        String? // "<12%" (charter: FY27 target + stretch)
   baseline           String? // charter: where the metric stands today, e.g. "70 to 120 days"
-  ebitdaValue        String?             @db.Text // charter: EBITDA value ($), as written, e.g. "$11M (~30 extra tuck-ins per yr)"
-  investmentCost     String?             @db.Text // charter: investment cost ($) to deliver the SI
+  ebitdaValue        String?                @db.Text // charter: EBITDA value ($), as written, e.g. "$11M (~30 extra tuck-ins per yr)"
+  investmentCost     String?                @db.Text // charter: investment cost ($) to deliver the SI
   progressActual     Float? // numeric current value, for actual/target auto-% in the charter
   progressTarget     Float? // numeric goal value; pctComplete derives from actual/target when both set, else from the first KPI measure
   // EBITDA run-rate impact (from OSI); powers the EBITDA Gap & Risk-Coverage view.
-  estEbitdaImpact    Decimal?            @db.Decimal(14, 2)
-  actualEbitdaImpact Decimal?            @db.Decimal(14, 2)
+  estEbitdaImpact    Decimal?               @db.Decimal(14, 2)
+  actualEbitdaImpact Decimal?               @db.Decimal(14, 2)
   ownerUserId        String? // FK to User added with Better Auth (role-wide edit for now)
+  // Effective-date retirement: from this instant the SI leaves the active plan
+  // (lists, house, scorecards, MCP) but keeps its code, charter and history, and
+  // still shows in reviews of months that began before it. Null = not retired.
+  retiredAt          DateTime?
+  retiredReason      String?                @db.Text // plain text, e.g. "Merged into FY27-SI-016"
   risks              RiskInitiative[]
   attachments        Attachment[]
   groups             InitiativeGroup[]
@@ -118,28 +123,29 @@ model Initiative {
   eltRequests        InitiativeEltRequest[]
   updates            InitiativeUpdate[]
   belowLineProjects  BelowLineProject[]
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
 
   @@index([status])
   @@index([cimDriver])
   @@index([ownerUserId])
   @@index([planVersionId])
   @@index([strategicAreaId])
+  @@index([retiredAt])
 }
 
 // Lightweight sub-tasks under an initiative. Roll up into the parent's progress.
 model SubInitiative {
-  id           String           @id @default(cuid())
-  initiative   Initiative       @relation(fields: [initiativeId], references: [id], onDelete: Cascade)
+  id           String            @id @default(cuid())
+  initiative   Initiative        @relation(fields: [initiativeId], references: [id], onDelete: Cascade)
   initiativeId String
   title        String
   owner        String? // person name / role
   status       InitiativeStatus?
-  pctComplete  Float            @default(0) // 0..1
-  order        Int              @default(0)
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
+  pctComplete  Float             @default(0) // 0..1
+  order        Int               @default(0)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
 
   @@index([initiativeId])
 }
@@ -406,24 +412,24 @@ enum AiAcceptance {
 }
 
 model AiInvocation {
-  id           String    @id @default(cuid())
-  occurredAt   DateTime  @default(now())
-  module       AiModule
-  feature      String // stable slug per AI job, from fixed sets in code
-  model        String // full model id as sent to the API
-  latencyMs    Int
+  id               String        @id @default(cuid())
+  occurredAt       DateTime      @default(now())
+  module           AiModule
+  feature          String // stable slug per AI job, from fixed sets in code
+  model            String // full model id as sent to the API
+  latencyMs        Int
   // From the API usage block; null when the call failed before a response.
-  inputTokens  Int?
-  outputTokens Int?
+  inputTokens      Int?
+  outputTokens     Int?
   // Computed from the versioned price table at write time (src/lib/ai-pricing.ts);
   // null for unknown models or missing usage.
-  costUsd      Decimal?  @db.Decimal(10, 6)
-  outcome      AiOutcome
-  errorClass   String? // machine class only (e.g. overloaded_error), never messages
-  userId       String? // requesting user id; null for system jobs and public token flows
-  sessionKey   String? // opaque per-request correlation key for multi-call features
+  costUsd          Decimal?      @db.Decimal(10, 6)
+  outcome          AiOutcome
+  errorClass       String? // machine class only (e.g. overloaded_error), never messages
+  userId           String? // requesting user id; null for system jobs and public token flows
+  sessionKey       String? // opaque per-request correlation key for multi-call features
   // Follow-up update by id when a human accepts/edits/dismisses the output.
-  acceptance   AiAcceptance?
+  acceptance       AiAcceptance?
   downstreamAction String? // slug of the concrete action the output led to
 
   @@index([occurredAt])
@@ -440,19 +446,20 @@ model Setting {
 }
 
 model PlanVersion {
-  id             String       @id @default(cuid())
-  code           String       @unique // e.g. FY27
+  id             String          @id @default(cuid())
+  code           String          @unique // e.g. FY27
   title          String
   sourceFileName String?
   sourceHash     String?
-  active         Boolean      @default(false)
+  sourceRevision String? // the charter export's revision label, e.g. "v3"
+  active         Boolean         @default(false)
   importedAt     DateTime?
   // Strategy-house roof on the monthly review. Edited on Admin > Plan versions.
   mission        String?
   goal           String? // e.g. EBITDA goal, budget and BHAG on one line
-  values         String[]     @default([])
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  values         String[]        @default([])
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
   initiatives    Initiative[]
   strategicAreas StrategicArea[]
   importRuns     ImportRun[]
@@ -461,23 +468,23 @@ model PlanVersion {
 }
 
 model StrategicArea {
-  id           String            @id @default(cuid())
-  planVersionId String
-  planVersion  PlanVersion       @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
-  kind         String            // VALUE_DRIVER | ENABLER
-  code         String
-  name         String
-  goal         String?
-  kpiName      String?
-  kpiTarget   String?
-  owner        String?
-  order        Int               @default(0)
-  initiatives Initiative[]
+  id                String               @id @default(cuid())
+  planVersionId     String
+  planVersion       PlanVersion          @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+  kind              String // VALUE_DRIVER | ENABLER
+  code              String
+  name              String
+  goal              String?
+  kpiName           String?
+  kpiTarget         String?
+  owner             String?
+  order             Int                  @default(0)
+  initiatives       Initiative[]
   belowLineProjects BelowLineProject[]
-  kpis         KpiDefinition[]
-  pillarStatuses ReviewPillarStatus[]
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime          @updatedAt
+  kpis              KpiDefinition[]
+  pillarStatuses    ReviewPillarStatus[]
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
 
   @@unique([planVersionId, code])
   @@index([planVersionId, kind, order])
@@ -505,17 +512,17 @@ model BelowLineProject {
 }
 
 model InitiativeUpdate {
-  id             String           @id @default(cuid())
-  initiativeId   String
-  initiative     Initiative       @relation(fields: [initiativeId], references: [id], onDelete: Cascade)
-  status         InitiativeStatus?
-  update         String?          @db.Text
-  pathForward    String?          @db.Text
-  nextMilestone  String? // deprecated (milestones live on InitiativeMilestone); retained for legacy data
-  milestoneDueAt DateTime? // deprecated, as nextMilestone
+  id              String            @id @default(cuid())
+  initiativeId    String
+  initiative      Initiative        @relation(fields: [initiativeId], references: [id], onDelete: Cascade)
+  status          InitiativeStatus?
+  update          String?           @db.Text
+  pathForward     String?           @db.Text
+  nextMilestone   String? // deprecated (milestones live on InitiativeMilestone); retained for legacy data
+  milestoneDueAt  DateTime? // deprecated, as nextMilestone
   reportingPeriod String?
-  updatedBy      String?
-  createdAt      DateTime         @default(now())
+  updatedBy       String?
+  createdAt       DateTime          @default(now())
 
   @@index([initiativeId, createdAt])
 }
@@ -529,20 +536,28 @@ enum ReviewPeriodStatus {
 }
 
 model ReviewPeriod {
-  id             String             @id // YYYY-MM
-  status         ReviewPeriodStatus @default(DRAFT)
-  preparedBy     String?
-  meetingDate    DateTime?          @db.Date
-  updatesDueDate DateTime?          @db.Date
+  id               String                  @id // YYYY-MM
+  status           ReviewPeriodStatus      @default(DRAFT)
+  preparedBy       String?
+  meetingDate      DateTime?               @db.Date
+  updatesDueDate   DateTime?               @db.Date
   // Overrides the data-as-of derived from the month's KPI observations.
-  dataAsOf       DateTime?          @db.Date
-  publishedAt    DateTime?
-  publishedBy    String?
+  dataAsOf         DateTime?               @db.Date
+  publishedAt      DateTime?
+  publishedBy      String?
   soWhats          ReviewSoWhat[]
+  sources          ReviewSource[]
+  citations        ReviewCitation[]
+  sourceFiles      ReviewSourceFile[]
+  briefSubmissions ReviewBriefSubmission[]
   pillarStatuses   ReviewPillarStatus[]
   execComparisons  ReviewExecComparison[]
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  sourceVersions   ReviewSourceVersion[]
+  fieldDecisions   ReviewFieldDecision[]
+  chatThreads      ReviewChatThread[]
+  snapshots        ReviewSnapshot[]
 }
 
 // A pillar's status for one month, set by hand on the review. It replaces the
@@ -553,7 +568,7 @@ model ReviewPillarStatus {
   period          ReviewPeriod  @relation(fields: [periodId], references: [id], onDelete: Cascade)
   strategicAreaId String
   strategicArea   StrategicArea @relation(fields: [strategicAreaId], references: [id], onDelete: Cascade)
-  status          String        // AHEAD | ON_TRACK | BEHIND, optionally followed by the reviewer's wording
+  status          String // AHEAD | ON_TRACK | BEHIND, optionally followed by the reviewer's wording
   updatedBy       String?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
@@ -584,6 +599,156 @@ model ReviewSoWhat {
   @@index([periodId, scope, order])
 }
 
+// A source the month's review cites, as the review brief lists it ([S1] …).
+// Plain text and a location only: a link (https), a SharePoint link, a file the
+// app stores in R2 (see ReviewSourceFile), a reference to something in the app
+// (an SI import run, a KPI extraction run), or a note when there is no location.
+model ReviewSource {
+  id        String       @id @default(cuid())
+  periodId  String
+  period    ReviewPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  key       String // S1, S2, … as the brief numbers them
+  order     Int          @default(0)
+  title     String
+  kind      String // link | sharepoint | r2 | app | note
+  location  String?      @db.Text
+  retrieved DateTime?    @db.Date
+  covers    String?      @db.Text
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@unique([periodId, key])
+}
+
+// Which sources a section of the month cites. `scope` is the so-what scope of
+// the section (READING, SUMMARY, FINANCIALS, NOTES or an area code).
+model ReviewCitation {
+  id        String       @id @default(cuid())
+  periodId  String
+  period    ReviewPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  scope     String
+  sourceKey String
+  order     Int          @default(0)
+
+  @@unique([periodId, scope, sourceKey])
+}
+
+// A source document uploaded for a month's review, stored in the ATTACHMENTS
+// R2 bucket under review-sources/. A brief cites it as `r2: <storageKey>`.
+model ReviewSourceFile {
+  id          String       @id @default(cuid())
+  periodId    String
+  period      ReviewPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  storageKey  String       @unique
+  filename    String
+  contentType String?
+  size        Int?
+  uploadedBy  String?
+  createdAt   DateTime     @default(now())
+
+  @@index([periodId])
+}
+
+// A review brief sent in over MCP (or pasted on My Sources), kept for the month's
+// source list and the comparison with the review. Sending changes nothing on
+// the review; an admin applies a brief separately. Plain Markdown text, linted
+// before it is stored: HTML is refused, and nothing in it is ever run.
+// A source a user submitted for a month's review (My Sources), through MCP or
+// the page. Each submission is a version; versions are never overwritten.
+// A Resource: a document the review draws on, across months (the Finance
+// pack, a results deck). Each month's file is a version. Priority ranks the
+// Resources (1 = first) for proposing each field's value; SI App's rank is the
+// setting review.siAppPriority. kind "chat" holds the AI chat's suggestions
+// (not listed as a Resource).
+model ReviewSubmittedSource {
+  id          String                @id @default(cuid())
+  title       String
+  kind        String // html | pptx | pdf | xlsx | docx | csv | md | text | chat | manual
+  priority    Int                   @default(100)
+  createdById String?
+  createdBy   String?
+  createdAt   DateTime              @default(now())
+  // kind "manual": the person whose hand-entered values this resource holds (one each).
+  ownerUserId String?
+  owner       User?                 @relation("ManualResources", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  versions    ReviewSourceVersion[]
+
+  @@unique([kind, ownerUserId])
+  @@index([priority])
+}
+
+// One submission of a source: the original file (R2, through
+// ReviewSourceFile), its Markdown as plain text (HTML never stored, never
+// rendered) and the values it states as a review brief (plain text, linted).
+model ReviewSourceVersion {
+  id             String                 @id @default(cuid())
+  sourceId       String
+  source         ReviewSubmittedSource  @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  version        Int
+  // The month whose values this version states.
+  periodId       String
+  period         ReviewPeriod           @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  fileName       String
+  // SHA-256 of the original file's bytes: one file is stored once, across all Resources and months.
+  fileHash       String?                @unique
+  originalFileId String?
+  markdown       String?                @db.Text
+  markdownFrom   String // converted | client | none
+  values         String?                @db.Text
+  // Where the values came from: the sender (MCP), or Claude reading the
+  // Markdown on upload. valuesError says why there are none, when it failed.
+  valuesFrom     String? // sender | claude
+  valuesError    String?                @db.Text
+  valuesAt       DateTime?
+  contentHash    String
+  note           String?
+  via            String // MCP | APP
+  submittedById  String?
+  submittedBy    String?
+  createdAt      DateTime               @default(now())
+  decisions      ReviewFieldDecision[]
+  suggestions    ReviewChatSuggestion[]
+
+  @@unique([sourceId, version])
+  @@index([periodId, createdAt])
+}
+
+// Which source version an admin chose for one field of a month's review
+// (a section's so-whats, a pillar status, a figure, a detail). The latest
+// choice per field; history is in the audit log and the observations.
+model ReviewFieldDecision {
+  id          String               @id @default(cuid())
+  periodId    String
+  period      ReviewPeriod         @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  field       String
+  // The chosen source version, or null when the admin chose "SI App" (the
+  // figure the app's automatic imports loaded).
+  versionId   String?
+  version     ReviewSourceVersion? @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  value       String               @db.Text
+  decidedById String?
+  decidedBy   String?
+  decidedAt   DateTime             @default(now())
+
+  @@unique([periodId, field])
+  @@index([versionId])
+}
+
+model ReviewBriefSubmission {
+  id            String       @id @default(cuid())
+  periodId      String
+  period        ReviewPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  text          String       @db.Text
+  contentHash   String
+  warnings      Int          @default(0)
+  via           String // MCP | APP
+  submittedById String?
+  submittedBy   String?
+  createdAt     DateTime     @default(now())
+
+  @@index([periodId, createdAt])
+}
+
 // One line of a reviewed executive-summary comparison: what the report printed
 // under a headline card for one month, and the colour it gave that line. This is
 // presentation data, not a measurement — it never creates, changes or stands in
@@ -594,20 +759,20 @@ model ReviewSoWhat {
 // as plain text one line at a time: the order of the lines and the tone of each
 // are the reviewer's, and neither is inferred from the wording.
 model ReviewExecComparison {
-  id                 String        @id @default(cuid())
+  id                 String       @id @default(cuid())
   periodId           String
-  period             ReviewPeriod  @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  period             ReviewPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
   /// ExecCard id from review-report.ts, e.g. "month-adjusted-ebitda".
   cardKey            String
   /// Reading order of the lines under one card.
-  order              Int           @default(0)
-  text               String        @db.Text
+  order              Int          @default(0)
+  text               String       @db.Text
   /// The colour the reviewer gave this line; null reads neutrally.
   tone               SoWhatTone?
   /// The document the reviewed statement came from, for provenance.
   sourceDocumentName String?
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 
   @@unique([periodId, cardKey, order])
   @@index([periodId, cardKey, order])
@@ -623,22 +788,22 @@ enum SoWhatTone {
 }
 
 model KpiDefinition {
-  id              String          @id @default(cuid())
-  metricKey       String          @unique
-  name            String
-  unit            String?
-  displayFormat   String?
-  target          String?
-  sourceType      String          // SNOWFLAKE | SHAREPOINT_EXCEL | MANUAL
+  id               String             @id @default(cuid())
+  metricKey        String             @unique
+  name             String
+  unit             String?
+  displayFormat    String?
+  target           String?
+  sourceType       String // SNOWFLAKE | SHAREPOINT_EXCEL | MANUAL
   sourceIdentifier String?
-  strategicAreaId String?
-  strategicArea   StrategicArea?  @relation(fields: [strategicAreaId], references: [id], onDelete: SetNull)
-  observations    KpiObservation[]
-  overrides       KpiOverride[]
-  commentary      KpiCommentary[]
-  measureMapping  KpiMeasureMapping?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  strategicAreaId  String?
+  strategicArea    StrategicArea?     @relation(fields: [strategicAreaId], references: [id], onDelete: SetNull)
+  observations     KpiObservation[]
+  overrides        KpiOverride[]
+  commentary       KpiCommentary[]
+  measureMapping   KpiMeasureMapping?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 }
 
 // How a pillar measure gets its value from imported metrics, plus how to rate it.
@@ -648,11 +813,11 @@ model KpiMeasureMapping {
   id                   String        @id @default(cuid())
   measureKpiId         String        @unique
   measureKpi           KpiDefinition @relation(fields: [measureKpiId], references: [id], onDelete: Cascade)
-  calculation          String        // DIRECT | YOY_PCT | RATIO_DELTA_PY
+  calculation          String // DIRECT | YOY_PCT | RATIO_DELTA_PY
   inputMetricKey       String?
-  denominatorMetricKey String?       // RATIO_DELTA_PY only
-  timeBasis            String        // MONTHLY | YTD | LTM | POINT_IN_TIME
-  displayFormat        String        // percent | currency | number
+  denominatorMetricKey String? // RATIO_DELTA_PY only
+  timeBasis            String // MONTHLY | YTD | LTM | POINT_IN_TIME
+  displayFormat        String // percent | currency | number
   // true = higher is better, false = lower is better, null = not stated.
   // No default: an unstated direction must stay unstated (and colour nothing)
   // rather than silently declaring "higher is better" for churn, CAC or costs.
@@ -666,23 +831,23 @@ model KpiMeasureMapping {
 }
 
 model KpiObservation {
-  id             String        @id @default(cuid())
-  kpiId          String
-  kpi            KpiDefinition @relation(fields: [kpiId], references: [id], onDelete: Cascade)
-  value          String
+  id              String        @id @default(cuid())
+  kpiId           String
+  kpi             KpiDefinition @relation(fields: [kpiId], references: [id], onDelete: Cascade)
+  value           String
   reportingPeriod String
-  observedAt     DateTime
-  refreshedAt    DateTime      @default(now())
-  quality        String        @default("VALID") // VALID | STALE | UNAVAILABLE | INVALID
-  sourceRef      String?
+  observedAt      DateTime
+  refreshedAt     DateTime      @default(now())
+  quality         String        @default("VALID") // VALID | STALE | UNAVAILABLE | INVALID
+  sourceRef       String?
 
   // Reporting perimeter the value belongs to. ADI publishes company-wide consolidated
   // figures only ('AWAYDAY_CONSOLIDATED'); null means "legacy row, perimeter unknown".
-  reportingScope        String?
-  comparisonBasis       String? // ACTUAL | BUDGET | FORECAST | PRIOR_YEAR | LTM | VARIANCE
-  timeBasis             String? // MONTHLY | YTD | LTM | POINT_IN_TIME
-  entityScope           String? // CONSOLIDATED | REGION | SHOP | OTHER
-  entityId              String?
+  reportingScope  String?
+  comparisonBasis String? // ACTUAL | BUDGET | FORECAST | PRIOR_YEAR | LTM | VARIANCE
+  timeBasis       String? // MONTHLY | YTD | LTM | POINT_IN_TIME
+  entityScope     String? // CONSOLIDATED | REGION | SHOP | OTHER
+  entityId        String?
 
   // Provenance: which document, at which version, produced this value.
   sourceDocumentId      String?
@@ -697,11 +862,11 @@ model KpiObservation {
   valueDerivation       String? // REPORTED | DERIVED | UNKNOWN
 
   // APPROVED rows are current facts; SUPERSEDED rows are retained history.
-  publicationState      String    @default("APPROVED")
-  revision              Int       @default(1)
-  supersededAt          DateTime?
+  publicationState String    @default("APPROVED")
+  revision         Int       @default(1)
+  supersededAt     DateTime?
 
-  revisions             KpiObservationRevision[]
+  revisions KpiObservationRevision[]
 
   // Uniqueness here is expressed in SQL, not as a Prisma attribute, for two reasons.
   //
@@ -776,54 +941,112 @@ model KpiCommentary {
 }
 
 model KpiOverride {
-  id             String        @id @default(cuid())
-  kpiId          String
-  kpi            KpiDefinition @relation(fields: [kpiId], references: [id], onDelete: Cascade)
-  value          String
+  id              String        @id @default(cuid())
+  kpiId           String
+  kpi             KpiDefinition @relation(fields: [kpiId], references: [id], onDelete: Cascade)
+  value           String
   reportingPeriod String
-  reason         String         @db.Text
-  editorUserId   String
-  active         Boolean       @default(true)
-  createdAt      DateTime       @default(now())
-  removedAt      DateTime?
+  reason          String        @db.Text
+  editorUserId    String
+  active          Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+  removedAt       DateTime?
 
   @@index([kpiId, active, createdAt])
 }
 
 model ImportRun {
-  id             String       @id @default(cuid())
+  id             String      @id @default(cuid())
   planVersionId  String
-  planVersion    PlanVersion  @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+  planVersion    PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
   sourceFileName String
   sourceHash     String?
-  status         String       // PREVIEW | CONFIRMED | FAILED
+  sourceRevision String? // the charter export's revision label
+  status         String // PREVIEW | CONFIRMED | FAILED
   summary        Json?
   warnings       Json?
   createdBy      String?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime    @default(now())
 
   @@index([planVersionId, createdAt])
 }
 
+// A charter deck (.pptx) an admin uploaded for review: what the slides say,
+// which stored SI each charter updates, and the review items an admin approves
+// before anything is written. Read without AI (src/lib/pptx.ts,
+// deck-charters.ts). `content` is the slides' plain text as structured data
+// (markup is refused at read time), never HTML. The file is in R2
+// (review-sources/decks/…) unless a SharePoint link is its reference.
+model DeckExtraction {
+  id          String               @id @default(cuid())
+  fileName    String
+  storageKey  String?              @unique
+  link        String?              @db.Text
+  contentHash String
+  size        Int
+  parser      String
+  planCode    String
+  status      String               @default("DRAFT") // DRAFT | APPLIED | DISCARDED
+  content     Json
+  mapping     Json
+  createdById String?
+  createdBy   String?
+  appliedBy   String?
+  appliedAt   DateTime?
+  importRunId String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  items       DeckExtractionItem[]
+
+  @@index([createdAt])
+}
+
+// One value read from a deck, where it would go, and the admin's decision.
+// Rebuilt when the mapping changes; a decision survives when the value is the same.
+model DeckExtractionItem {
+  id           String         @id @default(cuid())
+  extractionId String
+  extraction   DeckExtraction @relation(fields: [extractionId], references: [id], onDelete: Cascade)
+  key          String
+  order        Int            @default(0)
+  slide        Int?
+  subject      String
+  target       String
+  field        String
+  current      String?        @db.Text
+  incoming     String?        @db.Text
+  status       String // MATCH | DIFF | NEW | RETIRE | UNREADABLE
+  decision     String? // APPROVE | REJECT
+  decidedBy    String?
+  decidedAt    DateTime?
+
+  @@unique([extractionId, key])
+}
+
 model User {
-  id                 String          @id
+  id                 String                  @id
   name               String
   email              String
-  emailVerified      Boolean         @default(false)
+  emailVerified      Boolean                 @default(false)
   image              String?
-  createdAt          DateTime        @default(now())
-  updatedAt          DateTime        @updatedAt
-  twoFactorEnabled   Boolean?        @default(false)
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  twoFactorEnabled   Boolean?                @default(false)
   role               String? // platform role: admin | editor | user
   // Per-app entitlement. Only "initiatives" exists in this app; admins always pass.
-  appAccess          String[]        @default(["initiatives"])
-  banned             Boolean?        @default(false)
+  appAccess          String[]                @default(["initiatives"])
+  // Colour theme chosen in the account menu: light | dark | system. Null until
+  // the person picks one; the awayday_theme cookie is then the fallback.
+  theme              String?
+  banned             Boolean?                @default(false)
   banReason          String?
   banExpires         DateTime?
   sessions           Session[]
   accounts           Account[]
   twofactors         TwoFactor[]
   apiTokens          ApiToken[]
+  reviewChats        ReviewChatThread[]
+  manualResources    ReviewSubmittedSource[] @relation("ManualResources")
   // MCP OAuth (Better Auth jwt + mcp plugins), see ADR 0001.
   oauthclients       OauthClient[]
   oauthrefreshtokens OauthRefreshToken[]
@@ -835,16 +1058,16 @@ model User {
 }
 
 model Session {
-  id             String   @id
-  expiresAt      DateTime
-  token          String
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-  ipAddress      String?
-  userAgent      String?
-  userId         String
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  impersonatedBy String?
+  id                 String              @id
+  expiresAt          DateTime
+  token              String
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  ipAddress          String?
+  userAgent          String?
+  userId             String
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  impersonatedBy     String?
   // How the session was signed in ("microsoft", "password", "magic-link").
   // The MCP OAuth flow accepts only "microsoft" (Entra). Null for sessions
   // created before this column existed, which count as not Entra.
@@ -1127,4 +1350,78 @@ model OauthClientAssertion {
   expiresAt DateTime
 
   @@map("oauthClientAssertion")
+}
+
+// The review assistant (AI chat in Edit Mode): one private thread per admin per
+// month. Messages are plain text (Markdown shown as text, never as HTML).
+// Claude only suggests: each suggestion is one field, kept with the brief
+// version that states it (a "chat" resource), and changes the review only when
+// the admin accepts it, through the same checks as a Resource.
+model ReviewChatThread {
+  id          String                 @id @default(cuid())
+  periodId    String
+  period      ReviewPeriod           @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  messages    ReviewChatMessage[]
+  suggestions ReviewChatSuggestion[]
+
+  @@unique([periodId, userId])
+}
+
+model ReviewChatMessage {
+  id           String           @id @default(cuid())
+  threadId     String
+  thread       ReviewChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  role         String // user | assistant
+  text         String           @db.Text
+  // What the message attached: [{ kind: "version" | "review", id, title }]. Ids only, no content.
+  attachments  Json?
+  inputTokens  Int?
+  outputTokens Int?
+  createdAt    DateTime         @default(now())
+
+  @@index([threadId, createdAt])
+}
+
+model ReviewChatSuggestion {
+  id        String              @id @default(cuid())
+  threadId  String
+  thread    ReviewChatThread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  messageId String?
+  // The version holding the suggested value: the chat's brief, or a Resource's version.
+  versionId String
+  version   ReviewSourceVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  field     String
+  scope     String?
+  label     String
+  before    String?             @db.Text
+  after     String              @db.Text
+  reason    String              @db.Text
+  basis     String? // the resources it relied on, as text
+  status    String              @default("open") // open | accepted | rejected | stale
+  decidedAt DateTime?
+  createdAt DateTime            @default(now())
+
+  @@index([threadId, status])
+}
+
+// The review as Markdown, saved when a month is published (plain text, never
+// HTML or a template). Ask answers from published snapshots; unpublishing
+// withdraws the month's snapshot and republishing saves a new one.
+model ReviewSnapshot {
+  id            String       @id @default(cuid())
+  periodId      String
+  period        ReviewPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  markdown      String       @db.Text
+  contentHash   String
+  publishedAt   DateTime
+  publishedById String?
+  publishedBy   String?
+  withdrawnAt   DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@index([periodId, publishedAt])
 }

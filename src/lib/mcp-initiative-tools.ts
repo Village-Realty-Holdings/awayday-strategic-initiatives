@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getActivePlan } from "@/lib/active-plan";
+import { appNow } from "@/lib/clock";
+import { isRetired, notRetiredWhere } from "@/lib/retirement";
 import { isoDay, initiativeOwnerMatches } from "@/lib/review-model";
 import { parseDollars } from "@/lib/initiatives";
 import { MEASURE_KINDS, MEASURE_UNITS, primaryKpi } from "@/lib/measures";
@@ -59,11 +61,16 @@ export const INITIATIVE_TOOLS: Tool[] = [
   defineTool({
     name: "list_initiatives",
     title: "List initiatives",
-    description: "The strategic initiatives (SIs) of the active plan: code, name, pillar, lead, status and percent complete. Filter by pillar code if you like.",
+    description:
+      "The strategic initiatives (SIs) of the active plan: code, name, pillar, lead, status and percent complete. Filter by pillar code if you like. Retired SIs are left out unless includeRetired is true; their history stays readable with get_initiative.",
     access: "read",
-    input: z.object({ pillar: z.string().optional().describe("A pillar's code or id, to list only its SIs.") }),
-    run: async (actor, { pillar }) => {
+    input: z.object({
+      pillar: z.string().optional().describe("A pillar's code or id, to list only its SIs."),
+      includeRetired: z.boolean().optional().describe("Also list SIs whose retirement has taken effect."),
+    }),
+    run: async (actor, { pillar, includeRetired }) => {
       const plan = await getActivePlan();
+      const now = appNow();
       let areaId: string | undefined;
       if (pillar) {
         const area = await resolveArea(pillar);
@@ -71,9 +78,13 @@ export const INITIATIVE_TOOLS: Tool[] = [
         areaId = area.id;
       }
       const rows = await prisma.initiative.findMany({
-        where: { ...(plan ? { planVersionId: plan.id } : {}), ...(areaId ? { strategicAreaId: areaId } : {}) },
+        where: {
+          ...(plan ? { planVersionId: plan.id } : {}),
+          ...(areaId ? { strategicAreaId: areaId } : {}),
+          ...(includeRetired ? {} : notRetiredWhere(now)),
+        },
         orderBy: { code: "asc" },
-        select: { id: true, code: true, name: true, teamLead: true, ownerUserId: true, status: true, pctComplete: true, strategicArea: { select: { code: true } } },
+        select: { id: true, code: true, name: true, teamLead: true, ownerUserId: true, status: true, pctComplete: true, retiredAt: true, strategicArea: { select: { code: true } } },
       });
       const data = {
         initiatives: rows.map((r) => ({
@@ -85,6 +96,8 @@ export const INITIATIVE_TOOLS: Tool[] = [
           youLeadIt: initiativeOwnerMatches({ ownerUserId: r.ownerUserId, teamLead: r.teamLead }, actor),
           status: r.status,
           pctComplete: Math.round(r.pctComplete * 1000) / 10,
+          retired: isRetired(r.retiredAt, now),
+          retiredAt: isoDay(r.retiredAt),
         })),
       };
       return { text: `${rows.length} initiative${rows.length === 1 ? "" : "s"}.`, data };
@@ -124,6 +137,9 @@ export const INITIATIVE_TOOLS: Tool[] = [
         pctComplete: Math.round(i.pctComplete * 1000) / 10,
         progress: { actual: i.progressActual, target: i.progressTarget },
         youLeadIt: initiativeOwnerMatches({ ownerUserId: i.ownerUserId, teamLead: i.teamLead }, actor),
+        retired: isRetired(i.retiredAt, appNow()),
+        retiredAt: isoDay(i.retiredAt),
+        retiredReason: i.retiredReason,
         updatedAt: i.updatedAt.toISOString(),
         charter: {
           teamLead: i.teamLead,

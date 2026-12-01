@@ -1,8 +1,6 @@
 import Image from "next/image";
-import { Settings, ShieldCheck } from "@/components/icons";
 import { SidebarNav } from "@/components/shell/nav";
-import { FooterLink } from "@/components/shell/footer-link";
-import { SignOutButton } from "@/components/sign-out-button";
+import { SidebarWheel } from "@/components/shell/sidebar-wheel";
 import { BreadcrumbProvider, Breadcrumbs } from "@/components/shell/breadcrumbs";
 import { InsetScrollReset } from "@/components/shell/inset-scroll-reset";
 import { AskPanel } from "@/components/ask-panel";
@@ -10,27 +8,23 @@ import { FlashToaster } from "@/components/flash-toaster";
 import { SessionKeepalive } from "@/components/shell/session-keepalive";
 import { DevTestingTool } from "@/components/dev-testing/dev-testing-tool";
 import { MobileNav } from "@/components/shell/mobile-nav";
-import { ThemeToggle } from "@/components/theme/theme-toggle";
+import { UserMenu } from "@/components/shell/user-menu";
 import { isDevAuthEnabled } from "@/lib/dev-auth";
 import { DEFAULT_THEME_PREFERENCE, type ThemePreference } from "@/lib/theme";
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
 
 // Shared app chrome (sidebar, header strip, footer, flash toaster). Layouts
 // own their auth/access checks and pass the session user in.
 export function AppShell({
   user,
   theme = DEFAULT_THEME_PREFERENCE,
+  ai = false,
   children,
 }: {
   user: { name: string; email?: string | null; role?: string | null };
   /** The stored colour-theme preference, so the toggle shows the current choice. */
   theme?: ThemePreference;
+  /** AI features are available (a key is set and an admin has not turned them off). */
+  ai?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -49,31 +43,11 @@ export function AppShell({
             priority
           />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
-          <SidebarNav />
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4">
+          <SidebarNav ai={ai} admin={user.role === "admin"} />
         </div>
-        <FooterLink href="/settings" match={["/settings"]}>
-          <Settings size={16} strokeWidth={1.75} aria-hidden />
-          Settings
-        </FooterLink>
-        {user.role === "admin" && (
-          <FooterLink href="/admin" match={["/admin"]}>
-            <ShieldCheck size={16} strokeWidth={1.75} aria-hidden />
-            Admin
-          </FooterLink>
-        )}
-        <div className="flex items-center gap-2.5 border-t border-border px-4 py-3">
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-navy/10 text-note font-semibold text-navy-deep">
-            {initials(user.name)}
-          </span>
-          <div className="min-w-0 flex-1 leading-tight">
-            <p className="truncate text-xs font-medium text-ink">{user.name}</p>
-            <p className="truncate text-micro text-ink-faint">
-              {user.role === "admin" ? "Admin" : "Member"}
-            </p>
-          </div>
-          <SignOutButton />
-        </div>
+        {/* Settings and Admin live in the account menu (top right), not here. */}
+        <SidebarWheel />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -84,14 +58,14 @@ export function AppShell({
           className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1 sm:gap-3 sm:px-6"
         >
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <MobileNav name={user.name} role={user.role} />
+            <MobileNav ai={ai} admin={user.role === "admin"} />
             <Breadcrumbs />
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
-            <AskPanel />
-            {/* Every width gets a theme control: the segmented choice from sm up,
-                a compact icon button with the same three options below it. */}
-            <ThemeToggle initial={theme} />
+            {ai && <AskPanel role={user.role} />}
+            {/* The account menu: theme (Light, Dark, System), Settings, Admin
+                and sign out, at every width. */}
+            <UserMenu user={user} theme={theme} />
           </div>
         </header>
         {/* Content area: the page's scroll container, framed by the sidebar

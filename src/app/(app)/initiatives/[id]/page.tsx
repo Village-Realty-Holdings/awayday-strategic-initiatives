@@ -26,11 +26,15 @@ import {
   addInitiativeEltRequest,
   updateInitiativeEltRequest,
   removeInitiativeEltRequest,
+  setInitiativeRetirement,
 } from "@/app/(app)/initiatives/actions";
 import { CharterAssistButton } from "@/components/charter-assist";
+import { getAiFeatures } from "@/lib/ai-features";
 import { CompletionToggle } from "@/components/completion-toggle";
 import { DatePicker } from "@/components/date-picker";
-import { StatusBadge } from "@/components/badges";
+import { RetiredBadge, StatusBadge } from "@/components/badges";
+import { Alert } from "@/components/ui/alert";
+import { isRetired, retiredUpdateError } from "@/lib/retirement";
 import { DetailList, DetailSection, RemoveButton } from "@/components/initiative-section";
 import { InitiativeMeasures } from "@/components/initiative-measures";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +66,8 @@ export default async function InitiativeDetail({
   // Everyone can read a charter; editors and admins can manage it.
   const isAdmin = session.user.role === "admin";
   const editable = canEdit(session.user.role);
+  // Charter assists call the AI, so they show only when AI is available.
+  const assists = editable && (await getAiFeatures()).available;
   const i = await prisma.initiative.findUnique({
     where: { id },
     include: {
@@ -79,13 +85,15 @@ export default async function InitiativeDetail({
   // An SI's own lead also keeps its measures and monthly status up to date.
   const canUpdate = editable || initiativeOwnerMatches(i, session.user);
   const { periods, home, published } = await resolvePeriod(null, "updates");
-  const openPeriods = periods.filter((period) => !published.includes(period));
+  // A retired SI takes updates only for months it was live in.
+  const openPeriods = periods.filter((period) => !published.includes(period) && !retiredUpdateError(i.retiredAt, period, appNow()));
 
   // People directory, for the owner fields (Jakob: "pull from People").
   const roster = await prisma.rosterMember.findMany({ select: { name: true }, orderBy: { name: "asc" } });
   const people = [...new Set(roster.map((r) => r.name).filter(Boolean))] as string[];
 
   const now = appNow();
+  const retired = isRetired(i.retiredAt, now);
   const p = pace(i.startDate, i.endDate, i.pctComplete, now);
   const behind = i.status !== "COMPLETE" && p && p.lag < -0.15;
   const days = durationDays(i.startDate, i.endDate);
@@ -117,6 +125,7 @@ export default async function InitiativeDetail({
         badges={
           <>
             <StatusBadge status={i.status} />
+            {i.retiredAt && retired && <RetiredBadge on={i.retiredAt} reason={i.retiredReason} />}
             {!isValue && <Badge variant="secondary">Non-value</Badge>}
             {i.cimItemCode && <Badge variant="outline" className="tabular">{i.cimItemCode}</Badge>}
           </>
@@ -134,6 +143,17 @@ export default async function InitiativeDetail({
           )
         }
       />
+
+      {i.retiredAt && (
+        <Alert variant={retired ? "warn" : "info"} className="mb-4" data-retirement={retired ? "retired" : "scheduled"}>
+          <TriangleAlert size={16} aria-hidden />
+          <span>
+            {retired ? "Retired" : "Retires"} on {formatDateDay(i.retiredAt)}
+            {i.retiredReason ? `: ${i.retiredReason.replace(/[.\s]+$/, "")}.` : "."} It {retired ? "is no longer" : "stays"} in the active plan
+            {retired ? "" : " until then"}; its charter and history stay here and in the reviews of the months it was live.
+          </span>
+        </Alert>
+      )}
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         {/* Side rail: the facts you check at a glance. First on phones, right on desktop. */}
@@ -194,6 +214,33 @@ export default async function InitiativeDetail({
               </RailGroup>
             )}
 
+            {isAdmin && (
+              <RailGroup title="Retirement">
+                {i.retiredAt ? (
+                  <form action={setInitiativeRetirement} className="grid gap-2">
+                    <input type="hidden" name="id" value={i.id} />
+                    <input type="hidden" name="restore" value="1" />
+                    <p className="text-note text-ink-faint">{retired ? "Retired" : "Retires"} {formatDateDay(i.retiredAt)}. Restoring returns it to the active plan.</p>
+                    <SubmitButton variant="secondary" size="sm" className="w-fit">Restore to active plan</SubmitButton>
+                  </form>
+                ) : (
+                  <form action={setInitiativeRetirement} className="grid gap-2">
+                    <input type="hidden" name="id" value={i.id} />
+                    <label className="grid gap-1 text-note text-ink-muted">
+                      Effective day
+                      <Input type="date" name="retiredOn" required />
+                    </label>
+                    <label className="grid gap-1 text-note text-ink-muted">
+                      Reason (plain text)
+                      <Input name="retiredReason" maxLength={2000} placeholder="e.g. Merged into FY27-SI-016" />
+                    </label>
+                    <p className="text-note text-ink-faint">Keeps the code, charter and history. Reviews of months before this day still show it.</p>
+                    <SubmitButton variant="secondary" size="sm" className="w-fit">Retire initiative</SubmitButton>
+                  </form>
+                )}
+              </RailGroup>
+            )}
+
           </div>
         </aside>
 
@@ -202,7 +249,7 @@ export default async function InitiativeDetail({
           <Block
             title="Objective"
             body={i.valueWhenComplete}
-            assist={editable && <CharterAssistButton initiativeId={i.id} kind="objective" label="Sharpen with Claude" />}
+            assist={assists && <CharterAssistButton initiativeId={i.id} kind="objective" label="Sharpen with Claude" />}
           />
           <section className="rounded-md border border-border bg-surface px-4 py-4 sm:px-5">
             <h2 className="text-micro font-semibold uppercase tracking-eyebrow text-ink-faint">Value</h2>
@@ -217,7 +264,7 @@ export default async function InitiativeDetail({
           <Block
             title="Deliverables"
             body={i.workRequired}
-            assist={editable && <CharterAssistButton initiativeId={i.id} kind="deliverables" label="Suggest outputs" />}
+            assist={assists && <CharterAssistButton initiativeId={i.id} kind="deliverables" label="Suggest outputs" />}
           />
 
           {isValue && (

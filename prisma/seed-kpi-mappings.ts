@@ -13,7 +13,9 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 // Only missing rows are created: once a row exists, Admin > Measure mappings owns it.
 const MAPPINGS = [
   { area: "M&A", calculation: "DIRECT", inputMetricKey: null, timeBasis: "YTD", displayFormat: "currency", higherIsBetter: true, targetBudget: 26_000_000, targetStretch: 47_000_000 },
-  { area: "GROW", calculation: "DIRECT", inputMetricKey: null, timeBasis: "YTD", displayFormat: "percent", higherIsBetter: true, targetBudget: 23, targetStretch: 28 },
+  // GROW is a count of unit adds (2026-12-01, src/lib/grow-count-measure.ts). Its 23 / 28 are growth
+  // percentages awaiting count targets from the Grow owner, so they are kept as they were.
+  { area: "GROW", calculation: "DIRECT", inputMetricKey: null, timeBasis: "YTD", displayFormat: "number", higherIsBetter: true, targetBudget: 23, targetStretch: 28 },
   { area: "RETENTION", calculation: "DIRECT", inputMetricKey: null, timeBasis: "LTM", displayFormat: "percent", higherIsBetter: false, targetBudget: 11, targetStretch: 9 },
   { area: "TREVPAR", calculation: "YOY_PCT", inputMetricKey: "trevpar_finance", timeBasis: "YTD", displayFormat: "percent", higherIsBetter: true, targetBudget: 1, targetStretch: 5 },
   { area: "MARGIN", calculation: "RATIO_DELTA_PY", inputMetricKey: null, timeBasis: "YTD", displayFormat: "percent", higherIsBetter: true, targetBudget: 0.25, targetStretch: 1 },

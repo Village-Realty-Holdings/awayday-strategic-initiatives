@@ -48,6 +48,7 @@ export function InitiativeForm({
   cimKpis = {},
   areas = [],
   charter,
+  aiDraft = false,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   initiative?: Initiative;
@@ -58,6 +59,8 @@ export function InitiativeForm({
   cimKpis?: Record<string, string[]>;
   /** The plan's strategic areas, each with its "KPI → target" labels from the database. */
   areas?: { id: string; code: string; name: string; kind: string; kpis: string[] }[];
+  /** Show "Draft with Claude" (only when AI features are available). */
+  aiDraft?: boolean;
   /** The charter's tables, for editing; omitted for a new initiative. */
   charter?: { risks: RiskRow[]; dependencies: DependencyRow[]; milestones: MilestoneRow[] };
 }) {
@@ -161,10 +164,12 @@ export function InitiativeForm({
           title="1. Objective"
           description="What this initiative is, and why it matters: what changes for owners, guests or the P&L, and what happens if we don't do it."
           action={
-            <Button type="button" variant="accent" size="xs" onClick={draft} disabled={drafting} className="px-2.5">
-              {drafting ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />}
-              Draft with Claude
-            </Button>
+            aiDraft ? (
+              <Button type="button" variant="accent" size="xs" onClick={draft} disabled={drafting} className="px-2.5">
+                {drafting ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />}
+                Draft with Claude
+              </Button>
+            ) : undefined
           }
         >
           {draftError && <Alert variant="risk"><TriangleAlert size={15} aria-hidden />{draftError}</Alert>}

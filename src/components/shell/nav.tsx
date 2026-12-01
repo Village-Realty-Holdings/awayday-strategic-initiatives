@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Inbox, Layers, CalendarDays, FileText, type AppIcon } from "@/components/icons";
+import { LayoutDashboard, Inbox, Layers, CalendarDays, Resources, type AppIcon } from "@/components/icons";
 
 /** Text and active-state classes shared by sidebar nav and footer links. */
 export function navLinkState(active: boolean) {
@@ -13,19 +13,20 @@ export function navLinkState(active: boolean) {
   );
 }
 
-type Item = { label: string; href: string; icon: AppIcon };
+type Item = { label: string; href: string; icon: AppIcon; ai?: boolean; admin?: boolean };
 
 const NAV: Item[] = [
   { label: "Strategy Review", href: "/", icon: LayoutDashboard },
   { label: "Inbox", href: "/inbox", icon: Inbox },
   { label: "Below the line", href: "/below-the-line", icon: Layers },
   { label: "Timeline", href: "/timeline", icon: CalendarDays },
-  { label: "Reporting", href: "/reporting", icon: FileText },
+  // The documents the review draws on, ranked; admin work.
+  { label: "Resources", href: "/resources", icon: Resources, admin: true },
 ];
 
-export function SidebarNav() {
+export function SidebarNav({ ai = false, admin = false }: { ai?: boolean; admin?: boolean } = {}) {
   const pathname = usePathname();
-  const items = NAV;
+  const items = NAV.filter((item) => (ai || !item.ai) && (admin || !item.admin));
   // Longest matching href wins so nested routes (/initiatives/new) highlight
   // only the most specific item, not every prefix.
   const activeHref = items.map((i) => i.href)

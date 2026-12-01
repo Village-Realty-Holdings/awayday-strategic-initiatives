@@ -22,6 +22,8 @@ const m = vi.hoisted(() => ({
   getReviewPlan: vi.fn(),
   flash: vi.fn(),
   audit: vi.fn(),
+  snapshot: vi.fn(async () => "snap1"),
+  withdraw: vi.fn(),
   redirect: vi.fn((to: string) => {
     throw new Error(`REDIRECT ${to}`);
   }),
@@ -32,6 +34,7 @@ vi.mock("next/navigation", () => ({ redirect: m.redirect }));
 vi.mock("@/lib/audit", () => ({ audit: m.audit }));
 vi.mock("@/lib/flash", () => ({ flash: m.flash }));
 vi.mock("@/lib/review-data", () => ({ getReviewPlan: m.getReviewPlan }));
+vi.mock("@/lib/review-snapshots", () => ({ snapshotPublishedReview: m.snapshot, withdrawReviewSnapshots: m.withdraw }));
 vi.mock("@/lib/si-updates", () => ({ recordSiUpdate: m.recordSiUpdate }));
 vi.mock("@/lib/session", () => ({
   requireSession: vi.fn(async () => m.session),
@@ -182,8 +185,8 @@ describe("saveReview", () => {
 
     const fields = { preparedBy: "Alex Bevington", meetingDate: new Date("2026-10-15T00:00:00Z"), updatesDueDate: new Date("2026-10-13T00:00:00Z"), dataAsOf: null };
     expect(m.periodUpsert).toHaveBeenCalledWith({ where: { id: "2026-09" }, create: { id: "2026-09", ...fields }, update: fields });
-    // The summary, the financial bridge and one scope per area of the plan.
-    expect(m.soWhatDeleteMany).toHaveBeenCalledWith({ where: { periodId: "2026-09", scope: { in: ["SUMMARY", "FINANCIALS", "M&A", "TECH"] } } });
+    // The reading notes, the summary, the financial bridge and one scope per area of the plan.
+    expect(m.soWhatDeleteMany).toHaveBeenCalledWith({ where: { periodId: "2026-09", scope: { in: ["READING", "SUMMARY", "FINANCIALS", "M&A", "TECH"] } } });
     expect(m.soWhatCreateMany).toHaveBeenCalledWith({
       data: [
         { periodId: "2026-09", scope: "SUMMARY", order: 0, headline: "Shops beat, centre spent it.", body: "Shop NOI $1.0M over budget.", tone: null },
@@ -206,6 +209,19 @@ describe("saveReview", () => {
     await expect(saveReview(form({ periodId: "2026-09", preparedBy: "Alex Bevington", soWhats, intent: "publish" }))).rejects.toThrow("REDIRECT /review/2026-09");
     expect(m.periodUpsert.mock.calls[0][0].update).toMatchObject({ status: "PUBLISHED", publishedAt: expect.any(Date), publishedBy: "Alex Bevington" });
     expect(m.audit).toHaveBeenCalledWith("u-alex", "UPDATE", "ReviewPeriod", "2026-09", expect.objectContaining({ after: expect.objectContaining({ status: "PUBLISHED" }) }));
+    // The published review's Markdown is saved for Ask.
+    expect(m.snapshot).toHaveBeenCalledWith("2026-09", { id: "u-alex", name: "Alex Bevington" });
+  });
+
+  it("does not snapshot a plain save, and a failed snapshot never undoes the publish", async () => {
+    m.periodFindUnique.mockResolvedValue({ id: "2026-09", status: "DRAFT", preparedBy: null, meetingDate: null, updatesDueDate: null, dataAsOf: null, soWhats: [] });
+    await expect(saveReview(form({ periodId: "2026-09", soWhats }))).rejects.toThrow("REDIRECT /review/2026-09/edit");
+    expect(m.snapshot).not.toHaveBeenCalled();
+    m.snapshot.mockRejectedValueOnce(new Error("db down"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(saveReview(form({ periodId: "2026-09", soWhats, intent: "publish" }))).rejects.toThrow("REDIRECT /review/2026-09");
+    expect(m.flash).toHaveBeenLastCalledWith("September 2026 review published");
+    err.mockRestore();
   });
 
   it("leaves a published month alone", async () => {
@@ -229,6 +245,7 @@ describe("unpublishReview", () => {
     m.periodFindUnique.mockResolvedValue({ status: "PUBLISHED", publishedAt: new Date(), publishedBy: "Alex Bevington" });
     await expect(unpublishReview(form({ periodId: "2026-09" }))).rejects.toThrow("REDIRECT /review/2026-09/edit");
     expect(m.periodUpdate).toHaveBeenCalledWith({ where: { id: "2026-09" }, data: { status: "DRAFT", publishedAt: null, publishedBy: null } });
+    expect(m.withdraw).toHaveBeenCalledWith("2026-09");
     expect(m.audit).toHaveBeenCalledWith("u-alex", "UPDATE", "ReviewPeriod", "2026-09", expect.objectContaining({ after: { status: "DRAFT" } }));
   });
 
@@ -236,5 +253,6 @@ describe("unpublishReview", () => {
     m.periodFindUnique.mockResolvedValue({ status: "DRAFT", publishedAt: null, publishedBy: null });
     await expect(unpublishReview(form({ periodId: "2026-09" }))).rejects.toThrow("REDIRECT /review/2026-09/edit");
     expect(m.periodUpdate).not.toHaveBeenCalled();
+    expect(m.withdraw).not.toHaveBeenCalled();
   });
 });

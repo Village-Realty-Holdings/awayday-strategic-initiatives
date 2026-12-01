@@ -141,6 +141,19 @@ export async function updateProgress(formData: FormData) {
   await back(id, result, "Progress updated");
 }
 
+/** Retire an SI from a day, or restore it (admins). See lib/initiative-edits.ts. */
+export async function setInitiativeRetirement(formData: FormData) {
+  const session = await requireAdmin();
+  const id = String(formData.get("id") ?? "");
+  const restore = formData.get("restore") === "1";
+  const result = await edits.setInitiativeRetirement(session.user, id, {
+    retiredOn: restore ? null : (str(formData, "retiredOn") ?? ""),
+    reason: str(formData, "retiredReason"),
+  });
+  revalidatePath("/admin/initiatives");
+  await back(id, result, restore ? "Initiative restored" : "Initiative retired");
+}
+
 export async function deleteInitiative(formData: FormData) {
   const session = await requireAdmin();
   const id = String(formData.get("id"));

@@ -160,3 +160,61 @@ export async function complete({
     .join("\n")
     .trim();
 }
+
+/**
+ * One streamed model call with tools (the review assistant). Same guardrails as
+ * complete(): the monthly budget is checked before the SDK is touched, and one
+ * telemetry record is written per call. Text is passed to onText as it arrives;
+ * the final message (with any tool_use blocks) is returned for the caller's
+ * tool loop. Abort with the signal (the user pressed Stop).
+ */
+export async function streamTurn({
+  system,
+  messages,
+  tools,
+  maxTokens = 4000,
+  context,
+  signal,
+  onText,
+}: {
+  system: Anthropic.TextBlockParam[];
+  messages: Anthropic.MessageParam[];
+  tools: Anthropic.Tool[];
+  maxTokens?: number;
+  context?: AiContext;
+  signal?: AbortSignal;
+  onText: (text: string) => void;
+}): Promise<Anthropic.Message> {
+  const model = AI_MODEL;
+  const tag = {
+    module: context?.module ?? ("PLATFORM" as AiModule),
+    feature: context?.feature ?? "unknown",
+    userId: context?.userId ?? null,
+    sessionKey: context?.sessionKey ?? null,
+  };
+  try {
+    await assertAiBudget();
+  } catch (e) {
+    void recordAiInvocation({ ...tag, model, latencyMs: 0, outcome: "FALLBACK", errorClass: "budget_exceeded" });
+    throw e;
+  }
+  const started = performance.now();
+  try {
+    const stream = getClient().messages.stream({ model, max_tokens: maxTokens, ...thinkingParams(model), system, messages, tools }, { signal, timeout: 5 * 60_000, maxRetries: 1 });
+    stream.on("text", onText);
+    const msg = await stream.finalMessage();
+    void recordAiInvocation({
+      ...tag,
+      model: msg.model ?? model,
+      latencyMs: performance.now() - started,
+      inputTokens: (msg.usage?.input_tokens ?? 0) + (msg.usage?.cache_read_input_tokens ?? 0) + (msg.usage?.cache_creation_input_tokens ?? 0),
+      outputTokens: msg.usage?.output_tokens ?? null,
+      outcome: "OK",
+    });
+    return msg;
+  } catch (e) {
+    const { outcome, errorClass } = classifyAiError(e);
+    void recordAiInvocation({ ...tag, model, latencyMs: performance.now() - started, outcome, errorClass });
+    throw e;
+  }
+}

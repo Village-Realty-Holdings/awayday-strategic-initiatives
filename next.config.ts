@@ -62,13 +62,26 @@ const nextConfig: NextConfig = {
       { source: "/v2/shop-plans", destination: "/", permanent: false },
       { source: "/v2", destination: "/", permanent: false },
       { source: "/v2/:path*", destination: "/:path*", permanent: false },
-      { source: "/narrative", destination: "/reporting", permanent: false },
-      { source: "/gantt", destination: "/reporting?view=gantt", permanent: false },
+      { source: "/narrative", destination: "/", permanent: false },
+      { source: "/gantt", destination: "/timeline", permanent: false },
+      // Reporting held only the AI Board Narrative, retired 2026-12-01 (the monthly review and its assistant replace it).
+      { source: "/reporting", has: [{ type: "query", key: "view", value: "gantt" }], destination: "/timeline", permanent: false },
+      { source: "/reporting", destination: "/", permanent: false },
       { source: "/my", destination: "/inbox", permanent: false },
+      // My Sources was retired (2026-12-01): documents are Resources, charter decks are in Admin.
+      { source: "/my-sources/decks/:path*", destination: "/admin/decks/:path*", permanent: false },
+      { source: "/my-sources/decks", destination: "/admin/decks", permanent: false },
+      { source: "/my-sources/:path*", destination: "/resources", permanent: false },
+      { source: "/my-sources", destination: "/resources", permanent: false },
     ];
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // Uploaded source files and decks are downloads of untrusted documents (submitted HTML among them):
+      // a sandboxed, no-resource policy replaces the app's, so nothing in them can run even if opened inline.
+      ...["/api/review-sources/:path*", "/api/decks/:path*"].map((source) => ({ source, headers: [{ key: "Content-Security-Policy", value: "sandbox; default-src 'none'" }] })),
+    ];
   },
 };
 

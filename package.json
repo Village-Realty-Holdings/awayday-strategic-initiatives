@@ -13,7 +13,8 @@
 		"db:generate": "prisma generate",
 		"db:migrate:deploy": "prisma migrate deploy",
 		"db:migrate:status": "prisma migrate status",
-		"db:import:fy27": "tsx prisma/import-fy27.ts",
+		"db:import:charters": "tsx prisma/import-charters.ts",
+		"brief:lint": "tsx scripts/lint-review-brief.ts",
 		"db:seed:kpi-definitions": "tsx prisma/seed-kpi-definitions.ts",
 		"db:seed:kpi-mappings": "tsx prisma/seed-kpi-mappings.ts",
 		"db:seed:admin": "tsx prisma/seed-admin.ts",
@@ -55,6 +56,7 @@
 		"resend": "6.12.4",
 		"sonner": "2.0.8",
 		"tailwind-merge": "3.7.0",
+		"unpdf": "2.2.0",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {

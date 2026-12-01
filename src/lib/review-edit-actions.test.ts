@@ -146,6 +146,11 @@ describe("editSoWhats", () => {
     expect(m.soWhatDeleteMany).toHaveBeenLastCalledWith({ where: { periodId: "2026-10", scope: "FINANCIALS" } });
   });
 
+  it("accepts the reading notes scope", async () => {
+    expect(await editSoWhats(form({ periodId: "2026-10", scope: "READING", soWhats: JSON.stringify([{ scope: "READING", headline: "Storm", body: "hit the coast." }]) }))).toEqual({ ok: true });
+    expect(m.soWhatDeleteMany).toHaveBeenLastCalledWith({ where: { periodId: "2026-10", scope: "READING" } });
+  });
+
   it("refuses a scope outside the active plan", async () => {
     const result = await editSoWhats(form({ periodId: "2026-10", scope: "OTHER", soWhats: "[]" }));
     expect(result.ok).toBe(false);

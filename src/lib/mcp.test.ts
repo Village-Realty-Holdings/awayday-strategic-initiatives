@@ -57,6 +57,10 @@ const admin: McpActor = { ...editor, role: "admin" };
 const REVIEW_READ = ["list_review_periods", "get_review"];
 const SI_READ = ["list_initiatives", "get_initiative"];
 const SI_OWNER = ["set_milestone_done", "set_action_item_done", "add_measure", "update_measure", "set_primary_measure", "remove_measure", "add_measure_reading", "remove_measure_reading"];
+// The review brief: format and metric keys for anyone, lint for editors, preview and apply for admins.
+const BRIEF_READ = ["get_review_brief_format", "list_review_metrics"];
+const BRIEF_EDITOR = ["lint_review_brief", "send_review_brief", "compare_review_brief"];
+const BRIEF_ADMIN = ["preview_review_brief", "apply_review_brief"];
 const SI_EDITOR = ["update_initiative", "update_initiative_progress", "add_milestone", "update_milestone", "remove_milestone", "add_action_item", "remove_action_item", "add_elt_ask", "update_elt_ask", "remove_elt_ask"];
 
 const VERSION = "2026-07-28";
@@ -174,8 +178,10 @@ describe("tools/list", () => {
   it("shows editors every tool but create_initiative, with object input schemas", async () => {
     const names = await toolNames(editor);
     expect(names.slice(0, 6)).toEqual(["list_review_periods", "get_review", "update_review_details", "set_so_whats", "set_pillar_measure", "add_si_update"]);
-    expect(names.slice(6).sort()).toEqual([...SI_READ, ...SI_OWNER, ...SI_EDITOR].sort());
-    expect(await toolNames(admin)).toContain("create_initiative");
+    expect(names.slice(6).sort()).toEqual([...SI_READ, ...SI_OWNER, ...SI_EDITOR, ...BRIEF_READ, ...BRIEF_EDITOR].sort());
+    const adminNames = await toolNames(admin);
+    expect(adminNames).toContain("create_initiative");
+    for (const name of BRIEF_ADMIN) expect(adminNames).toContain(name);
     for (const t of (await modern(editor, "tools/list")).body!.result!.tools as { inputSchema: Record<string, unknown> }[]) {
       expect(t.inputSchema.type).toBe("object");
       expect(t.inputSchema.$schema).toBeUndefined();
@@ -183,15 +189,15 @@ describe("tools/list", () => {
   });
 
   it("shows viewers the read tools and SI updates, and read-only tokens the read tools", async () => {
-    expect((await toolNames(viewer)).sort()).toEqual([...REVIEW_READ, "add_si_update", ...SI_READ, ...SI_OWNER].sort());
-    expect((await toolNames(readOnly)).sort()).toEqual([...REVIEW_READ, ...SI_READ].sort());
+    expect((await toolNames(viewer)).sort()).toEqual([...REVIEW_READ, "add_si_update", ...SI_READ, ...SI_OWNER, ...BRIEF_READ].sort());
+    expect((await toolNames(readOnly)).sort()).toEqual([...REVIEW_READ, ...SI_READ, ...BRIEF_READ].sort());
   });
 
-  it("marks remove tools destructive and the rest not", async () => {
+  it("marks remove tools and applying a brief destructive and the rest not", async () => {
     const tools = (await modern(admin, "tools/list")).body!.result!.tools as { name: string; annotations: { destructiveHint?: boolean; readOnlyHint?: boolean } }[];
     for (const t of tools) {
       if (t.annotations.readOnlyHint) continue;
-      expect(t.annotations.destructiveHint, t.name).toBe(t.name.startsWith("remove_"));
+      expect(t.annotations.destructiveHint, t.name).toBe(t.name.startsWith("remove_") || t.name === "apply_review_brief");
     }
   });
 });
@@ -262,6 +268,11 @@ describe("tools/call", () => {
   it("addresses the financial bridge by its own scope and carries each item's tone", async () => {
     await call(editor, "set_so_whats", { period: "2026-10", scope: "FINANCIALS", soWhats: [{ headline: "Bridge item", tone: "POSITIVE" }] });
     expect(m.setSoWhats).toHaveBeenLastCalledWith(editor, { periodId: "2026-10", scope: "FINANCIALS", items: [{ scope: "FINANCIALS", headline: "Bridge item", body: null, tone: "POSITIVE" }] });
+  });
+
+  it("addresses the reading notes by their own scope, in any case", async () => {
+    await call(editor, "set_so_whats", { period: "2026-10", scope: "reading", soWhats: [{ headline: "Storm", body: "hit the coast." }] });
+    expect(m.setSoWhats).toHaveBeenLastCalledWith(editor, { periodId: "2026-10", scope: "READING", items: [{ scope: "READING", headline: "Storm", body: "hit the coast.", tone: null }] });
   });
 
   it("lets a viewer add an SI update, resolved by code; the edit decides if they lead it", async () => {

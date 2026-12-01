@@ -38,7 +38,7 @@ Four reference behaviours drove most of the work:
 | --- | --- | --- |
 | Default | System (`prefers-color-scheme`) | Same: `system` preference writes **no** `data-theme`, so the media query applies |
 | Explicit choice | `data-theme="light"` / `"dark"` on `<html>` | Same attribute, set by the server before first paint |
-| Persistence | Inline script + `localStorage` | `awayday_theme` cookie (`Path=/`, `SameSite=Lax`, 1 year, `Secure` on https, **not** `HttpOnly`), read in `RootLayout` |
+| Persistence | Inline script + `localStorage` | Signed in: the account's `User.theme` (saved by the account menu, follows the person across devices). Fallback for signed-out pages and no saved choice: the `awayday_theme` cookie (`Path=/`, `SameSite=Lax`, 1 year, `Secure` on https, **not** `HttpOnly`). Both read in `RootLayout` |
 | Flash / mismatch | Possible on first paint | None: the attribute is in the server-rendered HTML, so there is no client-side correction step and no hydration mismatch |
 | System override | `:root:not([data-theme="light"])` | `html:not([data-theme="light"]):not([data-theme="dark"])` inside the dark media query, so an explicit light choice survives a dark OS |
 | Print | Light | Light, always (explicit override block) |

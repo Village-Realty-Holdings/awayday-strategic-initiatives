@@ -3,13 +3,14 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { ReviewPeriod, ReviewPlan } from "@/lib/review-data";
-import type { FinanceTable } from "@/lib/review-kpi";
 import type { ReviewedReport } from "@/lib/review-report-data";
-import { addDaysIso, FINANCIALS_SCOPE, fmtLong, NOT_CONFIGURED_LABEL, ragLabel, ragTone, STATUS_GAP_TEXT, SUMMARY_SCOPE, type Rag, type ReviewArea, type ReviewMeasure, type ReviewMilestone, type ReviewSecondaryFigure, type SoWhat } from "@/lib/review-model";
+import { areaMatches, BRAND_CHURN_AREA, chartAreaCode, type TrendChart } from "@/lib/review-report";
+import { addDaysIso, DETAILS_SCOPE, FINANCIALS_SCOPE, fmtLong, NOT_CONFIGURED_LABEL, ragLabel, ragTone, NOTES_SCOPE, READING_SCOPE, STATUS_GAP_TEXT, SUMMARY_SCOPE, type Rag, type ReviewArea, type ReviewMeasure, type ReviewMilestone, type ReviewSecondaryFigure, type SoWhat } from "@/lib/review-model";
 import { AsksByLeaderToggle } from "./asks-by-leader";
 import { DataTable } from "./data-table";
 import { AreaEditor, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor } from "./edit-dialogs";
 import { Editable, EditModeBar, EditModeProvider, EditModeToggle, EditOnly } from "./edit-mode";
+import { ChatToggle, ReviewChatRoot } from "./review-chat";
 import { PeriodSwitcher } from "./period-switcher";
 import { NoDataNote, SectionTitle } from "./preview";
 import { PageHeader } from "@/components/shell/page-header";
@@ -17,6 +18,10 @@ import { SiCard } from "./si-charter-dialog";
 import { SoWhatList, soWhatItems, toneForRag, toneForStatuses } from "./so-whats";
 import { ExecSummary, PopulationCard, ReportSectionTable } from "./report-sections";
 import { PillarScorecardDetails } from "./pillar-scorecard";
+import { PillarMetricTable } from "./pillar-metric-table";
+import { BriefSources, CitedSources } from "./review-sources";
+import type { ReviewSourceEntry } from "@/lib/review-data";
+import { DEFAULT_PILLAR_LAYOUT, type PillarLayout } from "@/lib/review-layout";
 import { TrendChartCard } from "./trend-chart";
 import { BrandChurnTable } from "./brand-churn-table";
 import { PeriodStatusBadge } from "./status";
@@ -51,6 +56,19 @@ export function measureValueText(measure: ReviewMeasure | null | undefined): str
 }
 
 /** A second basis figure (ex-OTA / reported) formatted the same way. */
+/**
+ * The hover text on a measure's value: its basis, and for editors and admins
+ * where the value came from (a document, typed in on the review, or worked out
+ * from imported metrics). Plain text in a title attribute, never markup.
+ */
+export function measureValueTitle(measure: ReviewMeasure | null | undefined, showSource: boolean): string | undefined {
+  const basis = measure?.origin?.status.basis;
+  const value = measure?.value ? measure.origin?.value : undefined;
+  const source = showSource && value ? `Source: ${[value.summary, ...value.details].join(" · ")}` : null;
+  const text = [basis, source].filter(Boolean).join("\n");
+  return text || undefined;
+}
+
 export function secondaryValueText(figure: ReviewSecondaryFigure): string {
   return formatMetricValue({ name: figure.name, displayFormat: figure.displayFormat, unit: figure.unit }, figure.value);
 }
@@ -206,6 +224,11 @@ function AreaSection({
   periodLabel,
   monthName,
   scorecard,
+  extra,
+  layout,
+  cited,
+  sources,
+  showSource = false,
 }: {
   area: ReviewArea;
   soWhats: SoWhat[];
@@ -213,12 +236,20 @@ function AreaSection({
   periodLabel: string;
   monthName: string;
   scorecard: ReviewedReport["scorecards"][string] | undefined;
+  /** Pillar-specific evidence the reviewed report shows after the so-whats (a trend chart, brand churn). */
+  extra?: ReactNode;
+  layout: PillarLayout;
+  /** Source keys the month's brief cites for this section, and the month's sources. */
+  cited?: string[];
+  sources?: ReviewSourceEntry[];
+  /** Editors and admins see where the measure's value came from on hover. */
+  showSource?: boolean;
 }) {
   const isPillar = area.kind === "VALUE_DRIVER";
   const gauge = measureGauge(area);
   const summary = areaStatusSummary(scorecard);
   return (
-    <Card id={anchor(area)} className="scroll-mt-20 gap-0 p-5">
+    <Card id={anchor(area)} data-review-scope={area.code} className="scroll-mt-20 gap-0 p-5">
       <EditableArea area={area} periodId={periodId} periodLabel={periodLabel}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -235,93 +266,115 @@ function AreaSection({
         </div>
       </EditableArea>
 
-      {(area.measure || area.goal) && (
-        <div className="mt-4 grid gap-4 border-y border-border/70 py-4 md:grid-cols-[minmax(0,16rem)_1fr]">
-          <EditableMeasure area={area} periodId={periodId} periodLabel={periodLabel}>
-            <p className="text-note text-ink-faint">Measure · {area.measure?.name || "not set"}</p>
-            <p
-              className="tabular text-3xl font-semibold tracking-tight text-ink"
-              data-pillar-value={area.measure?.value ?? ""}
-              data-pillar-basis={area.measure?.basis ?? undefined}
-            >
-              {measureValueText(area.measure) ?? "—"}
-            </p>
-            {area.measure?.value && (
-              <p className="mt-0.5 text-xs text-ink-faint" data-pillar-basis-label={area.measure.basisLabel ?? undefined}>
-                {area.measure.basisLabel ?? monthName}
+      {layout === "report" ? (
+        <>
+          {area.measure && (
+            <EditableMeasure area={area} periodId={periodId} periodLabel={periodLabel}>
+              <p className="mt-3 text-xs text-ink-muted" data-pillar-headline>
+                <span className="font-semibold text-ink">{area.measure.name || "Measure not set"}</span>
+                {area.measure.value
+                  ? ` · ${measureValueText(area.measure) ?? ""} ${area.measure.basisLabel ?? monthName}`
+                  : " · no value loaded for this month"}
               </p>
-            )}
-            {area.measure?.secondary?.map((figure) => (
-              <p key={figure.kpiId} className="mt-0.5 text-xs text-ink-muted" data-pillar-secondary={figure.label}>
-                {secondaryValueText(figure)} {figure.label} · {figure.basisLabel}
-              </p>
-            ))}
-            {area.measure?.monthValue && area.measure.basis !== "MONTHLY" && (
-              <p className="mt-0.5 text-xs text-ink-muted" data-pillar-month>
-                {area.measure.monthLabel ?? monthName}{" "}
-                {formatMetricValue({ name: area.measure.name, displayFormat: area.measure.displayFormat ?? null, unit: area.measure.unit ?? null }, area.measure.monthValue)}
-              </p>
-            )}
-            {area.measure?.value && area.measure.source === "manual" && <p className="mt-1 text-xs text-ink-faint">Entered by hand.</p>}
-            {area.measure?.value && area.measure.source === "derived" && <p className="mt-1 text-xs text-ink-faint">Calculated from {area.measure.inputs?.join(" and ")}.</p>}
-            {!area.measure?.value && <p className="mt-1 text-xs text-ink-faint">No value loaded for this month.</p>}
-            {area.measure?.statusOverride && <p className="mt-1 text-xs text-ink-faint">Status set by hand. Calculated: {ragLabel(area.measure.calculatedRag ?? "GREY")}.</p>}
-            {area.measure?.statusGap && !area.measure.statusOverride && (
-              <p className="mt-1 text-xs text-ink-faint">{STATUS_GAP_TEXT[area.measure.statusGap]}</p>
-            )}
-            {area.measure?.primary === "missing" && (
-              <p className="mt-1 text-xs text-ink-faint">Primary measure not configured. Choose one on Admin › Measure mappings; no status is claimed until then.</p>
-            )}
-            {area.measure?.primary === "ambiguous" && (
-              <p className="mt-1 text-xs text-ink-faint">
-                More than one measure is mapped, so no primary is shown: {area.measure.ambiguousKpis?.join(", ")}. Leave one mapping active.
-              </p>
-            )}
-          </EditableMeasure>
-          <EditableArea area={area} periodId={periodId} periodLabel={periodLabel}>
-            <dl className="grid gap-3 text-xs sm:grid-cols-2">
-              <div>
-                <dt className="font-semibold text-ink">Target</dt>
-                <dd className="mt-0.5 text-ink-muted">{area.measure?.target || "Not set"}</dd>
-              </div>
-              {area.goal && (
-                <div>
-                  <dt className="font-semibold text-ink">Objective</dt>
-                  <dd className="mt-0.5 text-ink-muted">{area.goal}</dd>
+            </EditableMeasure>
+          )}
+          <PillarMetricTable scorecard={scorecard} monthName={monthName} />
+        </>
+      ) : (
+        <>
+          {(area.measure || area.goal) && (
+            <div className="mt-4 grid gap-4 border-y border-border/70 py-4 md:grid-cols-[minmax(0,16rem)_1fr]">
+              <EditableMeasure area={area} periodId={periodId} periodLabel={periodLabel}>
+                <p className="text-note text-ink-faint">Measure · {area.measure?.name || "not set"}</p>
+                <p
+                  className="tabular text-3xl font-semibold tracking-tight text-ink"
+                  title={measureValueTitle(area.measure, showSource)}
+                  data-pillar-value={area.measure?.value ?? ""}
+                  data-pillar-basis={area.measure?.basis ?? undefined}
+                >
+                  {measureValueText(area.measure) ?? "—"}
+                </p>
+                {area.measure?.value && (
+                  <p className="mt-0.5 text-xs text-ink-faint" data-pillar-basis-label={area.measure.basisLabel ?? undefined}>
+                    {area.measure.basisLabel ?? monthName}
+                  </p>
+                )}
+                {area.measure?.secondary?.map((figure) => (
+                  <p key={figure.kpiId} className="mt-0.5 text-xs text-ink-muted" data-pillar-secondary={figure.label}>
+                    {secondaryValueText(figure)} {figure.label} · {figure.basisLabel}
+                  </p>
+                ))}
+                {area.measure?.monthValue && area.measure.basis !== "MONTHLY" && (
+                  <p className="mt-0.5 text-xs text-ink-muted" data-pillar-month>
+                    {area.measure.monthLabel ?? monthName}{" "}
+                    {formatMetricValue({ name: area.measure.name, displayFormat: area.measure.displayFormat ?? null, unit: area.measure.unit ?? null }, area.measure.monthValue)}
+                  </p>
+                )}
+                {area.measure?.value && area.measure.source === "manual" && <p className="mt-1 text-xs text-ink-faint">Entered by hand.</p>}
+                {area.measure?.value && area.measure.source === "derived" && <p className="mt-1 text-xs text-ink-faint">Calculated from {area.measure.inputs?.join(" and ")}.</p>}
+                {!area.measure?.value && <p className="mt-1 text-xs text-ink-faint">No value loaded for this month.</p>}
+                {area.measure?.statusOverride && <p className="mt-1 text-xs text-ink-faint">Status set by hand. Calculated: {ragLabel(area.measure.calculatedRag ?? "GREY")}.</p>}
+                {area.measure?.statusGap && !area.measure.statusOverride && (
+                  <p className="mt-1 text-xs text-ink-faint">{STATUS_GAP_TEXT[area.measure.statusGap]}</p>
+                )}
+                {area.measure?.primary === "missing" && (
+                  <p className="mt-1 text-xs text-ink-faint">Primary measure not configured. Choose one on Admin › Measure mappings; no status is claimed until then.</p>
+                )}
+                {area.measure?.primary === "ambiguous" && (
+                  <p className="mt-1 text-xs text-ink-faint">
+                    More than one measure is mapped, so no primary is shown: {area.measure.ambiguousKpis?.join(", ")}. Leave one mapping active.
+                  </p>
+                )}
+              </EditableMeasure>
+              <EditableArea area={area} periodId={periodId} periodLabel={periodLabel}>
+                <dl className="grid gap-3 text-xs sm:grid-cols-2">
+                  <div>
+                    <dt className="font-semibold text-ink">Target</dt>
+                    <dd className="mt-0.5 text-ink-muted">{area.measure?.target || "Not set"}</dd>
+                  </div>
+                  {area.goal && (
+                    <div>
+                      <dt className="font-semibold text-ink">Objective</dt>
+                      <dd className="mt-0.5 text-ink-muted">{area.goal}</dd>
+                    </div>
+                  )}
+                  {/*
+                    FY27 planning sits beside the 2026 goal and is labelled as FY27.
+                    The mapping carries it; without this line an unlabelled planning
+                    total in the target text ("$26M total") read like a second goal.
+                  */}
+                  {area.measure?.origin?.status.context && !/\bfy\s*-?27\b/i.test(area.measure.target ?? "") && (
+                    <div data-pillar-fy27>
+                      <dt className="font-semibold text-ink">FY27 planning</dt>
+                      <dd className="mt-0.5 text-ink-muted">{area.measure.origin.status.context}</dd>
+                    </div>
+                  )}
+                </dl>
+              </EditableArea>
+              {gauge && (
+                <div className="md:col-span-2">
+                  <KpiGauge
+                    spec={gauge}
+                    status={measureStatus(area)}
+                    caption={`${area.measure?.name ?? area.name}, ${monthName}. Markers are the targets the definition states; the value and its status come from the approved observation for this period.`}
+                  />
+                  <p className="mt-1 text-note text-ink-faint">
+                    {monthName} actual against the targets the definition states
+                    {area.measure?.origin?.status.basis ? ` · ${area.measure.origin.status.basis}` : ""}. The range is derived from those values, not stored.
+                  </p>
                 </div>
               )}
-              {/*
-                FY27 planning sits beside the 2026 goal and is labelled as FY27.
-                The mapping carries it; without this line an unlabelled planning
-                total in the target text ("$26M total") read like a second goal.
-              */}
-              {area.measure?.origin?.status.context && !/\bfy\s*-?27\b/i.test(area.measure.target ?? "") && (
-                <div data-pillar-fy27>
-                  <dt className="font-semibold text-ink">FY27 planning</dt>
-                  <dd className="mt-0.5 text-ink-muted">{area.measure.origin.status.context}</dd>
-                </div>
-              )}
-            </dl>
-          </EditableArea>
-          {gauge && (
-            <div className="md:col-span-2">
-              <KpiGauge
-                spec={gauge}
-                status={measureStatus(area)}
-                caption={`${area.measure?.name ?? area.name}, ${monthName}. Markers are the targets the definition states; the value and its status come from the approved observation for this period.`}
-              />
-              <p className="mt-1 text-note text-ink-faint">
-                {monthName} actual against the targets the definition states
-                {area.measure?.origin?.status.basis ? ` · ${area.measure.origin.status.basis}` : ""}. The range is derived from those values, not stored.
-              </p>
             </div>
           )}
-        </div>
+
+          <PillarScorecardDetails scorecard={scorecard} monthName={monthName} />
+        </>
       )}
 
-      <PillarScorecardDetails scorecard={scorecard} monthName={monthName} />
-
       <AreaSoWhats area={area} soWhats={soWhats} periodId={periodId} />
+      <CitedSources keys={cited} sources={sources ?? []} />
+
+      {extra && <div className="mt-4 flex flex-col gap-4">{extra}</div>}
 
       <div className="mt-5">
         <p className="mb-2 text-xs font-semibold text-ink">Strategic initiatives · click a card to open its charter</p>
@@ -363,12 +416,12 @@ function AreaSoWhats({ area, soWhats, periodId }: { area: ReviewArea; soWhats: S
  * commentary. Tones come from the stored value, item by item; nothing is
  * inferred from the wording.
  */
-function FinancialSoWhats({ items, periodId }: { items: SoWhat[]; periodId: string }) {
+function FinancialSoWhats({ items, periodId, monthName }: { items: SoWhat[]; periodId: string; monthName: string }) {
   const editor = <SoWhatsEditor periodId={periodId} scope={FINANCIALS_SCOPE} scopeLabel="financial bridge" items={items} />;
   if (items.length === 0) {
     return (
       <EditOnly>
-        <Editable label="financial bridge so-whats" periodLocked wide className="mt-4" editor={editor}>
+        <Editable label="financial bridge so-whats" periodLocked wide editor={editor}>
           <p className="rounded-lg border border-dashed border-border px-3 py-2 pr-20 text-xs text-ink-faint">
             No finance so-whats for this month. Click to add some.
           </p>
@@ -377,9 +430,47 @@ function FinancialSoWhats({ items, periodId }: { items: SoWhat[]; periodId: stri
     );
   }
   return (
-    <Editable label="financial bridge so-whats" periodLocked wide className="mt-4" editor={editor}>
-      <p className="mb-2 text-xs font-semibold text-ink">So what in the bridge (October vs budget)</p>
-      <SoWhatList items={soWhatItems(items)} />
+    <Editable label="financial bridge so-whats" periodLocked wide editor={editor}>
+      <Card className="h-full gap-0 p-5">
+        <p className="mb-2 text-xs font-semibold text-ink">So what in the bridge ({monthName} vs budget)</p>
+        <SoWhatList items={soWhatItems(items)} />
+      </Card>
+    </Editable>
+  );
+}
+
+/**
+ * How to read the month — the reviewed report's "Reading October" box: the
+ * event, basis or restatement that qualifies every figure below it. Each note is
+ * a short bold lead followed by its text, as plain text; nothing is coloured,
+ * because a note qualifies the numbers rather than judging them.
+ */
+export function ReadingNotes({ items, periodId, monthName }: { items: SoWhat[]; periodId: string; monthName: string }) {
+  const editor = <SoWhatsEditor periodId={periodId} scope={READING_SCOPE} scopeLabel="reading notes" items={items} />;
+  if (items.length === 0) {
+    return (
+      <EditOnly>
+        <Editable label="reading notes" periodLocked wide editor={editor}>
+          <p className="rounded-lg border border-dashed border-border px-3 py-2 pr-20 text-xs text-ink-faint">
+            No notes on how to read {monthName}. Click to add some.
+          </p>
+        </Editable>
+      </EditOnly>
+    );
+  }
+  return (
+    <Editable label="reading notes" periodLocked wide editor={editor}>
+      <section aria-label={`Reading ${monthName}`} data-reading-notes className="rounded-lg border border-warn/40 border-l-4 border-l-warn bg-warn-soft/60 px-5 py-4 pr-20">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-warn">Reading {monthName}</p>
+        <ul className="list-disc space-y-1 pl-5 text-sm leading-6 text-ink">
+          {items.map((note) => (
+            <li key={note.id}>
+              <strong className="font-semibold">{note.headline}</strong>
+              {note.body ? ` ${note.body}` : null}
+            </li>
+          ))}
+        </ul>
+      </section>
     </Editable>
   );
 }
@@ -389,24 +480,28 @@ export function ReviewView({
   period,
   periods,
   home,
-  finance,
   report,
   today,
   canAuthor = false,
   canEdit = false,
+  aiAvailable = false,
+  pillarLayout = DEFAULT_PILLAR_LAYOUT,
 }: {
   plan: ReviewPlan;
   period: ReviewPeriod;
   periods: string[];
   /** The month `/` shows; the switcher links it to `/`. */
   home: string;
-  finance: FinanceTable;
   report: ReviewedReport;
   today: string;
   /** Admins (Strategy) get the full editor, where months are published. */
   canAuthor?: boolean;
   /** Admins and editors get Edit Mode. */
   canEdit?: boolean;
+  /** AI is configured and on: admins get the review assistant in Edit Mode. */
+  aiAvailable?: boolean;
+  /** How pillar and enabler figures are laid out (Admin › Reference, or `?layout=`). */
+  pillarLayout?: PillarLayout;
 }) {
   const pillars = plan.areas.filter((a) => a.kind === "VALUE_DRIVER");
   const enablers = plan.areas.filter((a) => a.kind === "ENABLER");
@@ -432,13 +527,45 @@ export function ReviewView({
   };
   const statusTbd = sis.every((s) => !s.status);
   const hasTrend = report.charts.some((chart) => chart.series.some((series) => series.points.length > 0));
+  // Charts and brand churn sit where the reviewed report puts them: the lender
+  // EBITDA history in the financials, TRevPAR and brand churn in their pillars.
+  const drawnCharts = report.charts.filter((chart) => chart.series.some((series) => series.points.length > 0));
+  const financeCharts: TrendChart[] = [];
+  const areaCharts = new Map<string, TrendChart[]>();
+  for (const chart of drawnCharts) {
+    const code = chartAreaCode(chart.id, pillars);
+    if (code) areaCharts.set(code, [...(areaCharts.get(code) ?? []), chart]);
+    else financeCharts.push(chart);
+  }
+  const hasBrandChurn = report.brandChurn.rows.length > 0;
+  const churnAreaCode = hasBrandChurn ? (pillars.find((a) => areaMatches(a, BRAND_CHURN_AREA))?.code ?? null) : null;
+  const brandChurnCard = hasBrandChurn && (
+    <div id="churn" className="scroll-mt-20">
+      <p className="mb-2 text-xs font-semibold text-ink">Brand-level owner churn · {period.monthName}</p>
+      <Card className="gap-0 p-5">
+        <BrandChurnTable churn={report.brandChurn} monthName={period.monthName} />
+      </Card>
+    </div>
+  );
+  const pillarExtra = (code: string): ReactNode => {
+    const charts = areaCharts.get(code) ?? [];
+    const churn = churnAreaCode === code ? brandChurnCard : null;
+    if (charts.length === 0 && !churn) return null;
+    return (
+      <>
+        {charts.map((chart) => (
+          <TrendChartCard key={chart.id} chart={chart} />
+        ))}
+        {churn}
+      </>
+    );
+  };
   const jump: [string, string][] = [
-    ["#exec", "Executive summary"],
+    ["#house", "Strategy house"],
     ["#summary", "Summary"],
     ["#financials", "Financials"],
-    ...(hasTrend ? [["#trends", "Trends"] as [string, string]] : []),
     ...pillars.map((a): [string, string] => [`#${anchor(a)}`, a.name]),
-    ...(report.brandChurn.rows.length > 0 ? [["#churn", "Brand churn"] as [string, string]] : []),
+    ...(hasBrandChurn ? [["#churn", "Brand churn"] as [string, string]] : []),
     ...(enablers.length ? [["#enablers", "Enablers"] as [string, string]] : []),
     ["#milestones", "Milestones"],
     ["#asks", "Asks"],
@@ -482,10 +609,10 @@ export function ReviewView({
         </Link>
       </section>
 
+      <div data-review-scope={DETAILS_SCOPE} className="-mt-4">
       <Editable
         label="review details"
         periodLocked
-        className="-mt-4"
         editor={
           <ReviewDetailsEditor
             periodId={period.id}
@@ -507,6 +634,7 @@ export function ReviewView({
           {" · Highly confidential"}
         </p>
       </Editable>
+      </div>
 
       <nav aria-label="On this page" className="sticky top-0 z-10 -mx-2 flex gap-1 overflow-x-auto border-y border-border bg-bg/95 px-2 py-2 text-xs backdrop-blur">
         {jump.map(([href, label]) => (
@@ -518,39 +646,12 @@ export function ReviewView({
 
       {statusTbd && <p className="-mt-4 text-xs text-ink-faint">No SI has a status yet. Owners set it in Inbox.</p>}
 
-      <section id="exec" className="scroll-mt-20">
-        <SectionTitle>Executive summary · {period.monthName}</SectionTitle>
-        <ExecSummary cards={report.execCards} monthName={period.monthName} />
-        {/* The reviewed report puts its four "so what" bullets directly under the
-            headline cards, and so does this page: the takeaways belong with the
-            figures they are drawn from, not further down the page. */}
-        <Editable
-          label="summary so-whats"
-          periodLocked
-          wide
-          className="mt-4"
-          editor={<SoWhatsEditor periodId={period.id} scope={SUMMARY_SCOPE} scopeLabel="summary" items={period.summary} />}
-        >
-          {period.summary.length > 0 ? (
-            <Card className="gap-0 p-5">
-              <p className="mb-3 text-xs font-semibold text-ink">So what</p>
-              <SoWhatList items={soWhatItems(period.summary)} tone={toneForStatuses(pillars.map(measureStatus))} />
-            </Card>
-          ) : (
-            <NoDataNote>Strategy hasn&apos;t written the so-whats for {period.label} yet.</NoDataNote>
-          )}
-        </Editable>
-        <p className="mt-2 text-note text-ink-faint">
-          {report.counts.metricsWithValues > 0
-            ? `${report.counts.metricsWithValues} reviewed metrics have a value for ${period.label}, across ${report.counts.populations} reporting ${report.counts.populations === 1 ? "population" : "populations"}. Each card names the population it belongs to; values are never carried across populations.`
-            : `No reviewed-report observations are loaded for ${period.label}. The cards show the identity each one needs.`}
-          {report.counts.unlinkedMetrics > 0
-            ? ` ${report.counts.unlinkedMetrics} reviewed ${report.counts.unlinkedMetrics === 1 ? "metric is" : "metrics are"} not linked to a pillar yet, so they appear in the report tables but not in a scorecard.`
-            : ""}
-        </p>
-      </section>
+      <div data-review-scope={READING_SCOPE} className="scroll-mt-20">
+        <ReadingNotes items={period.reading} periodId={period.id} monthName={period.monthName} />
+        <CitedSources keys={period.citations[READING_SCOPE]} sources={period.reviewSources} />
+      </div>
 
-      <section className="strategy-house" aria-label="Strategy house">
+      <section id="house" className="strategy-house scroll-mt-20" aria-label="Strategy house">
         {houseEditor ? <Editable label="strategy house" editor={houseEditor}>{roof}</Editable> : roof}
         <div className="strategy-house__pillars" style={{ "--house-cols": Math.max(1, pillars.length) } as CSSProperties}>
           {pillars.map((a) => {
@@ -572,7 +673,7 @@ export function ReviewView({
                   <span className="flex flex-wrap items-baseline gap-1.5">
                     <span
                       className="tabular text-2xl font-semibold leading-tight text-ink"
-                      title={a.measure?.origin?.status.basis}
+                      title={measureValueTitle(a.measure, canEdit)}
                       data-pillar-value={a.measure?.value ?? ""}
                       data-pillar-basis={a.measure?.basis ?? undefined}
                       data-pillar-display={measureValueText(a.measure) ?? undefined}
@@ -627,8 +728,41 @@ export function ReviewView({
         {values && (houseEditor ? <Editable label="strategy house values" editor={houseEditor}>{values}</Editable> : values)}
       </section>
 
-      <section id="summary" className="scroll-mt-20">
-        <SectionTitle>Where the pillars stand · {period.monthName}</SectionTitle>
+      {/* Review order from the Strategy team's Tool feedback (Nov 2026): the house
+          introduces the plan, then the Summary (headline cards, their so-whats and
+          where each pillar stands), then the financials and the pillars. */}
+      <section id="summary" data-review-scope={SUMMARY_SCOPE} className="scroll-mt-20">
+        <SectionTitle>Summary · {period.monthName}</SectionTitle>
+        <ExecSummary cards={report.execCards} monthName={period.monthName} />
+        {/* The reviewed report puts its four "so what" bullets directly under the
+            headline cards, and so does this page: the takeaways belong with the
+            figures they are drawn from, not further down the page. */}
+        <Editable
+          label="summary so-whats"
+          periodLocked
+          wide
+          className="mt-4"
+          editor={<SoWhatsEditor periodId={period.id} scope={SUMMARY_SCOPE} scopeLabel="summary" items={period.summary} />}
+        >
+          {period.summary.length > 0 ? (
+            <Card className="gap-0 p-5">
+              <p className="mb-3 text-xs font-semibold text-ink">So what</p>
+              <SoWhatList items={soWhatItems(period.summary)} tone={toneForStatuses(pillars.map(measureStatus))} />
+            </Card>
+          ) : (
+            <NoDataNote>Strategy hasn&apos;t written the so-whats for {period.label} yet.</NoDataNote>
+          )}
+        </Editable>
+        <CitedSources keys={period.citations[SUMMARY_SCOPE]} sources={period.reviewSources} />
+        <p className="mt-2 text-note text-ink-faint">
+          {report.counts.metricsWithValues > 0
+            ? `${report.counts.metricsWithValues} reviewed metrics have a value for ${period.label}, across ${report.counts.populations} reporting ${report.counts.populations === 1 ? "population" : "populations"}. Each card names the population it belongs to; values are never carried across populations.`
+            : `No reviewed-report observations are loaded for ${period.label}. The cards show the identity each one needs.`}
+          {report.counts.unlinkedMetrics > 0
+            ? ` ${report.counts.unlinkedMetrics} reviewed ${report.counts.unlinkedMetrics === 1 ? "metric is" : "metrics are"} not linked to a pillar yet, so they appear in the report tables but not in a scorecard.`
+            : ""}
+        </p>
+        <h3 className="mb-3 mt-6 text-xs font-semibold text-ink">Where the pillars stand · {period.monthName}</h3>
         {withMeasure.length > 0 ? (
           <Card className="gap-0 p-5">
             <DataTable
@@ -663,78 +797,63 @@ export function ReviewView({
         )}
       </section>
 
-      <section id="financials" className="scroll-mt-20">
+      {/* The reviewed report's financials: the Base Business P&L in P&L order, the
+          KPI tables, then the lender EBITDA history beside the bridge so-whats. */}
+      <section id="financials" data-review-scope={FINANCIALS_SCOPE} className="scroll-mt-20">
         <SectionTitle>{period.monthName} financials</SectionTitle>
-        {finance.rows.length > 0 ? (
-          <Card className="gap-0 p-5">
-            <DataTable
-              minWidth="40rem"
-              columns={[{ key: "line", label: "Line" }, ...finance.columns.map((c) => ({ key: c.key, label: c.label, numeric: true }))]}
-              rows={finance.rows.map((r) => ({ id: r.id, cells: { line: r.label, ...Object.fromEntries(finance.columns.map((c) => [c.key, r.cells[c.key] ?? "—"])) } }))}
-            />
-            <p className="mt-2 text-note text-ink-faint">Approved, consolidated values loaded for {period.label}.</p>
-          </Card>
-        ) : (
-          <NoDataNote>No Awayday consolidated Finance figures have been loaded for {period.label}. The reviewed report tables below use their own populations and are not a substitute for consolidated accounts.</NoDataNote>
-        )}
-        {report.sections.map((section) => (
-          <PopulationCard
-            key={section.id}
-            title={section.kind === "base-business" ? "Base Business P&L" : "Operating, unit economics and other reviewed KPIs"}
-            scopeLabel={section.scopeLabel}
-            description={
-              section.kind === "base-business"
-                ? "User-reviewed strategy report, Base Business only. Not directly comparable with Awayday consolidated totals."
-                : "User-reviewed strategy report. Source definitions and reporting populations vary by metric; each metric keeps its own identity."
-            }
-          >
-            <ReportSectionTable section={section} monthName={period.monthName} />
-          </PopulationCard>
-        ))}
+        {[...report.sections]
+          .sort((x, y) => Number(y.kind === "base-business") - Number(x.kind === "base-business"))
+          .map((section) => (
+            <PopulationCard
+              key={section.id}
+              title={section.kind === "base-business" ? "Base Business P&L" : "Operating, unit economics and other reviewed KPIs"}
+              scopeLabel={section.scopeLabel}
+              description={
+                section.kind === "base-business"
+                  ? "User-reviewed strategy report, Base Business only. Not directly comparable with Awayday consolidated totals."
+                  : "User-reviewed strategy report. Source definitions and reporting populations vary by metric; each metric keeps its own identity."
+              }
+            >
+              <ReportSectionTable section={section} monthName={period.monthName} />
+            </PopulationCard>
+          ))}
         {report.sections.length === 0 && (
           <p className="mt-4 rounded-lg border border-dashed border-border px-4 py-3 text-xs text-ink-muted">
             No user-reviewed report tables are loaded for {period.label}.
           </p>
         )}
-        <FinancialSoWhats items={period.financials} periodId={period.id} />
+        <div className={`mt-4 grid gap-4 ${financeCharts.length > 0 ? "xl:grid-cols-2" : ""}`}>
+          {financeCharts.map((chart) => (
+            <TrendChartCard key={chart.id} chart={chart} />
+          ))}
+          <div>
+            <FinancialSoWhats items={period.financials} periodId={period.id} monthName={period.monthName} />
+            <CitedSources keys={period.citations[FINANCIALS_SCOPE]} sources={period.reviewSources} />
+          </div>
+        </div>
 
         {!hasTrend && (
           <p className="mt-3 text-note text-ink-faint">
             Historical series are not loaded for {period.label}. Expected identity: one approved actual per month — LTM for the LTM Pro Forma Lender EBITDA, year
-            to date for Base Business Adjusted EBITDA, and monthly for AwayDNA TRevPAR. They appear here once those observations exist.
+            to date for Base Business Adjusted EBITDA, and monthly for AwayDNA TRevPAR. They appear here and in the TRevPAR pillar once those observations exist.
           </p>
         )}
-        {report.brandChurn.rows.length === 0 && (
+        {!hasBrandChurn && (
           <p className="mt-1 text-note text-ink-faint">
             Brand-level churn is not loaded: no reviewed churn observation carries a brand in its entityId for {period.label}.
           </p>
         )}
       </section>
 
-      {hasTrend && (
-        <section id="trends" className="scroll-mt-20">
-          <SectionTitle>Where the trend is going</SectionTitle>
-          <div className="grid gap-4 xl:grid-cols-2">
-            {report.charts.map((chart) => (
-              <TrendChartCard key={chart.id} chart={chart} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {report.brandChurn.rows.length > 0 && (
-        <section id="churn" className="scroll-mt-20">
-          <SectionTitle>Brand-level owner churn · {period.monthName}</SectionTitle>
-          <Card className="gap-0 p-5">
-            <BrandChurnTable churn={report.brandChurn} monthName={period.monthName} />
-          </Card>
-        </section>
+      {hasBrandChurn && !churnAreaCode && (
+        <section className="scroll-mt-20">{brandChurnCard}</section>
       )}
 
       <section id="pillars" className="flex scroll-mt-20 flex-col gap-4">
         <SectionTitle>Value creation pillars</SectionTitle>
         {pillars.map((a) => (
           <AreaSection
+            showSource={canEdit}
             key={a.code}
             area={a}
             soWhats={period.areaSoWhats[a.code] ?? []}
@@ -742,6 +861,10 @@ export function ReviewView({
             periodLabel={period.label}
             monthName={period.monthName}
             scorecard={report.scorecards[a.code]}
+            extra={pillarExtra(a.code)}
+            layout={pillarLayout}
+            cited={period.citations[a.code]}
+            sources={period.reviewSources}
           />
         ))}
         {pillars.length === 0 && <NoDataNote>The active plan has no value drivers.</NoDataNote>}
@@ -752,6 +875,7 @@ export function ReviewView({
           <SectionTitle>Enablers</SectionTitle>
           {enablers.map((a) => (
             <AreaSection
+              showSource={canEdit}
               key={a.code}
               area={a}
               soWhats={period.areaSoWhats[a.code] ?? []}
@@ -759,6 +883,9 @@ export function ReviewView({
               periodLabel={period.label}
               monthName={period.monthName}
               scorecard={report.scorecards[a.code]}
+              layout={pillarLayout}
+              cited={period.citations[a.code]}
+              sources={period.reviewSources}
             />
           ))}
         </section>
@@ -776,7 +903,7 @@ export function ReviewView({
         <AsksByLeaderToggle sis={sis} today={today} compact />
       </section>
 
-      <Card id="sources" className="scroll-mt-20 gap-0 p-5">
+      <Card id="sources" data-review-scope={NOTES_SCOPE} className="scroll-mt-20 gap-0 p-5">
         <SectionTitle
           aside={
             <Button asChild variant="secondary" size="sm">
@@ -786,6 +913,7 @@ export function ReviewView({
         >
           Sources
         </SectionTitle>
+        <BriefSources sources={period.reviewSources} notes={period.notes} />
         <ul className="list-disc space-y-1.5 pl-4 text-xs text-ink-muted">
           {plan.sourceFileName && <li>{plan.sourceFileName} · pillars, targets, SIs and milestones</li>}
           {period.sources.map((s) => (
@@ -801,8 +929,18 @@ export function ReviewView({
   if (!canEdit) return page;
   return (
     <EditModeProvider locked={locked}>
-      {page}
-      <EditModeBar periodId={period.id} periodLabel={period.label} canPublish={canAuthor} />
+      {canAuthor && aiAvailable ? (
+        // Admins also get the review assistant: a chat that walks them through the month and suggests changes.
+        <ReviewChatRoot periodId={period.id}>
+          {page}
+          <EditModeBar periodId={period.id} periodLabel={period.label} canPublish={canAuthor} extra={<ChatToggle />} />
+        </ReviewChatRoot>
+      ) : (
+        <>
+          {page}
+          <EditModeBar periodId={period.id} periodLabel={period.label} canPublish={canAuthor} />
+        </>
+      )}
     </EditModeProvider>
   );
 }

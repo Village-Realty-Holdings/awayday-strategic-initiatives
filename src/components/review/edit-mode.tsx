@@ -25,8 +25,10 @@ export function EditModeProvider({ locked, children }: { locked: boolean; childr
   useEffect(() => {
     if (!editing) return;
     const onKey = (e: KeyboardEvent) => {
-      // Escape inside an open dialog closes the dialog, not Edit Mode.
-      if (e.key === "Escape" && !document.querySelector("[data-slot=dialog-content]")) setEditing(false);
+      // Escape inside an open dialog closes the dialog, and Escape in the review assistant stays there: neither leaves Edit Mode.
+      if (e.key !== "Escape" || document.querySelector("[data-slot=dialog-content]")) return;
+      if (e.target instanceof Element && e.target.closest("#review-chat")) return;
+      setEditing(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -44,13 +46,14 @@ export function EditModeToggle() {
 }
 
 /** Bottom bar while Edit Mode is on; admins also get the full editor, where months are published. */
-export function EditModeBar({ periodId, periodLabel, canPublish }: { periodId: string; periodLabel: string; canPublish: boolean }) {
+export function EditModeBar({ periodId, periodLabel, canPublish, extra }: { periodId: string; periodLabel: string; canPublish: boolean; /** More controls before Publish (the admins' AI button). */ extra?: ReactNode }) {
   const { editing, setEditing, locked } = useEditMode();
   if (!editing) return null;
   return (
     <>
       <div aria-hidden className="h-16" />
       <div
+        id="edit-mode-bar"
         role="region"
         aria-label="Edit mode"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 px-4 pt-3 backdrop-blur"
@@ -64,6 +67,7 @@ export function EditModeBar({ periodId, periodLabel, canPublish }: { periodId: s
               : "Click an outlined section to edit it. Measures and financials come from the data loads and can't be edited here."}
           </p>
           <div className="flex items-center gap-2">
+            {extra}
             {canPublish && (
               <Button asChild variant="ghost" size="sm">
                 <Link href={`/review/${periodId}/edit`}>{locked ? "Unpublish…" : "Publish…"}</Link>
