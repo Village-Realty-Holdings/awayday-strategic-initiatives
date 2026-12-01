@@ -2,7 +2,7 @@ import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import {
   OCTOBER_2026_EXEC_SOURCE,
   planExecComparisons,
@@ -130,7 +130,7 @@ async function apply() {
   };
   refuseExistingSnapshot(SNAPSHOT);
 
-  await prisma.$transaction(
+  await setAsideIfUncommitted(SNAPSHOT, () => prisma.$transaction(
     async (tx: Tx) => {
       for (const line of execPlan.toCreate) {
         const id = execComparisonId(line.cardKey, line.order);
@@ -175,7 +175,7 @@ async function apply() {
       await writeNewSnapshot(SNAPSHOT, snapshot);
     },
     SCRIPT_TRANSACTION,
-  );
+  ));
 
   console.log(
     `\nWrote ${execPlan.toCreate.length} comparison line(s) and ${summaryPlan.toCreate.length + summaryPlan.toUpdate.length} so-what(s). Snapshot: ${SNAPSHOT}`,

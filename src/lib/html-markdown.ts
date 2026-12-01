@@ -98,35 +98,31 @@ function stripUntilStable(html: string): string {
   return s;
 }
 
-/** Every `tag` element removed (replaced by a space), in one linear pass. An
- *  opening tag with a closing tag after it is dropped with everything between.
- *  A self-closing or void opening tag (`<svg/>`, `<embed>`) with no closing tag
- *  is dropped alone; any other opening tag with no closing tag is dropped with
- *  everything after it. Once no closing tag follows, none follows any later
- *  opening tag either, so the closing tag is never searched for twice. */
+/** Every `tag` element removed (replaced by a space), in one linear pass. A
+ *  void or self-closing opening tag (`<embed>`, `<svg/>`) is dropped alone,
+ *  whatever follows it. Any other opening tag is dropped with everything up to
+ *  its closing tag, or with everything after it when none follows, so no
+ *  part of the input is searched twice. */
 function dropElements(s: string, tag: string): string {
   const open = new RegExp(`<${tag}\\b`, "gi");
   const close = new RegExp(`<\\/${tag}\\s*>`, "gi");
   let out = "";
   let pos = 0;
-  let closeMayFollow = true;
   for (;;) {
     open.lastIndex = pos;
     const o = open.exec(s);
     if (!o) return out + s.slice(pos);
     out += `${s.slice(pos, o.index)} `;
-    if (closeMayFollow) {
-      close.lastIndex = o.index;
-      const c = close.exec(s);
-      if (c) {
-        pos = c.index + c[0].length;
-        continue;
-      }
-      closeMayFollow = false;
-    }
     const end = s.indexOf(">", o.index);
-    if (end < 0 || !(VOID_DROP.has(tag) || s[end - 1] === "/")) return out;
-    pos = end + 1;
+    if (end < 0) return out;
+    if (VOID_DROP.has(tag) || s[end - 1] === "/") {
+      pos = end + 1;
+      continue;
+    }
+    close.lastIndex = end + 1;
+    const c = close.exec(s);
+    if (!c) return out;
+    pos = c.index + c[0].length;
   }
 }
 

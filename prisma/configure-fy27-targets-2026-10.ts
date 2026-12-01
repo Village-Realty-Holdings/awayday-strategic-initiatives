@@ -2,7 +2,7 @@ import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import { FY27_TARGET_CORRECTIONS, describeTargetCorrection, planTargetCorrections, type CurrentValue, type TargetCorrection } from "../src/lib/fy27-target-corrections";
 
 // Prints — or, with --apply, writes — the FY27 targets from the board pre-read
@@ -86,7 +86,7 @@ async function apply() {
     capturedAt: new Date().toISOString(),
     changes: plan.changes.map(({ correction: c, id }) => ({ entity: c.entity, id, key: c.key, field: c.field, before: c.from, after: c.to })),
   };
-  await prisma.$transaction(
+  await setAsideIfUncommitted(SNAPSHOT, () => prisma.$transaction(
     async (tx: Tx) => {
       const recheck = planTargetCorrections(await loadCurrent(tx));
       if (blocking(recheck).length || recheck.changes.length !== plan.changes.length) throw new Error("Refusing to write: a record changed while the correction was being applied.");
@@ -100,7 +100,7 @@ async function apply() {
       await writeNewSnapshot(SNAPSHOT, body);
     },
     SCRIPT_TRANSACTION,
-  );
+  ));
   console.log(`\nWrote ${plan.changes.length} FY27 target change(s). Snapshot: ${SNAPSHOT}`);
 }
 

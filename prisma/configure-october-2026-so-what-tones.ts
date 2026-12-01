@@ -2,7 +2,7 @@ import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import {
   OCTOBER_SO_WHAT_TONE_CORRECTIONS,
   describeStructuralGap,
@@ -94,7 +94,7 @@ async function apply() {
   refuseExistingSnapshot(SNAPSHOT);
   const body: Snapshot = { version: 1, capturedAt: new Date().toISOString(), before, after };
 
-  await prisma.$transaction(
+  await setAsideIfUncommitted(SNAPSHOT, () => prisma.$transaction(
     async (tx: Tx) => {
       for (const change of plan.changes) {
         const current = await tx.reviewSoWhat.findUnique({ where: { id: change.id }, select: { tone: true, headline: true, body: true } });
@@ -117,7 +117,7 @@ async function apply() {
       await writeNewSnapshot(SNAPSHOT, body);
     },
     SCRIPT_TRANSACTION,
-  );
+  ));
 
   console.log(`\nWrote ${plan.changes.length} so-what tone(s). Snapshot: ${SNAPSHOT}`);
 }

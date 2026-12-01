@@ -2,7 +2,7 @@ import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import {
   OCTOBER_PRIMARY_CONFIG,
   describeChange,
@@ -265,7 +265,7 @@ async function main() {
   // what was found and what the plan will leave behind, which is what lets
   // --revert refuse to overwrite a newer configuration.
   refuseExistingSnapshot(SNAPSHOT);
-  const path = await prisma.$transaction(async (tx) => {
+  const path = await setAsideIfUncommitted(SNAPSHOT, () => prisma.$transaction(async (tx) => {
     const written = await snapshot(pillars, expectedAfter(pillars, plan.changes));
     // Guard against a concurrent change: re-read the active mappings inside the
     // transaction. A pillar that already has more than one active mapping is
@@ -278,7 +278,7 @@ async function main() {
     }
     await applyChanges(tx, pillars, plan.changes);
     return written;
-  }, SCRIPT_TRANSACTION);
+  }, SCRIPT_TRANSACTION));
   console.log(JSON.stringify({ applied: plan.changes.length, snapshot: path }, null, 2));
 }
 

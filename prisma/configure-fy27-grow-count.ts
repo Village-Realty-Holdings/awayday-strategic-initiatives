@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { GROW_METRIC_KEY, growRevertDrift, planGrowCount, type GrowWrite } from "../src/lib/grow-count-measure";
-import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 
 // Prints — or, with --apply, writes — FY27:GROW as a count of unit adds (unit and
 // display format only). See src/lib/grow-count-measure.ts for what is left alone.
@@ -52,7 +52,7 @@ async function main() {
   if (plan.state === "missing" || plan.state === "drifted") throw new Error("Refusing: FY27:GROW is missing or not as expected. Nothing was written.");
   if (!args.includes("--apply") || plan.writes.length === 0) return;
   refuseExistingSnapshot(SNAPSHOT);
-  await prisma.$transaction(
+  await setAsideIfUncommitted(SNAPSHOT, () => prisma.$transaction(
     async (tx) => {
       if (planGrowCount(await load(tx)).writes.length !== plan.writes.length) throw new Error("FY27:GROW changed while applying. Nothing was written.");
       for (const w of plan.writes) {
@@ -64,7 +64,7 @@ async function main() {
       await writeNewSnapshot(SNAPSHOT, plan.writes);
     },
     SCRIPT_TRANSACTION,
-  );
+  ));
   console.log(`Wrote ${plan.writes.length} change(s). Snapshot: ${SNAPSHOT}`);
 }
 

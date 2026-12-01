@@ -56,9 +56,12 @@ describe("HTML → Markdown for submitted sources", () => {
     expect(htmlToMarkdown(`<p>Shown</p><p class="x hidden`).markdown).toBe("Shown");
     // A void or self-closing dropped element has no closing tag and drops only itself.
     expect(htmlToMarkdown(`<p>a</p><embed src="x"><p>b</p><svg/><p>c</p>`).markdown).toBe("a\n\nb\n\nc");
+    // …even when a stray closing tag follows later: the text between is kept.
+    expect(htmlToMarkdown(`<svg/>visible</svg><p>kept</p>`).markdown).toBe("visible\n\nkept");
+    expect(htmlToMarkdown(`<embed>visible</embed><p>kept</p>`).markdown).toBe("visible\n\nkept");
     // Each of these took about a second or more when every unmatched opening tag
     // searched on to the end of the input; linear, they take a few milliseconds.
-    for (const html of ["<style>".repeat(40000), "<!".repeat(40000), "<?".repeat(40000), "<a ".repeat(40000), "<embed>".repeat(40000)]) {
+    for (const html of ["<style>".repeat(40000), "<!".repeat(40000), "<?".repeat(40000), "<a ".repeat(40000), "<embed>".repeat(40000), "<svg/>".repeat(40000), "<svg>".repeat(40000)]) {
       const start = performance.now();
       htmlToMarkdown(html);
       expect(performance.now() - start).toBeLessThan(250);

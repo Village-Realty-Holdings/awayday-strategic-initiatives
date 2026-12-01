@@ -2,7 +2,7 @@ import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import {
   REVIEWED_STATUS_SOURCE,
   describePillarStatusChange,
@@ -231,11 +231,11 @@ async function main() {
 
   refuseExistingSnapshot(SNAPSHOT);
   // The snapshot is written inside the transaction, before it commits: a failed write rolls the change back.
-  const path = await prisma.$transaction(async (tx) => {
+  const path = await setAsideIfUncommitted(SNAPSHOT, () => prisma.$transaction(async (tx) => {
     const written = await snapshot(before, after);
     await applyChanges(tx, plan.changes);
     return written;
-  }, SCRIPT_TRANSACTION);
+  }, SCRIPT_TRANSACTION));
   console.log(JSON.stringify({ applied: plan.changes.length, snapshot: path }, null, 2));
 }
 

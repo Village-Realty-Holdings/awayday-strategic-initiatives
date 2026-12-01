@@ -2,7 +2,7 @@ import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath as snapshotFile, writeNewSnapshot } from "./script-snapshot";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath as snapshotFile, writeNewSnapshot } from "./script-snapshot";
 import {
   blockingDrift,
   describeChange,
@@ -92,7 +92,7 @@ async function apply(prisma: PrismaClient, set: string, corrections: readonly Co
   if (plan.changes.length === 0) return console.log(`Nothing to do: every ${set} correction is already in place.`);
   refuseExistingSnapshot(snapshotPath);
   const changes: SnapshotChange[] = [];
-  await prisma.$transaction(
+  await setAsideIfUncommitted(snapshotPath, () => prisma.$transaction(
     async (tx: Tx) => {
       const state = await loadState(tx);
       const recheck = planCorrections(state, corrections);
@@ -113,7 +113,7 @@ async function apply(prisma: PrismaClient, set: string, corrections: readonly Co
       await writeNewSnapshot(snapshotPath, body);
     },
     SCRIPT_TRANSACTION,
-  );
+  ));
   console.log(`\nWrote ${changes.length} ${set} change(s). Snapshot: ${snapshotPath}`);
 }
 

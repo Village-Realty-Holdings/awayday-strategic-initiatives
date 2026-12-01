@@ -2,7 +2,7 @@ import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { PrismaClient } from "./generated/node/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { SCRIPT_TRANSACTION, refuseExistingSnapshot, snapshotPath, writeNewSnapshot } from "./script-snapshot";
+import { SCRIPT_TRANSACTION, refuseExistingSnapshot, setAsideIfUncommitted, snapshotPath, writeNewSnapshot } from "./script-snapshot";
 import { OCTOBER_GOAL_LINES, describeGoalLineChange, planGoalLineChanges } from "../src/lib/october-goal-lines";
 
 // Prints — or, with --apply, writes — the reviewed October 2026 goal wording for
@@ -97,7 +97,7 @@ async function apply() {
   refuseExistingSnapshot(SNAPSHOT);
   const body: Snapshot = { version: 2, capturedAt: new Date().toISOString(), before, after };
 
-  await prisma.$transaction(
+  await setAsideIfUncommitted(SNAPSHOT, () => prisma.$transaction(
     async (tx: Tx) => {
       for (const change of plan.changes) {
         const current = await tx.kpiDefinition.findUnique({ where: { id: change.id }, select: { target: true } });
@@ -120,7 +120,7 @@ async function apply() {
       await writeNewSnapshot(SNAPSHOT, body);
     },
     SCRIPT_TRANSACTION,
-  );
+  ));
 
   console.log(`\nWrote ${plan.changes.length} goal line(s). Snapshot: ${SNAPSHOT}`);
 }
