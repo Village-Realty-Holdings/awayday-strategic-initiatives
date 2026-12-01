@@ -38,6 +38,49 @@ const plain = (max: number) =>
 const required = (max: number) => plain(max).refine((s) => s.trim().length > 0, "must not be blank");
 const optional = (max: number) => plain(max).nullable();
 
+/** A text value's rule in the export: its length limit, and whether it may be blank or null. */
+export type TextRule = { readonly max: number; readonly required: boolean };
+const req = (max: number) => ({ max, required: true }) as const;
+const opt = (max: number) => ({ max, required: false }) as const;
+
+/**
+ * The export's rules for the plan's own values. The schema below is built from
+ * them, and the plan draft (plan-draft.ts) checks its changes against them, so
+ * whatever the draft accepts can be published through the importer.
+ */
+export const CHARTER_RULES = {
+  code: /^[A-Z0-9][A-Z0-9&-]{0,39}$/,
+  planCode: /^[A-Z0-9-]{2,20}$/,
+  sourceKey: /^[a-z0-9&:-]{3,120}$/,
+  rowsMax: 50,
+  orderMax: 99,
+  area: { name: req(200), goal: req(2000), kpiName: opt(300), kpiTarget: opt(500), owner: req(300) },
+  initiative: {
+    name: req(200),
+    aopObjective: opt(500),
+    eltSponsor: req(200),
+    siLead: req(200),
+    objective: opt(5000),
+    metric: opt(500),
+    baseline: opt(500),
+    target: opt(500),
+    ebitdaValue: opt(5000),
+    investmentCost: opt(5000),
+    notes: opt(2000),
+  },
+  risks: { risk: req(2000), mitigation: opt(2000), owner: opt(200) },
+  dependencies: { need: req(2000), fromWhom: opt(200), byWhen: opt(100) },
+  milestones: { title: req(500), owner: opt(200), due: opt(100) },
+  retirement: { reason: req(2000) },
+} as const;
+
+function text(rule: { max: number; required: true }): ReturnType<typeof required>;
+function text(rule: { max: number; required: false }): ReturnType<typeof optional>;
+function text(rule: TextRule) {
+  return rule.required ? required(rule.max) : optional(rule.max);
+}
+const R = CHARTER_RULES;
+
 const isoDay = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "must be a day written YYYY-MM-DD")
@@ -46,42 +89,42 @@ const isoDay = z
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
   }, "must be a real day");
 
-const code = z.string().regex(/^[A-Z0-9][A-Z0-9&-]{0,39}$/, "must be upper-case letters, digits, '&' or '-' (max 40)");
+const code = z.string().regex(R.code, "must be upper-case letters, digits, '&' or '-' (max 40)");
 
 const area = z
   .object({
     code,
     kind: z.enum(["VALUE_DRIVER", "ENABLER"]),
-    name: required(200),
-    goal: required(2000),
-    kpiName: optional(300).optional(),
-    kpiTarget: optional(500).optional(),
-    owner: required(300),
-    order: z.number().int().min(0).max(99),
+    name: text(R.area.name),
+    goal: text(R.area.goal),
+    kpiName: text(R.area.kpiName).optional(),
+    kpiTarget: text(R.area.kpiTarget).optional(),
+    owner: text(R.area.owner),
+    order: z.number().int().min(0).max(R.orderMax),
   })
   .strict();
 
 const initiative = z
   .object({
     code,
-    sourceKey: z.string().regex(/^[a-z0-9&:-]{3,120}$/, "must be lower-case letters, digits, '&', ':' or '-'"),
+    sourceKey: z.string().regex(R.sourceKey, "must be lower-case letters, digits, '&', ':' or '-'"),
     areaCode: code,
     page: z.number().int().min(0).max(999).nullable(),
-    name: required(200),
-    aopObjective: optional(500),
-    eltSponsor: required(200),
-    siLead: required(200),
+    name: text(R.initiative.name),
+    aopObjective: text(R.initiative.aopObjective),
+    eltSponsor: text(R.initiative.eltSponsor),
+    siLead: text(R.initiative.siLead),
     status: z.enum(CHARTER_STATUSES).nullable(),
-    objective: optional(5000),
-    metric: optional(500),
-    baseline: optional(500),
-    target: optional(500),
-    ebitdaValue: optional(5000),
-    investmentCost: optional(5000),
-    risks: z.array(z.object({ risk: required(2000), mitigation: optional(2000), owner: optional(200) }).strict()).max(50),
-    dependencies: z.array(z.object({ need: required(2000), fromWhom: optional(200), byWhen: optional(100) }).strict()).max(50),
-    milestones: z.array(z.object({ title: required(500), owner: optional(200), due: optional(100) }).strict()).max(50),
-    notes: optional(2000),
+    objective: text(R.initiative.objective),
+    metric: text(R.initiative.metric),
+    baseline: text(R.initiative.baseline),
+    target: text(R.initiative.target),
+    ebitdaValue: text(R.initiative.ebitdaValue),
+    investmentCost: text(R.initiative.investmentCost),
+    risks: z.array(z.object({ risk: text(R.risks.risk), mitigation: text(R.risks.mitigation), owner: text(R.risks.owner) }).strict()).max(R.rowsMax),
+    dependencies: z.array(z.object({ need: text(R.dependencies.need), fromWhom: text(R.dependencies.fromWhom), byWhen: text(R.dependencies.byWhen) }).strict()).max(R.rowsMax),
+    milestones: z.array(z.object({ title: text(R.milestones.title), owner: text(R.milestones.owner), due: text(R.milestones.due) }).strict()).max(R.rowsMax),
+    notes: text(R.initiative.notes),
   })
   .strict();
 
@@ -89,7 +132,7 @@ const retirement = z
   .object({
     code,
     effectiveDate: isoDay,
-    reason: required(2000),
+    reason: text(R.retirement.reason),
   })
   .strict();
 
@@ -112,7 +155,7 @@ export const charterExportSchema = z
       .strict(),
     plan: z
       .object({
-        code: z.string().regex(/^[A-Z0-9-]{2,20}$/, "must be upper-case letters, digits or '-'"),
+        code: z.string().regex(R.planCode, "must be upper-case letters, digits or '-'"),
         title: required(200),
         /** The strategy-house roof, written only when the plan is first created. */
         house: z.object({ mission: optional(500), goal: optional(500), values: z.array(required(100)).max(12) }).strict().optional(),

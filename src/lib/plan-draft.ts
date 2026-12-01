@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { isPlainText } from "./charter-export";
-import { AREA_FIELDS, KPI_FIELDS, SI_FIELDS, TABLES, same, type CharterTables, type ImportSnapshot, type SiField, type SnapshotSi, type Table } from "./charter-import-plan";
+import { CHARTER_RULES, isPlainText, type TextRule } from "./charter-export";
+import { AREA_FIELDS, KPI_FIELDS, SI_FIELDS, TABLES, type CharterTables, type ImportSnapshot, type SiField, type SnapshotSi, type Table } from "./charter-import-plan";
 
 // ---------------------------------------------------------------------------
 // The plan draft's rules, worked out without a database (design approved by
@@ -35,7 +35,9 @@ export const DRAFT_KPI_FIELDS = KPI_FIELDS;
 export const SI_ACTIONS = ["create", "retire", "unretire"] as const;
 
 export type Entity = "INITIATIVE" | "AREA" | "KPI";
-export type ChangeSource = "DECK" | "MANUAL" | "RESTORE";
+/** Where a change came from. ASSISTANT is reserved for the Edit Mode assistant writing into the draft; nothing writes it yet. */
+export const CHANGE_SOURCES = ["DECK", "MANUAL", "RESTORE", "ASSISTANT"] as const;
+export type ChangeSource = (typeof CHANGE_SOURCES)[number];
 export type Target = { entity: Entity; key: string; field: string };
 
 /** What a create change holds: the new SI's managed values. */
@@ -61,20 +63,60 @@ export type ChangeInput = Target & { before: unknown; after: unknown; note?: str
 
 export type Problem = { changeId: string; message: string };
 
-const TEXT_MAX = 5000;
-const NAME_MAX = 200;
-const ROWS_MAX = 50;
+// Every value is checked against the charter export's own rules
+// (CHARTER_RULES in charter-export.ts), so whatever the draft accepts can be
+// published through the importer. No export rule is relaxed. The one rule the
+// draft adds: a pillar measure's name can't be blank, because the importer
+// writes a measure only from a non-blank name.
+const R = CHARTER_RULES;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-/** The charter export's identifier rules (charter-export.ts), so whatever the draft accepts can be published. */
-const CODE = /^[A-Z0-9][A-Z0-9&-]{0,39}$/;
-const KPI_KEY = /^[A-Z0-9-]{2,20}:[A-Z0-9][A-Z0-9&-]{0,39}$/;
-const SOURCE_KEY = /^[a-z0-9&:-]{3,120}$/;
+const CODE = R.code;
+const KPI_KEY = new RegExp(`^${R.planCode.source.slice(1, -1)}:${R.code.source.slice(1, -1)}$`);
 const KEY_RULE: Record<Entity, RegExp> = { INITIATIVE: CODE, AREA: CODE, KPI: KPI_KEY };
+
+/** Each draft SI field and the export field it is published as (incomingSiFields in charter-import-plan.ts). */
+export const SI_FIELD_RULES: Record<Exclude<DraftSiField, "strategicArea">, TextRule> = {
+  name: R.initiative.name,
+  teamLead: R.initiative.siLead,
+  secondaryLead: R.initiative.eltSponsor,
+  valueWhenComplete: R.initiative.objective,
+  quantMetric: R.initiative.metric,
+  quantTarget: R.initiative.target,
+  baseline: R.initiative.baseline,
+  ebitdaValue: R.initiative.ebitdaValue,
+  investmentCost: R.initiative.investmentCost,
+};
+/** Each stored table column and the export column it is published as; a due day is written YYYY-MM-DD. */
+export const ROW_RULES: Record<Table, Record<string, TextRule | "day">> = {
+  risks: { risk: R.risks.risk, mitigation: R.risks.mitigation, owner: R.risks.owner },
+  dependencies: { title: R.dependencies.need, owner: R.dependencies.fromWhom, dueAt: "day", byWhen: R.dependencies.byWhen },
+  milestones: { title: R.milestones.title, owner: R.milestones.owner, dueAt: "day" },
+};
+export const AREA_FIELD_RULES: Record<Exclude<(typeof DRAFT_AREA_FIELDS)[number], "order">, TextRule> = {
+  name: R.area.name,
+  goal: R.area.goal,
+  kpiName: R.area.kpiName,
+  kpiTarget: R.area.kpiTarget,
+  owner: R.area.owner,
+};
+export const KPI_FIELD_RULES: Record<(typeof DRAFT_KPI_FIELDS)[number], TextRule> = {
+  name: { max: R.area.kpiName.max, required: true },
+  target: R.area.kpiTarget,
+};
 
 function isDay(v: unknown): v is string {
   if (typeof v !== "string" || !DAY.test(v)) return false;
   const d = new Date(`${v}T00:00:00.000Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+/**
+ * Two values are the same when they are equal after blank text becomes null,
+ * whatever the order of their object keys (a snapshot read back from JSONB may
+ * reorder them).
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown): unknown => (typeof v === "string" && v.trim() === "" ? null : Array.isArray(v) ? v.map(norm) : v && typeof v === "object" && !(v instanceof Date) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, norm(x)])) : (v ?? null));
+  return stableJson(norm(a)) === stableJson(norm(b));
 }
 /** A record's own entry: never an inherited property such as `__proto__` or `constructor`. */
 const own = <T>(record: Record<string, T>, key: string): T | undefined => (Object.hasOwn(record, key) ? record[key] : undefined);
@@ -90,32 +132,26 @@ export function slotOf(t: Target): string {
 
 // --- Validation ----------------------------------------------------------------
 
-function text(value: unknown, label: string, opts: { required?: boolean; max?: number } = {}): string | null {
-  if (value === null || value === undefined) return opts.required ? `${label} can't be empty.` : null;
+function text(value: unknown, label: string, rule: TextRule): string | null {
+  if (value === null || value === undefined) return rule.required ? `${label} can't be empty.` : null;
   if (typeof value !== "string") return `${label} must be text.`;
-  if (opts.required && value.trim() === "") return `${label} can't be empty.`;
-  if (value.length > (opts.max ?? TEXT_MAX)) return `${label} is longer than ${opts.max ?? TEXT_MAX} characters.`;
+  if (rule.required && value.trim() === "") return `${label} can't be empty.`;
+  if (value.length > rule.max) return `${label} is longer than ${rule.max} characters.`;
   if (!isPlainText(value)) return `${label} must be plain text (no HTML, markup or script URLs).`;
   return null;
 }
 
-const ROW_SHAPE: Record<Table, Record<string, "text" | "required" | "day">> = {
-  risks: { risk: "required", mitigation: "text", owner: "text" },
-  dependencies: { title: "required", owner: "text", dueAt: "day", byWhen: "text" },
-  milestones: { title: "required", owner: "text", dueAt: "day" },
-};
-
 function rows(table: Table, value: unknown): string | null {
   if (!Array.isArray(value)) return `${table} must be a list of rows.`;
-  if (value.length > ROWS_MAX) return `${table} has more than ${ROWS_MAX} rows.`;
-  const shape = ROW_SHAPE[table];
+  if (value.length > R.rowsMax) return `${table} has more than ${R.rowsMax} rows.`;
+  const shape = ROW_RULES[table];
   for (const [i, row] of value.entries()) {
     if (!row || typeof row !== "object" || Array.isArray(row)) return `${table} row ${i + 1} is not a row.`;
-    const extra = Object.keys(row).find((k) => !(k in shape));
+    const extra = Object.keys(row).find((k) => !Object.hasOwn(shape, k));
     if (extra) return `${table} row ${i + 1} has an unknown column "${extra}".`;
-    for (const [col, kind] of Object.entries(shape)) {
+    for (const [col, rule] of Object.entries(shape)) {
       const v = (row as Record<string, unknown>)[col] ?? null;
-      const problem = kind === "day" ? (v === null || isDay(v) ? null : `${table} row ${i + 1}: ${col} must be a day (YYYY-MM-DD).`) : text(v, `${table} row ${i + 1} ${col}`, { required: kind === "required" });
+      const problem = rule === "day" ? (v === null || isDay(v) ? null : `${table} row ${i + 1}: ${col} must be a day (YYYY-MM-DD).`) : text(v, `${table} row ${i + 1} ${col}`, rule);
       if (problem) return problem;
     }
   }
@@ -123,9 +159,8 @@ function rows(table: Table, value: unknown): string | null {
 }
 
 function siField(field: DraftSiField, value: unknown): string | null {
-  if (field === "name") return text(value, "Name", { required: true, max: NAME_MAX });
   if (field === "strategicArea") return typeof value === "string" && CODE.test(value) ? null : "Choose a pillar or enabler.";
-  return text(value, field);
+  return text(value, field, SI_FIELD_RULES[field]);
 }
 
 /** Why a change's new value can't go into the draft, or null when it can. Says nothing about whether it applies to the current state. */
@@ -139,14 +174,11 @@ export function validateChange(change: Pick<ChangeInput, "entity" | "key" | "fie
     if (field === "create") {
       const si = after as Partial<NewSi> | null;
       if (!si || typeof si !== "object" || !si.fields || !si.tables) return "A new SI needs its fields and tables.";
-      if (si.sourceKey != null && (typeof si.sourceKey !== "string" || !SOURCE_KEY.test(si.sourceKey))) return "A source key must be 3–120 lower-case letters, digits, '&', ':' or '-'.";
+      if (si.sourceKey != null && (typeof si.sourceKey !== "string" || !R.sourceKey.test(si.sourceKey))) return "A source key must be 3–120 lower-case letters, digits, '&', ':' or '-'.";
       for (const f of Object.keys(si.fields)) if (!(DRAFT_SI_FIELDS as readonly string[]).includes(f)) return `A new SI can't set ${f}.`;
-      for (const f of ["name", "strategicArea"] as const) {
-        const problem = siField(f, si.fields[f]);
-        if (problem) return problem;
-      }
-      for (const [f, v] of Object.entries(si.fields)) {
-        const problem = siField(f as DraftSiField, v);
+      // Every field, given or not: the export requires a name, an SI lead and an ELT sponsor.
+      for (const f of DRAFT_SI_FIELDS) {
+        const problem = siField(f, si.fields[f] ?? null);
         if (problem) return problem;
       }
       for (const t of TABLES) {
@@ -158,7 +190,7 @@ export function validateChange(change: Pick<ChangeInput, "entity" | "key" | "fie
     if (field === "retire") {
       const r = after as Partial<Retirement> | null;
       if (!r || !isDay(r.retiredAt)) return "Give the retirement day as YYYY-MM-DD.";
-      return text(r.retiredReason, "The retirement reason", { required: true, max: 2000 });
+      return text(r.retiredReason, "The retirement reason", R.retirement.reason);
     }
     if (field === "unretire") return null;
     if (field === "status") return "SI status is set by the monthly update, not in the draft.";
@@ -166,12 +198,12 @@ export function validateChange(change: Pick<ChangeInput, "entity" | "key" | "fie
   }
   if (entity === "AREA") {
     if (!(DRAFT_AREA_FIELDS as readonly string[]).includes(field)) return `The draft can't change an area's ${field}.`;
-    if (field === "order") return Number.isInteger(after) && (after as number) >= 0 && (after as number) <= 99 ? null : "Order must be a whole number from 0 to 99.";
-    return text(after, field, { required: field === "name", max: field === "name" ? NAME_MAX : TEXT_MAX });
+    if (field === "order") return Number.isInteger(after) && (after as number) >= 0 && (after as number) <= R.orderMax ? null : `Order must be a whole number from 0 to ${R.orderMax}.`;
+    return text(after, field, AREA_FIELD_RULES[field as keyof typeof AREA_FIELD_RULES]);
   }
   if (entity === "KPI") {
     if (!(DRAFT_KPI_FIELDS as readonly string[]).includes(field)) return `The draft can't change a measure's ${field}.`;
-    return text(after, field, { required: field === "name", max: field === "name" ? NAME_MAX : TEXT_MAX });
+    return text(after, field, KPI_FIELD_RULES[field as keyof typeof KPI_FIELD_RULES]);
   }
   return "Unknown target.";
 }
@@ -266,7 +298,7 @@ export function replay(base: ImportSnapshot, changes: readonly DraftChange[]): {
  */
 export function checkStale(state: ImportSnapshot, t: Target, expectedBefore: unknown): { ok: true } | { ok: false; current: unknown } {
   const current = valueAt(state, t);
-  return same(current ?? null, expectedBefore ?? null) ? { ok: true } : { ok: false, current: current ?? null };
+  return sameValue(current, expectedBefore) ? { ok: true } : { ok: false, current: current ?? null };
 }
 
 // --- Undo, step back, redo ----------------------------------------------------------
@@ -343,24 +375,34 @@ export function planStepBack(changes: readonly DraftChange[], seq: number): { id
   return { ids: newestFirst(open.filter((c) => c.seq > to)), to };
 }
 
-export type RedoResult = { ok: true; change: ChangeInput } | { ok: false; reason: "not-found" | "published" | "not-undone" | "changed-since" | "no-longer-applies"; current?: unknown; message?: string };
+export type RedoResult =
+  | { ok: true; changes: ChangeInput[]; batch: boolean }
+  | { ok: false; reason: "not-found" | "published" | "not-undone" | "changed-since" | "no-longer-applies"; id?: string; current?: unknown; message?: string };
 
 /**
  * Redo adds an undone change again, at the end of the list, so it can't be
- * overtaken by a change made after it. Only while the field still holds the
- * value the change started from; otherwise make a new edit.
+ * overtaken by a change made after it. A change from a batch brings its whole
+ * batch back, as undo takes it, in the batch's order (the caller gives the
+ * copies a new batch). Only while each field still holds the value its change
+ * started from; otherwise make a new edit.
  */
 export function planRedo(state: ImportSnapshot, changes: readonly DraftChange[], id: string): RedoResult {
   const c = changes.find((x) => x.id === id);
   if (!c) return { ok: false, reason: "not-found" };
   if (c.releaseId !== null) return { ok: false, reason: "published" };
   if (!c.undone) return { ok: false, reason: "not-undone" };
-  const stale = checkStale(state, c, c.before);
-  if (!stale.ok) return { ok: false, reason: "changed-since", current: stale.current };
-  const change: ChangeInput = { entity: c.entity, key: c.key, field: c.field, before: clone(c.before), after: clone(c.after) };
-  const problem = applyChange(clone(state), change);
-  if (problem) return { ok: false, reason: "no-longer-applies", message: problem };
-  return { ok: true, change };
+  const group = c.batchId ? changes.filter((x) => x.batchId === c.batchId && x.undone && x.releaseId === null).sort((a, b) => a.seq - b.seq) : [c];
+  const trial = clone(state);
+  const out: ChangeInput[] = [];
+  for (const x of group) {
+    const stale = checkStale(trial, x, x.before);
+    if (!stale.ok) return { ok: false, reason: "changed-since", id: x.id, current: stale.current };
+    const change: ChangeInput = { entity: x.entity, key: x.key, field: x.field, before: clone(x.before), after: clone(x.after) };
+    const problem = applyChange(trial, change);
+    if (problem) return { ok: false, reason: "no-longer-applies", id: x.id, message: problem };
+    out.push(change);
+  }
+  return { ok: true, changes: out, batch: c.batchId !== null };
 }
 
 // --- Comparing and restoring versions ---------------------------------------------------
@@ -391,15 +433,17 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
       if (!a.retiredAt) changes.push({ entity: "INITIATIVE", key: code, field: "retire", before, after: { ...retire } });
       continue;
     }
+    // A retirement recorded without a reason gets the restore's, so the change can be published.
     const after = retirementOf(b);
-    if (!same(before, after)) changes.push({ entity: "INITIATIVE", key: code, field: after.retiredAt ? "retire" : "unretire", before, after });
+    if (after.retiredAt && !after.retiredReason?.trim()) after.retiredReason = retire.retiredReason;
+    if (!sameValue(retirementOf(a), retirementOf(b)) && !sameValue(before, after)) changes.push({ entity: "INITIATIVE", key: code, field: after.retiredAt ? "retire" : "unretire", before, after });
     for (const field of DRAFT_SI_FIELDS) {
       const x = a.fields[field] ?? null;
       const y = b.fields[field] ?? null;
-      if (!same(x, y)) changes.push({ entity: "INITIATIVE", key: code, field, before: x, after: y });
+      if (!sameValue(x, y)) changes.push({ entity: "INITIATIVE", key: code, field, before: x, after: y });
     }
     for (const table of TABLES) {
-      if (!same(a.tables[table], b.tables[table])) changes.push({ entity: "INITIATIVE", key: code, field: table, before: clone(a.tables[table]), after: clone(b.tables[table]) });
+      if (!sameValue(a.tables[table], b.tables[table])) changes.push({ entity: "INITIATIVE", key: code, field: table, before: clone(a.tables[table]), after: clone(b.tables[table]) });
     }
   }
 
@@ -415,7 +459,7 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
       for (const field of fields) {
         const a = xr[field] ?? null;
         const b = yr[field] ?? null;
-        if (!same(a, b)) changes.push({ entity, key, field, before: a, after: b });
+        if (!sameValue(a, b)) changes.push({ entity, key, field, before: a, after: b });
       }
     }
   };
@@ -424,8 +468,14 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
   return { changes, problems };
 }
 
-/** The changes that restore published version `number` into the draft. */
-export function restoreChanges(draft: ImportSnapshot, version: ImportSnapshot, opts: { number: number; effectiveDate: string }) {
+/**
+ * The changes that restore published version `number` into the draft. Only a
+ * version 2 snapshot (a published version) can be restored: a version 1
+ * snapshot is what an import read from its deck, with no retirements, so
+ * restoring it would bring back every retired SI.
+ */
+export function restoreChanges(draft: ImportSnapshot, version: ImportSnapshot, opts: { number: number; effectiveDate: string }): { changes: ChangeInput[]; problems: string[] } {
+  if (version.version !== 2) return { changes: [], problems: [`Version ${opts.number} has no published snapshot (snapshot version ${String(version.version)}), so it can't be restored.`] };
   return diffSnapshots(draft, version, { retiredAt: opts.effectiveDate, retiredReason: `Restored to version ${opts.number}.` });
 }
 
