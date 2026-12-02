@@ -58,9 +58,10 @@ describe("stageRefusal: what the assistant may change for each person", () => {
       expect([code, no(charter, `a${String.fromCodePoint(c)}b`)]).toEqual([code, expect.stringContaining(`invisible or text-direction character (${code})`)]);
       expect([code, no({ ...charter, field: "risks" }, [{ risk: "R", mitigation: null, owner: `O${String.fromCodePoint(c)}` }])]).toEqual([code, expect.stringContaining(code)]);
     }
-    for (const fine of ["Ünïcode — “quoted” €5", "line\nbreak\ttab", "⚠\uFE0F 😀", "⚠\uFE0E", "👍🏽\uFE0F", "1\uFE0F", "中文"]) expect([fine, no(charter, fine)]).toEqual([fine, null]);
-    // A variation selector is an emoji's own, one right after it: not a run of them, nor alone between blanks or letters.
-    for (const bad of ["⚠\uFE0F\uFE0F", "⚠\uFE0E\uFE0F", `⚠${"\uFE0F".repeat(50)}`, "a\uFE0Fb", "\uFE0F", "a \uFE0F b", "\u00a0\uFE0F".repeat(5)]) expect([bad, no(charter, bad)]).toEqual([bad, expect.stringMatching(/character \(U\+FE0[EF]\)/)]);
+    for (const fine of ["Ünïcode — “quoted” €5", "line\nbreak\ttab", "⚠\uFE0F 😀", "⚠\uFE0E", "❤\uFE0F!", "1\uFE0F\u20E3 #\uFE0F\u20E3 *\uFE0F\u20E3", "1 # *", "中文"]) expect([fine, no(charter, fine)]).toEqual([fine, null]);
+    // A variation selector is an emoji's own, one right after it: not a run of them, nor alone between blanks or letters,
+    // nor after a digit, # or * outside a keycap ("1\uFE0F5" would look like 15), a skin tone or a flag's letter.
+    for (const bad of ["⚠\uFE0F\uFE0F", "⚠\uFE0E\uFE0F", `⚠${"\uFE0F".repeat(50)}`, "a\uFE0Fb", "\uFE0F", "a \uFE0F b", "\u00a0\uFE0F".repeat(5), "1\uFE0F", "1\uFE0F5", "#\uFE0F", "*\uFE0E x", "1\uFE0F\uFE0F\u20E3", "👍🏽\uFE0F", "🇺\uFE0F"]) expect([bad, no(charter, bad)]).toEqual([bad, expect.stringMatching(/character \(U\+FE0[EF]\)/)]);
     expect(no(charter, `a${String.fromCodePoint(0x1d159).repeat(30)}b`)).toContain("U+1D159");
   });
 

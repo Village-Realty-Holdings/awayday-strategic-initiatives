@@ -2,6 +2,8 @@
 
 The strategic-initiatives tracker and CIM risk register, extracted from `awayday-platform` into its own app.
 
+More: [architecture and glossary](ARCHITECTURE.md), [setup](SETUP.md), [deployment](DEPLOYMENT.md), [runbook](RUNBOOK.md), [decision records](docs/adr), [status](STATUS.md).
+
 Next.js 16 on **Cloudflare Workers** (via [OpenNext](https://opennext.js.org/cloudflare)), **Neon Postgres** through **Hyperdrive**, files in **R2**, auth by **Better Auth** (invite-only email/password + TOTP MFA, magic link via Resend).
 
 ```

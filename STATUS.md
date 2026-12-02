@@ -1,5 +1,69 @@
 # Status
 
+## Local, not pushed: P7, the plan draft's documents and cleanup (2026-12-02, branch `feat/plan-draft-docs`)
+
+- **Local only:** not pushed, not deployed, not reviewed by engineering, no data step
+  run. No schema, migration, dependency, auth, rate-limit, CI or Wrangler change.
+  Builds on B-3 (`stable/si-b3`, review round 2 approved). The model is mocked in
+  every test.
+- **Documents (proposed, from the code and designs):** ADR 0008; `ARCHITECTURE.md`
+  with a glossary; `SETUP.md`; `DEPLOYMENT.md`; one plan-draft section in `RUNBOOK.md`.
+  What the repository can't show is marked for engineering.
+- **Documents still missing a fact:** owners and contacts, backups and recovery, what
+  watches the Worker, and which checks GitHub enforces on `master` (this branch has no
+  `.github`). Listed in `ARCHITECTURE.md`.
+- **Carried-in B-3 round-2 lows:**
+  - A long table cell is cut from its stored text and then quoted, and rows and cells
+    are compared unquoted (`assistant-draft-tools.ts`, `assistant-diff.ts`).
+  - A variation selector is allowed only after an emoji, or as part of a keycap
+    (`1` + U+FE0F + U+20E3). After a bare digit, `#`, `*`, a skin tone or a flag letter
+    it is refused.
+  - The draft panel gives back the text and attachments when a send fails (409, 429, an
+    error, a dropped connection). The month panel is unchanged.
+  - **Two sends by one person at the same instant can both be charged** to their hourly
+    limit: both pass the 409 check, then one is refused in `startTurn`. The order is
+    deliberate and unchanged.
+  - **Stop or closing a panel may not reach the server on Cloudflare** without the
+    `enable_request_signal` compatibility flag. Unverified; the Wrangler change is
+    engineering's. Such a turn still runs and is billed.
+- **Dead code:** the only unreachable deck Apply code was an unused type re-export in
+  `deck-extraction.ts`, removed. **Kept, because `plan.draft` off reaches it:**
+  `applyDeck`, `applyAction`, the live deck review page and its mapping, `planDeck`,
+  `loadStoredPlan`, `onlyApproved`, `importerDecisions`, `buildDecisionsFrom`,
+  `discardDeck`, and the live branches of `refreshDeckItems`, `setDeckMapping` and
+  `decideDeckItems`. **Follow-up:** remove them once `plan.draft` has been on in
+  production and nobody needs to go back.
+- **Known flake:** `plan-publish-db.pg.test.ts` setup can hit a serializable write
+  conflict when the pg files run in parallel; a rerun passes.
+
+### The plan draft chain, in short
+
+Design approved 2026-12-02 (ADR 0008). Entries below have each step's detail.
+
+| Step | What | Where it is |
+| --- | --- | --- |
+| P1 (#42), P2 (#43), A-1 (#44), B-1 (#45) | Core, database layer and migration, AI fill rules, assistant core | Merged to `master`; migration in production |
+| P3 | Version 1 backfill, Versions tab | Local, `stable/si-p3` |
+| P4 | Publish and restore | Local, `stable/si-p4` |
+| P5 | Deck proposals into the draft, v3 data step | Local, `stable/si-p5` |
+| A-2 | Fill gaps with AI | Local, `stable/si-a2` |
+| P6 | Everyone edits through the draft | Local, `stable/si-p6` |
+| B-2 | The assistant stages changes | Local, `stable/si-b2` |
+| B-3 | The draft's own assistant | Local, `stable/si-b3` |
+| P7 | Documents and cleanup | Local, this branch |
+
+- **Needs engineering review (AGENTS.md §1):** P6, B-2 and B-3, the publish and
+  restore path (P4), the AI paths (A-2, B-2, B-3), the two data steps and the
+  migration's hand-kept check constraint.
+- **Production:** no step of the chain has set `plan.draft` or run a data step there
+  (from the build record; production itself wasn't read for P7).
+- **Open, not fixed:** nothing sets an SI's `ownerUserId`, so no lead has draft rights
+  yet; A-2's two lows (an always-unreadable first batch stops every run; an old live
+  approval of a blank is dropped when the blank yields to a fill); step back has no
+  check for an SI retired in the draft; the Changes list's one-line summary and the
+  form's conflict message join table cells without column names; the month thread's
+  first opens at once can fail, and the month assistant has no one-turn rule.
+
 ## Local, not pushed: B-3, the assistant for everyone who edits the draft (2026-12-02, branch `feat/assistant-for-everyone`)
 
 - **Needs engineering review under AGENTS.md §1** (who may use the assistant's
@@ -8,7 +72,8 @@
   draft is M1's), no new dependency. Builds on B-2 (`stable/si-b2`). The model is
   mocked in every test: no real API call was made. Review round 1 held on access,
   thread isolation and the write path, and found one read exposure (M1) and seven
-  lows; all are fixed (below). Round 2 not run yet.
+  lows; all are fixed (below). Round 2 approved it at `eb775af`; its lows are
+  fixed or documented in P7.
 - **With `plan.draft` or the AI features off, nothing new shows** and the route,
   actions and tools refuse. **The month's assistant in Edit Mode stays admins'**,
   with its suggestion tools and its own thread.
@@ -81,7 +146,7 @@
   no push, PR or production step, no schema change (the tables are M1's), no new
   dependency. Builds on P6 (`stable/si-p6`). The model is mocked in every test:
   no real API call was made. Review round 1 found no write without the click; its
-  findings are fixed (below). Round 2 not run yet.
+  findings are fixed (below). Round 2 approved it at `db35964`.
 - **With `plan.draft` or the AI features off, the assistant is as it was:** same
   tools, prompt, telemetry and panel. Pinned by tests.
 - **With both on, for admins** (unchanged: the assistant is admin-only; B-3
@@ -1150,5 +1215,6 @@ request (`src/lib/auth-per-request.test.ts`). Merged as PR #22 and deployed.
 
 ## Documentation gaps
 
-AGENTS.md lists ARCHITECTURE.md, SETUP.md, DEPLOYMENT.md and RUNBOOK.md; none of
-them exist yet. README.md covers setup, deployment and MCP for now.
+AGENTS.md lists ARCHITECTURE.md, SETUP.md, DEPLOYMENT.md and RUNBOOK.md. All four
+exist since P7; the first three are proposed and wait for engineering's review. The
+facts they can't give are listed at the top of this file.

@@ -8,7 +8,7 @@ import { cutTo, listDiff, valueDiff, windowed } from "@/lib/assistant-diff";
 import { DRAFT_AREA_FIELDS, DRAFT_KPI_FIELDS, DRAFT_SI_FIELDS, isTable, ROW_RULES, sameValue, valueAt, type Entity, type Target } from "@/lib/plan-draft";
 import { DraftRefused, loadDraft, run, type LoadedDraft, type Tx } from "@/lib/plan-draft-db";
 import { mayReadDocuments, mayStage, type DraftAccess, type Surface } from "@/lib/plan-draft-access";
-import { changeWhere, countOpen, fieldLabel, fullValue, namesAt, ROW_SELECT, rowCells, rowLine, stateOf, STATES, targetLabel, USER_ASKED, type Row, type State } from "@/lib/plan-draft-list";
+import { cellText, changeWhere, countOpen, fieldLabel, fullValue, namesAt, ROW_SELECT, rowCells, rowLine, stateOf, STATES, targetLabel, USER_ASKED, type Row, type State } from "@/lib/plan-draft-list";
 import type { Actor } from "@/lib/review-edits";
 import { CHAT_KIND } from "@/lib/review-submitted-sources";
 
@@ -239,11 +239,18 @@ function stagedDiff(s: Candidate): string {
   if (isTable(s.field)) {
     const [before, after] = [s.before, s.after].map((v) => rowCells(s.field as Table, v));
     const cells = new Map([...before, ...after].map((row) => [rowLine(row), row] as const));
-    // A long cell is cut around where it first differs from the same column of the row in its place.
-    diff = listDiff(before.map(rowLine), after.map(rowLine), (line, against) => {
-      const other = cells.get(against);
-      return rowLine(cells.get(line)!.map((c, i) => ({ label: c.label, text: windowed(c.text, other?.[i].text ?? "", DRAFT_TOOL_LIMITS.diffCell) })));
-    });
+    // A long cell is cut around where it first differs from the same column of the row in its place: its own text is
+    // compared and cut, and what is left of it quoted.
+    const plain = new Map([...cells].map(([line, row]) => [line, rowLine(row.map((c) => ({ label: c.label, text: c.raw })))] as const));
+    diff = listDiff(
+      before.map(rowLine),
+      after.map(rowLine),
+      (line, against) => {
+        const other = cells.get(against);
+        return rowLine(cells.get(line)!.map((c, i) => ({ label: c.label, text: windowed(c.raw, other?.[i].raw ?? "", DRAFT_TOOL_LIMITS.diffCell, (part) => cellText(part, c.raw)) })));
+      },
+      (line) => plain.get(line) ?? line,
+    );
   } else diff = valueDiff(fullValue(s.before, Infinity), fullValue(s.after, Infinity));
   return cutTo(diff, DRAFT_TOOL_LIMITS.diffChars, (n) => `\n    [diff cut at ${DRAFT_TOOL_LIMITS.diffChars} of ${n} characters; the card shows it all]`);
 }

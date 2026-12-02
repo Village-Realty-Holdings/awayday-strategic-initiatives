@@ -5,16 +5,16 @@ const oneLine = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ")
 /** How much of a long line is shown before its first difference. */
 const LEAD = 40;
 
-/** A line as shown next to the one it is compared with: whole, or `n` characters around the first difference, saying so. */
-export function windowed(line: string, against: string, n: number): string {
-  if (line.length <= n) return line || "—";
+/** A line as shown next to the one it is compared with: whole, or `n` characters around the first difference, saying so. `show` writes what is left of it (in quotes, say). */
+export function windowed(line: string, against: string, n: number, show: (part: string) => string = (part) => part): string {
+  if (line.length <= n) return show(line) || "—";
   let at = 0;
   if (line !== against) while (at < line.length && line[at] === against[at]) at++;
   // Neither end splits a surrogate pair.
   const edge = (i: number) => (/[\uDC00-\uDFFF]/.test(line[i] ?? "") ? i - 1 : i);
   const from = edge(Math.max(0, Math.min(at - LEAD, line.length - n)));
   const to = edge(Math.min(line.length, from + n));
-  return `${from > 0 ? "…" : ""}${line.slice(from, to)}${to < line.length ? "…" : ""} [cut, characters ${from + 1}–${to} of ${line.length}]`;
+  return `${from > 0 ? "…" : ""}${show(line.slice(from, to))}${to < line.length ? "…" : ""} [cut, characters ${from + 1}–${to} of ${line.length}]`;
 }
 
 /** `s` cut to `max` characters, never inside a surrogate pair, followed by what `note` says of its length. */
@@ -41,12 +41,14 @@ export function valueDiff(before: string | null | undefined, after: string | nul
 /** How many pairs are compared for the closest; past it, items pair up in order. */
 const PAIRS_MAX = 250_000;
 
-/** The item that starts most like this one: what it became, or was, also when others went or came before it. In a tie, the one in its place. */
-function closest(item: string, others: readonly string[], i: number): string {
+/** The item that starts most like this one, by its `plain` text: what it became, or was, also when others went or came before it. In a tie, the one in its place. */
+function closest(item: string, others: readonly string[], i: number, plain: (item: string) => string): string {
   let best = others[i] ?? "";
-  const common = (o: string) => {
+  const text = plain(item);
+  const common = (other: string) => {
+    const o = plain(other);
     let n = 0;
-    while (n < item.length && item[n] === o[n]) n++;
+    while (n < text.length && text[n] === o[n]) n++;
     return n;
   };
   let most = common(best);
@@ -57,8 +59,8 @@ function closest(item: string, others: readonly string[], i: number): string {
   return best;
 }
 
-/** Which of these items went and which came, each as `show` gives it next to the one it most likely was or became. Items are compared whole: `show` only cuts what is shown. */
-export function listDiff(b: readonly string[], a: readonly string[], show: (item: string, against: string) => string): string {
+/** Which of these items went and which came, each as `show` gives it next to the one it most likely was or became. Items are compared whole: `show` only cuts what is shown; `plain` is an item without its quoting, by which the one it most likely was is found. */
+export function listDiff(b: readonly string[], a: readonly string[], show: (item: string, against: string) => string, plain: (item: string) => string = (item) => item): string {
   // As a multiset: an item listed twice and now once is a change.
   const minus = (x: readonly string[], y: readonly string[]) => {
     const left = [...y];
@@ -71,6 +73,6 @@ export function listDiff(b: readonly string[], a: readonly string[], show: (item
   const removed = minus(b, a);
   const added = minus(a, b);
   if (!removed.length && !added.length) return b.join("\n") === a.join("\n") ? "only spacing changed" : "same items, new order";
-  const near = (l: string, others: readonly string[], i: number) => (removed.length * added.length > PAIRS_MAX ? (others[i] ?? "") : closest(l, others, i));
+  const near = (l: string, others: readonly string[], i: number) => (removed.length * added.length > PAIRS_MAX ? (others[i] ?? "") : closest(l, others, i, plain));
   return [...removed.map((l, i) => `\n    − ${show(l, near(l, added, i))}`), ...added.map((l, i) => `\n    + ${show(l, near(l, removed, i))}`)].join("");
 }

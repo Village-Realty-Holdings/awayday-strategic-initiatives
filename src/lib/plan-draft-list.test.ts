@@ -4,7 +4,7 @@ import type { DraftAccess } from "./plan-draft-access";
 import { showValue } from "@/app/(app)/plan/draft/show-value";
 import { ROW_RULES, type DraftChange } from "./plan-draft";
 import type { Tx } from "./plan-draft-load";
-import { changeWhere, draftFreshness, filterQuery, COLUMNS, fullValue, loadConfirm, namesAt, readFilters, rowActions, rowLines, targetLabel } from "./plan-draft-list";
+import { cellText, changeWhere, draftFreshness, filterQuery, COLUMNS, fullValue, loadConfirm, namesAt, readFilters, rowActions, rowLines, targetLabel } from "./plan-draft-list";
 
 // The Changes list's filters, labels and row actions. Test fixtures only: neutral codes, not business data.
 const state = { version: 2, sis: { "T-1": { fields: { name: "New name", strategicArea: "ALPHA" } }, "T-2": { fields: { name: "Two", strategicArea: "BETA" } } }, areas: { ALPHA: { name: "Alpha" }, BETA: { name: "Beta" } }, kpis: {} } as unknown as ImportSnapshot;
@@ -56,6 +56,8 @@ describe("labels", () => {
     // So is a column's own name, whatever its colon, and a slash's look-alikes and the braille blank.
     for (const risk of ["A Owner: C", "A owner : C", "A OWNER\uFF1A C", "A Owner\u2236 C", "A Due: 2027", "A \u2215 B", "A\u2044B", "A \uFF0F B", "A \u29F8 B", "A\u2800/\u2800B", "\u2800"]) expect(rowLines("risks", [{ risk }])).toEqual([`Risk: ${JSON.stringify(risk)} / Mitigation: — / Owner: —`]);
     for (const risk of ["Ownership: C", "and/or", "The owner is C"]) expect(rowLines("risks", [{ risk }])).toEqual([`Risk: ${risk} / Mitigation: — / Owner: —`]);
+    // A part of a cell is quoted when the whole is, or when the part alone could pass for something else.
+    expect([cellText("A", "A / B"), cellText("— A", "B — A"), cellText("  ", "A  B"), cellText("A\nB"), cellText("")]).toEqual(['"A"', '"— A"', '"  "', "A⏎B", "—"]);
     expect(fullValue([], 8000, "risks")).toBe("(no rows)");
     expect(fullValue("text", 8000, "name")).toBe("text");
   });

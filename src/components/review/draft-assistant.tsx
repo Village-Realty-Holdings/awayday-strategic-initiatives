@@ -83,12 +83,16 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
     bottom.current?.scrollIntoView({ block: "end" });
   }, [messages.length, pending?.text]);
 
-  function send(message: string) {
+  async function send(message: string) {
     if (!message.trim() || pending || !data) return;
+    const typed = text;
     const sent = attachments;
     setText("");
     setAttachments([]);
-    void sendTurn(message, sent);
+    if (await sendTurn(message, sent)) return;
+    // It failed: what was in the box comes back, unless something else is there by now.
+    setText((now) => now || typed);
+    setAttachments((now) => (now.length > 0 ? now : sent));
   }
 
   function decide(ids: string[], decision: "add" | "reject") {
@@ -110,7 +114,7 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      send(text);
+      void send(text);
     } else if (e.key === "@" && data?.options) setPicker(true);
     else if (e.key === "Escape" && picker) {
       e.stopPropagation();
@@ -146,7 +150,7 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
               <p className="text-xs text-ink-muted">Ask about the draft, or ask for changes to it. They are staged here first: nothing enters the draft until you press Add to draft, and nothing is live until an admin publishes.</p>
               <div className="flex flex-wrap gap-1.5">
                 {quick(si).map((q) => (
-                  <Button key={q.label} type="button" size="sm" variant="ghost" className="h-7 text-micro" disabled={!!pending} onClick={() => send(q.text)}>
+                  <Button key={q.label} type="button" size="sm" variant="ghost" className="h-7 text-micro" disabled={!!pending} onClick={() => void send(q.text)}>
                     {q.label}
                   </Button>
                 ))}
@@ -207,7 +211,7 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
               <StopCircle size={13} aria-hidden /> Stop
             </Button>
           ) : (
-            <Button type="button" size="sm" disabled={!text.trim() || !data} onClick={() => send(text)}>
+            <Button type="button" size="sm" disabled={!text.trim() || !data} onClick={() => void send(text)}>
               <Send size={13} aria-hidden /> Send
             </Button>
           )}

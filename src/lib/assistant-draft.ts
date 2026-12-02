@@ -62,8 +62,9 @@ const threadsOf = (surface: Surface, draftId: string): Prisma.ReviewChatThreadWh
 // Characters that show as nothing, or turn the text around them (the C1 controls, every format and default-ignorable
 // character, the line and paragraph separators, and symbols drawn as a blank: the object replacement character, the
 // Khitan filler, the null notehead and the hieroglyph blanks): with one, the card could show other text than it would
-// add. An emoji's own variation selector stays, one, right after it.
-const HIDDEN = /[\u0080-\u009f\u2028\u2029\uFFFC\u{16FE4}\u{1D159}\u{13441}\u{13442}\p{Cf}]|(?<!\p{Emoji})[\uFE0E\uFE0F]|(?![\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
+// add. An emoji's own variation selector stays, one, right after it; after a digit, # or *, only in a keycap (before
+// U+20E3).
+const HIDDEN = /[\u0080-\u009f\u2028\u2029\uFFFC\u{16FE4}\u{1D159}\u{13441}\u{13442}\p{Cf}]|(?<!\p{Extended_Pictographic}|[0-9#*](?=[\uFE0E\uFE0F]\u20E3))[\uFE0E\uFE0F]|(?![\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
 const codePoint = (c: string) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
 
 // Blanks that take room but show as nothing, and what could push a value's end out of the card's view with them.

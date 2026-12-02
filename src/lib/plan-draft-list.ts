@@ -106,17 +106,24 @@ export const COLUMNS: Record<Table, Record<string, string>> = {
 const COLUMN_NAME = Object.values(COLUMNS).flatMap((c) => Object.values(c)).join("|");
 const AMBIGUOUS = new RegExp(`^["—]|[⏎\\u2800\\u2044\\u2215\\u2571\\u27CB\\u29F8\\uFF0F]|(^|\\s)/(\\s|$)|(?:${COLUMN_NAME})\\s*[:\\u02D0\\u02F8\\u05C3\\u2236\\uA789\\uFE13\\uFE55\\uFF1A]`, "i");
 
-/** One cell: blank as "—", a line break as "⏎". One that could pass for either, or for the next column, is quoted. */
-function cell(v: unknown): string {
+/** A cell, or the part of it that is shown: blank as "—", a line break as "⏎". One that could pass for either, or for the next column, is quoted, and so is every part of it. */
+export function cellText(part: string, whole: string = part): string {
+  if (whole === "") return "—";
+  return part.trim() === "" || AMBIGUOUS.test(whole) || AMBIGUOUS.test(part) ? JSON.stringify(part) : part.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, "⏎");
+}
+
+/** A cell's own text ("" when it is blank), and as it is shown. */
+type Cell = { label: string; raw: string; text: string };
+function cell(label: string, v: unknown): Cell {
   const s = v === null || v === undefined ? "" : String(v);
-  if (s.trim() === "") return "—";
-  return AMBIGUOUS.test(s) ? JSON.stringify(s) : s.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, "⏎");
+  const raw = s.trim() === "" ? "" : s;
+  return { label, raw, text: cellText(raw) };
 }
 
 /** A table's rows, each with every column named: one line each when joined with " / ", and two read the same only when they are the same. */
-export function rowCells(table: Table, value: unknown): { label: string; text: string }[][] {
+export function rowCells(table: Table, value: unknown): Cell[][] {
   if (!Array.isArray(value)) return [];
-  return value.map((row: Record<string, unknown> | null) => Object.entries(COLUMNS[table]).map(([c, label]) => ({ label, text: cell(row?.[c]) })));
+  return value.map((row: Record<string, unknown> | null) => Object.entries(COLUMNS[table]).map(([c, label]) => cell(label, row?.[c])));
 }
 
 export const rowLine = (cells: readonly { label: string; text: string }[]): string => cells.map((c) => `${c.label}: ${c.text}`).join(" / ");

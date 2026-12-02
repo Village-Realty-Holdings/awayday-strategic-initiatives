@@ -108,7 +108,7 @@ export type Pending = { text: string; tools: { label: string; step?: true }[] } 
 /** A load of the thread; one that fails on the way (no answer, a server error) comes back as a refusal, so the panel says so. */
 export const loaded = <T extends { ok: boolean }>(load: Promise<T>): Promise<T | { ok: false; error: string }> => load.catch(() => ({ ok: false, error: "The conversation could not be loaded. Close the panel and open it again." }));
 
-/** One assistant turn at a time against a streaming route: sending, the reply as it comes, and Stop. `onDone` reloads the thread; it is told whether the turn suggested anything. Closing the panel stops the turn. */
+/** One assistant turn at a time against a streaming route: sending, the reply as it comes, and Stop. `onDone` reloads the thread; it is told whether the turn suggested anything. Closing the panel stops the turn. `send` says whether it went through: false when it was refused or ended in an error (a stopped turn did go through). */
 export function useTurn(url: string, onDone: (suggested: boolean) => Promise<void>) {
   const [pending, setPending] = useState<Pending>(null);
   const [local, setLocal] = useState<ChatMessageView[]>([]);
@@ -117,9 +117,9 @@ export function useTurn(url: string, onDone: (suggested: boolean) => Promise<voi
   useEffect(() => () => abort.current?.abort(), []);
 
   const send = useCallback(
-    async (message: string, attachments: ChatAttachment[]): Promise<void> => {
+    async (message: string, attachments: ChatAttachment[]): Promise<boolean> => {
       const body = message.trim();
-      if (!body || pending) return;
+      if (!body || pending) return false;
       const sent: ChatMessageView = { id: `local-${Date.now()}`, role: "user", text: body, attachments, createdAt: new Date().toISOString() };
       setLocal([sent]);
       setTurnError(null);
@@ -127,11 +127,16 @@ export function useTurn(url: string, onDone: (suggested: boolean) => Promise<voi
       const ctrl = new AbortController();
       abort.current = ctrl;
       let suggested = false;
+      let ok = true;
+      const failed = (error: string) => {
+        ok = false;
+        setTurnError(error);
+      };
       try {
         const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: body, attachments: sent.attachments.map(({ kind, id }) => ({ kind, id })) }), signal: ctrl.signal });
         if (!res.ok || !res.body) {
           const j = (await res.json().catch(() => null)) as { error?: string } | null;
-          setTurnError(j?.error ?? "Claude could not answer.");
+          failed(j?.error ?? "Claude could not answer.");
         } else {
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
@@ -151,18 +156,19 @@ export function useTurn(url: string, onDone: (suggested: boolean) => Promise<voi
               // A preamble before tool calls becomes a step line; only the final answer stays as text.
               else if (e.type === "step") setPending((p) => (p ? { ...p, tools: p.text.trim() ? [...p.tools, { label: plain(p.text).trim().replace(/\s+/g, " ").slice(0, 140), step: true }] : p.tools, text: "" } : p));
               else if (e.type === "suggestions") suggested = true;
-              else if (e.type === "error") setTurnError(e.error);
+              else if (e.type === "error") failed(e.error);
             }
           }
         }
       } catch {
-        if (!ctrl.signal.aborted) setTurnError("The connection dropped.");
+        if (!ctrl.signal.aborted) failed("The connection dropped.");
       } finally {
         abort.current = null;
         await onDone(suggested);
         setLocal([]);
         setPending(null);
       }
+      return ok;
     },
     [onDone, pending, url],
   );

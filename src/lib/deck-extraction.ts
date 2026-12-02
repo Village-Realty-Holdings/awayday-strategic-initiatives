@@ -22,7 +22,6 @@ import {
   earlierMappingsFrom,
   type CurrentValues,
   type DeckContent,
-  type DeckExportResult,
   type DeckMapping,
   type StoredPlan,
 } from "@/lib/deck-charters";
@@ -621,5 +620,3 @@ export async function applyDeck(actor: Actor, id: unknown): Promise<DeckResult<{
   });
   return { ok: true, summary: outcome.summary };
 }
-
-export type { DeckExportResult };

@@ -16,7 +16,7 @@ vi.mock("react", async (original) => ({
 import { useTurn } from "./chat-parts";
 
 describe("a turn whose panel is closed", () => {
-  it("is stopped: its request is aborted, with no error to show", async () => {
+  it("is stopped: its request is aborted, with no error to show, and it did go through", async () => {
     let signal: AbortSignal | undefined;
     vi.stubGlobal("fetch", (_: string, init: RequestInit) => {
       signal = init.signal!;
@@ -28,8 +28,25 @@ describe("a turn whose panel is closed", () => {
     expect(signal?.aborted).toBe(false);
     for (const cleanup of m.cleanups) cleanup();
     expect(signal?.aborted).toBe(true);
-    await sent;
+    expect(await sent).toBe(true);
     expect(onDone).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("what send says of a turn", () => {
+  const stream = (...events: object[]) => new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""));
+  const turns: Record<string, [answer: () => Promise<Response>, ok: boolean]> = {
+    "one that is running refuses it (409)": [async () => Response.json({ ok: false, error: "Still working." }, { status: 409 }), false],
+    "the hourly limit refuses it (429)": [async () => Response.json({ ok: false, error: "Limit reached." }, { status: 429 }), false],
+    "the server fails": [async () => new Response("no", { status: 500 }), false],
+    "the connection drops": [() => Promise.reject(new Error("offline")), false],
+    "it ends in an error": [async () => stream({ type: "text", text: "Hm" }, { type: "error", error: "Claude could not answer." }), false],
+    "it is answered": [async () => stream({ type: "text", text: "Yes." }, { type: "done", messageId: "m1" }), true],
+  };
+  it.each(Object.entries(turns))("%s", async (_, [answer, ok]) => {
+    vi.stubGlobal("fetch", answer);
+    expect(await useTurn("/api/x", async () => {}).send("hi", [])).toBe(ok);
     vi.unstubAllGlobals();
   });
 });

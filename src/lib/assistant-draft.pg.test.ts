@@ -273,6 +273,18 @@ describe.skipIf(!url)("the assistant and the plan draft on real Postgres", () =>
         const lines = diffLines((await propose([item({ field: "risks", value: kept.map((r) => (r === all[29] ? late("NEW END") : r)) })])).text).slice(-2);
         expect(lines).toEqual([expect.stringMatching(/^ {4}− Risk: …x+OLD END \[cut, characters \d+–415 of 415\] \/ Mitigation: —/), expect.stringMatching(/^ {4}\+ Risk: …x+NEW END \[cut, characters \d+–415 of 415\] \/ Mitigation: —/)]);
       }
+      // A cut cell that is quoted keeps its opening quote, also when the change is far in.
+      const quoted = (end: string) => `Risk 30 / ${"x".repeat(400)}${end}`;
+      await setRisks([risk({ risk: quoted("OLD END") })]);
+      const cut = diffLines((await propose([item({ field: "risks", value: [risk({ risk: quoted("NEW END") })] })])).text);
+      expect(cut).toEqual([expect.stringMatching(/^ {4}− Risk: …"x+OLD END" \[cut, characters \d+–417 of 417\] \/ Mitigation: —/), expect.stringMatching(/^ {4}\+ Risk: …"x+NEW END" \[cut, characters \d+–417 of 417\] \/ Mitigation: —/)]);
+      // A cell that becomes quoted still shows what changed in it, also when another row went before it.
+      const plain = risk({ risk: `Risk 30 ${"x".repeat(400)}` });
+      for (const before of [[plain], [risk({ risk: "Gone" }), plain]]) {
+        await setRisks(before);
+        const lines = diffLines((await propose([item({ field: "risks", value: [{ ...plain, risk: `${plain.risk} / Owner: Kim` }] })])).text);
+        expect(lines.slice(-2)).toEqual([expect.stringMatching(/^ {4}− Risk: …x+ \[cut, characters 109–408 of 408\] \/ Mitigation: —/), expect.stringMatching(/^ {4}\+ Risk: …"x+ \/ Owner: Kim" \[cut, characters 122–421 of 421\] \/ Mitigation: —/)]);
+      }
       await setRisks(all);
       const every = await propose([item({ field: "risks", value: all.map((_, i) => long(i + 1, "Kim Lead")) })]);
       expect(every.text).toMatch(/\[diff cut at 4000 of \d+ characters; the card shows it all\]/);
