@@ -4,7 +4,7 @@ import type { ImportSnapshot } from "./charter-import-plan";
 // An in-memory stand-in for the few tables the draft writes. Test fixtures only: neutral codes, not business data.
 type Row = Record<string, unknown>;
 const db = vi.hoisted(() => {
-  const state = { settings: new Map<string, string>(), drafts: new Map<string, Row>(), releases: new Map<string, Row>(), changes: [] as Row[], audit: [] as Row[], failNextWith: null as unknown };
+  const state = { settings: new Map<string, string>(), drafts: new Map<string, Row>(), releases: new Map<string, Row>(), changes: [] as Row[], audit: [] as Row[], failNextWith: null as unknown, failTimes: 0 };
   const pick = (row: Row | undefined, select?: Record<string, boolean>) => (row && select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k] ?? null])) : (row ?? null));
   const matches = (row: Row, where: Record<string, unknown>) =>
     Object.entries(where).every(([k, v]) => (v && typeof v === "object" && "in" in v ? (v.in as unknown[]).includes(row[k]) : (row[k] ?? null) === v));
@@ -21,6 +21,7 @@ const db = vi.hoisted(() => {
     },
     planRelease: { findUnique: async ({ where, select }: { where: { id: string }; select?: Record<string, boolean> }) => pick(state.releases.get(where.id), select) },
     planChange: {
+      findUnique: async ({ where, select }: { where: { id: string }; select?: Record<string, boolean> }) => pick(state.changes.find((c) => c.id === where.id), select),
       findMany: async ({ where, take, select }: { where: Row; take: number; select?: Record<string, boolean> }) =>
         state.changes
           .filter((c) => matches(c, where))
@@ -30,7 +31,7 @@ const db = vi.hoisted(() => {
       createMany: async ({ data }: { data: Row[] }) => {
         for (const d of data) {
           if (state.changes.some((c) => c.draftId === d.draftId && c.seq === d.seq)) throw new Error("unique draftId, seq");
-          state.changes.push({ before: null, after: null, undoneAt: null, releaseId: null, ...structuredClone(d) });
+          state.changes.push({ before: null, after: null, undoneAt: null, releaseId: null, createdAt: new Date(), ...structuredClone(d) });
         }
         return { count: data.length };
       },
@@ -46,7 +47,7 @@ const db = vi.hoisted(() => {
   const $transaction = async (work: (t: typeof tx) => Promise<unknown>) => {
     if (state.failNextWith) {
       const e = state.failNextWith;
-      state.failNextWith = null;
+      if (--state.failTimes <= 0) state.failNextWith = null;
       throw e;
     }
     const saved = { drafts: structuredClone([...state.drafts]), changes: structuredClone(state.changes), audit: structuredClone(state.audit) };
@@ -93,6 +94,7 @@ beforeEach(() => {
   db.state.changes = [];
   db.state.audit = [];
   db.state.failNextWith = null;
+  db.state.failTimes = 0;
 });
 
 describe("loadDraft", () => {
@@ -138,7 +140,7 @@ describe("addDraftChanges", () => {
   it("refuses a stale edit with 409 and the draft's value, and writes nothing", async () => {
     await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" });
     const r = await addDraftChanges(admin, "d1", [name("TEST-SI-002", "Alpha two", "A2"), name("TEST-SI-001", "Alpha one", "Mine")], { source: "MANUAL" });
-    expect(r).toMatchObject({ ok: false, status: 409, conflict: { index: 1, current: "A1" } });
+    expect(r).toMatchObject({ ok: false, status: 409, conflict: { index: 1, current: "A1", setBy: { changeId: db.state.changes[0].id, by: "Ada Admin" } } });
     expect(db.state.changes).toHaveLength(1);
     expect(db.state.audit).toHaveLength(1);
     expect(db.state.drafts.get("d1")).toMatchObject({ nextSeq: 2 });
@@ -171,9 +173,18 @@ describe("addDraftChanges", () => {
     expect(await addDraftChanges(admin, "nope", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" })).toMatchObject({ ok: false, status: 404 });
   });
 
-  it("retries a serialization conflict and rethrows other errors", async () => {
+  it("names no author when the stale value is the base version's", async () => {
+    const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Not this", "A1")], { source: "MANUAL" });
+    expect(r).toMatchObject({ ok: false, status: 409, conflict: { current: "Alpha one", setBy: null } });
+  });
+
+  it("retries a write conflict, answers busy when it keeps failing, and rethrows other errors", async () => {
     db.state.failNextWith = Object.assign(new Error("write conflict"), { code: "P2034" });
+    db.state.failTimes = 2;
     expect((await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" })).ok).toBe(true);
+    db.state.failNextWith = Object.assign(new Error("write conflict"), { code: "P2034" });
+    db.state.failTimes = 3;
+    expect(await addDraftChanges(admin, "d1", [name("TEST-SI-002", "Alpha two", "A2")], { source: "MANUAL" })).toEqual({ ok: false, status: 409, error: "The draft is busy; try again." });
     db.state.failNextWith = new Error("database down");
     await expect(addDraftChanges(admin, "d1", [name("TEST-SI-002", "Alpha two", "A2")], { source: "MANUAL" })).rejects.toThrow("database down");
   });
@@ -213,12 +224,14 @@ describe("undo, step back and redo", () => {
     await addDraftChanges(admin, "d1", [name("TEST-SI-001", "A1", "A3")], { source: "MANUAL" });
     expect(await stepBackDraft(admin, "d1", 1)).toMatchObject({ ok: true, to: 1 });
     expect(active().map((c) => c.seq)).toEqual([1]);
+    const revision = db.state.drafts.get("d1")!.revision;
     expect(await stepBackDraft(admin, "d1", 1)).toMatchObject({ ok: true, ids: [] });
+    expect(db.state.drafts.get("d1")!.revision).toBe(revision);
     expect(await stepBackDraft(admin, "d1", -1)).toMatchObject({ ok: false, status: 400 });
   });
 
   it("redoes an undone batch at the end with its sources, and refuses when the field moved on", async () => {
-    const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1"), name("TEST-SI-002", "Alpha two", "A2")], { source: "DECK", deck: { extractionId: "x1", itemKey: "slide-3", slide: 3 }, aiInferred: true });
+    const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1"), name("TEST-SI-002", "Alpha two", "A2")], { source: "DECK", deck: { extractionId: "x1", itemKey: "slide-3", slide: 3 }, aiInferred: true, restoredFromReleaseId: "r1", assistantMessageId: "m1", note: "Slide 3 says so." });
     const ids = r.ok ? r.ids : [];
     await undoDraftChanges(admin, "d1", [ids[0]]);
     const redo = await redoDraftChange(admin, "d1", ids[0]);
@@ -228,10 +241,11 @@ describe("undo, step back and redo", () => {
       [3, "TEST-SI-001", "A1", "DECK"],
       [4, "TEST-SI-002", "A2", "DECK"],
     ]);
-    expect(copies.map((c) => [c.deckExtractionId, c.deckItemKey, c.deckSlide, c.aiInferred])).toEqual([
-      ["x1", "slide-3", 3, true],
-      ["x1", "slide-3", 3, true],
+    expect(copies.map((c) => [c.deckExtractionId, c.deckItemKey, c.deckSlide, c.aiInferred, c.restoredFromReleaseId, c.assistantMessageId])).toEqual([
+      ["x1", "slide-3", 3, true, "r1", "m1"],
+      ["x1", "slide-3", 3, true, "r1", "m1"],
     ]);
+    expect(copies[0].note).toMatch(/^Slide 3 says so\. \(Redo of batch .+\.\)$/);
     expect(copies[0].batchId).toBe(copies[1].batchId);
     expect(copies[0].batchId).not.toBe(db.state.changes[0].batchId);
 

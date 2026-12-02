@@ -5,24 +5,29 @@ import {
   CHANGE_SOURCES,
   applyChange,
   checkStale,
+  openChanges,
   planRedo,
   planStepBack,
   planUndo,
   replay,
+  slotOf,
   validateChange,
   type ChangeInput,
   type ChangeSource,
   type DraftChange,
   type Entity,
   type Problem,
+  type Target,
 } from "@/lib/plan-draft";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
 // The plan draft's database side (design approved 2026-12-02, phase P2): load
-// a draft, add changes, undo, step back and redo, each in one serializable
-// transaction that first takes the draft's write lock (its revision), so
-// changes get their order one writer at a time. Every write is audited inside
+// a draft, add changes, undo, step back and redo, each in one transaction that
+// takes the draft's write lock (updating its revision row) before it reads the
+// draft, so writers queue on that row and each one sees every change committed
+// before it. Read committed is enough for that and doesn't fail writers that
+// merely waited (serializable did, under load). Every write is audited inside
 // the same transaction. The rules themselves are in plan-draft.ts.
 //
 // Dark in P2: nothing in the app calls this yet, writes need the
@@ -32,7 +37,7 @@ import type { Actor } from "@/lib/review-edits";
 
 export type Tx = Prisma.TransactionClient;
 /** Why a write was refused: which change in the call was stale (and the draft's value now), or what an undo would also take. */
-export type Conflict = { index?: number; current?: unknown; cascade?: string[] };
+export type Conflict = { index?: number; current?: unknown; setBy?: { changeId: string; by: string | null; at: Date } | null; cascade?: string[] };
 export type DraftResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status: number; conflict?: Conflict };
 
 /** Setting that switches draft writes on ("on"); anything else, or none, keeps them off. */
@@ -123,10 +128,14 @@ export async function loadDraft(db: Tx, draftId: string): Promise<LoadedDraft | 
   return { draft: { ...draft, baseReleaseId: draft.baseReleaseId }, base, changes, state, problems };
 }
 
-/** Takes the draft's write lock (bumps its revision) and returns the next free seq. */
+/** Takes the draft's write lock (bumps its revision) and returns the next free seq. 404 when there is no such draft. */
 async function lock(tx: Tx, draftId: string): Promise<{ revision: number; nextSeq: number }> {
-  const row = await tx.planDraft.update({ where: { id: draftId }, data: { revision: { increment: 1 } }, select: { revision: true, nextSeq: true } });
-  return row;
+  try {
+    return await tx.planDraft.update({ where: { id: draftId }, data: { revision: { increment: 1 } }, select: { revision: true, nextSeq: true } });
+  } catch (e) {
+    if ((e as { code?: string }).code === "P2025") throw new DraftRefused("Not found.", 404);
+    throw e;
+  }
 }
 
 async function guard(db: Tx, actor: Actor): Promise<void> {
@@ -136,8 +145,6 @@ async function guard(db: Tx, actor: Actor): Promise<void> {
 
 async function locked(tx: Tx, actor: Actor, draftId: string) {
   await guard(tx, actor);
-  const exists = await tx.planDraft.findUnique({ where: { id: draftId }, select: { id: true } });
-  if (!exists) throw new DraftRefused("Not found.", 404);
   const { nextSeq } = await lock(tx, draftId);
   const loaded = await loadDraft(tx, draftId);
   if (!loaded) throw new DraftRefused("Not found.", 404);
@@ -145,6 +152,15 @@ async function locked(tx: Tx, actor: Actor, draftId: string) {
 }
 
 const newId = () => crypto.randomUUID();
+
+/** Who made the newest active, unpublished change to this target's slot, for a stale-edit refusal. Null when the value is the base version's. */
+async function lastSetBy(tx: Tx, changes: readonly DraftChange[], t: Target) {
+  const slot = slotOf(t);
+  const last = openChanges(changes).filter((c) => slotOf(c) === slot).at(-1);
+  if (!last) return null;
+  const row = await tx.planChange.findUnique({ where: { id: last.id }, select: { createdBy: true, createdAt: true } });
+  return row ? { changeId: last.id, by: row.createdBy, at: row.createdAt } : null;
+}
 
 /** One change to add, with the value the person's screen showed (`expectedBefore`). */
 export type NewChange = ChangeInput & { expectedBefore: unknown };
@@ -175,7 +191,7 @@ export async function addChangesIn(tx: Tx, actor: Actor, draftId: string, input:
     const invalid = validateChange(c);
     if (invalid) throw new DraftRefused(invalid, 400, { index });
     const stale = checkStale(trial, c, c.expectedBefore);
-    if (!stale.ok) throw new DraftRefused("Someone changed this in the draft since you loaded it.", 409, { index, current: stale.current });
+    if (!stale.ok) throw new DraftRefused("Someone changed this in the draft since you loaded it.", 409, { index, current: stale.current, setBy: await lastSetBy(tx, loaded.changes, c) });
     const problem = applyChange(trial, { ...c, before: c.expectedBefore });
     if (problem) throw new DraftRefused(problem, 409, { index });
   }
@@ -244,6 +260,13 @@ export async function undoChangesIn(tx: Tx, actor: Actor, draftId: string, ids: 
 /** Undoes every unpublished change after `seq` (stepping back further past a batch that straddles it). */
 export async function stepBackIn(tx: Tx, actor: Actor, draftId: string, seq: number) {
   if (!Number.isInteger(seq) || seq < 0) throw new DraftRefused("Choose a point in the list.", 400);
+  // Nothing after that point: answer without taking the lock, so the revision
+  // (which other screens watch for new changes) doesn't move.
+  await guard(tx, actor);
+  const peek = await loadDraft(tx, draftId);
+  if (!peek) throw new DraftRefused("Not found.", 404);
+  const nothing = planStepBack(peek.changes, seq);
+  if (nothing.ids.length === 0) return { ids: [], to: nothing.to, undoBatchId: null };
   const loaded = await locked(tx, actor, draftId);
   const plan = planStepBack(loaded.changes, seq);
   if (plan.ids.length === 0) return { ids: [], to: plan.to, undoBatchId: null };
@@ -268,47 +291,56 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
     (
       await tx.planChange.findMany({
         where: { draftId, id: { in: members.map((m) => m.id) } },
-        select: { id: true, deckExtractionId: true, deckItemKey: true, deckSlide: true, restoredFromReleaseId: true, aiInferred: true, assistantMessageId: true },
+        select: { id: true, deckExtractionId: true, deckItemKey: true, deckSlide: true, restoredFromReleaseId: true, aiInferred: true, assistantMessageId: true, note: true },
       })
-    ).map(({ id: rowId, ...rest }) => [rowId, rest]),
+    ).map(({ id: rowId, ...rest }) => [rowId, rest] as const),
   );
+  const redoOf = `Redo of ${original.batchId ? `batch ${original.batchId}` : `change ${original.id}`}.`;
   const batchId = plan.batch ? newId() : null;
   const ids = plan.changes.map(() => newId());
   await tx.planChange.createMany({
-    data: plan.changes.map((c, i) => ({
-      ...(members[i] ? provenance.get(members[i].id) : undefined),
-      id: ids[i],
-      draftId,
-      seq: loaded.nextSeq + i,
-      batchId,
-      entity: c.entity,
-      targetKey: c.key,
-      field: c.field,
-      before: json(c.before),
-      after: json(c.after),
-      source: members[i]?.source ?? original.source,
-      note: `Redo of ${original.batchId ? `batch ${original.batchId}` : `change ${original.id}`}.`,
-      createdById: actor.id,
-      createdBy: actor.name,
-    })),
+    data: plan.changes.map((c, i) => {
+      const from = members[i] ? provenance.get(members[i].id) : undefined;
+      return {
+        ...from,
+        id: ids[i],
+        draftId,
+        seq: loaded.nextSeq + i,
+        batchId,
+        entity: c.entity,
+        targetKey: c.key,
+        field: c.field,
+        before: json(c.before),
+        after: json(c.after),
+        source: members[i]?.source ?? original.source,
+        // The member's own note (a deck quote, say) stays; the redo link follows it.
+        note: from?.note ? `${from.note} (${redoOf})` : redoOf,
+        createdById: actor.id,
+        createdBy: actor.name,
+      };
+    }),
   });
   await tx.planDraft.update({ where: { id: draftId }, data: { nextSeq: { increment: ids.length } } });
   await tx.auditLog.create({ data: { userId: actor.id, action: "CREATE", entity: "PlanChange", entityId: batchId ?? ids[0], after: { draftId, redoOf: original.batchId ?? original.id, ids, batchId } } });
   return { ids, batchId };
 }
 
-// --- Entry points: one serializable transaction each, refusals as results ---------------
+// --- Entry points: one transaction each, refusals as results ---------------------------
+
+const ATTEMPTS = 3;
+const BUSY = "The draft is busy; try again.";
 
 async function run<T extends object>(work: (tx: Tx) => Promise<T>): Promise<DraftResult<T>> {
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     try {
-      const value = await prisma.$transaction(work, { isolationLevel: "Serializable", timeout: 30_000 });
+      const value = await prisma.$transaction(work, { isolationLevel: "ReadCommitted", timeout: 30_000 });
       return { ok: true, ...value };
     } catch (e) {
       if (e instanceof DraftRefused) return { ok: false, error: e.message, status: e.status, ...(e.conflict ? { conflict: e.conflict } : {}) };
-      // A write conflict with another writer of the same draft: try again on the new state.
-      if ((e as { code?: string }).code === "P2034" && attempt < 2) continue;
-      throw e;
+      // A write conflict or deadlock (rare: writers queue on the draft's row): try again on the new state, then give up politely.
+      if ((e as { code?: string }).code !== "P2034") throw e;
+      if (attempt >= ATTEMPTS) return { ok: false, error: BUSY, status: 409 };
+      await new Promise((resolve) => setTimeout(resolve, 25 * attempt + Math.floor(Math.random() * 25)));
     }
   }
 }

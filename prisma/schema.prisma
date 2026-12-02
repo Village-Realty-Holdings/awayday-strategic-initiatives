@@ -476,17 +476,20 @@ model PlanVersion {
 // Values are plain text or structured rows, never HTML.
 
 model PlanDraft {
-  id            String       @id @default(cuid())
-  planVersionId String       @unique
-  planVersion   PlanVersion  @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  id              String             @id @default(cuid())
+  planVersionId   String             @unique
+  planVersion     PlanVersion        @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
   // The published version the draft builds on: the newest one.
-  baseReleaseId String?
+  baseReleaseId   String?
+  baseRelease     PlanRelease?       @relation("DraftBase", fields: [baseReleaseId], references: [id], onDelete: Restrict)
   // Bumped by every write; updating it is the draft's write lock.
-  revision      Int          @default(0)
-  nextSeq       Int          @default(1)
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
-  changes       PlanChange[]
+  revision        Int                @default(0)
+  nextSeq         Int                @default(1)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  changes         PlanChange[]
+  deckExtractions DeckExtraction[]
+  chatThreads     ReviewChatThread[]
 }
 
 // One change in the draft, in order. Never deleted: an undo marks it undone.
@@ -507,6 +510,7 @@ model PlanChange {
   deckItemKey           String?
   deckSlide             Int?
   restoredFromReleaseId String?
+  restoredFrom          PlanRelease? @relation("ChangeRestoredFrom", fields: [restoredFromReleaseId], references: [id], onDelete: Restrict)
   // Accepted from an AI-inferred deck proposal (the evidence is on the deck item).
   aiInferred            Boolean      @default(false)
   // The assistant message that staged it, for source ASSISTANT.
@@ -521,7 +525,7 @@ model PlanChange {
   undoBatchId           String?
   // The published version that made it live; null while only in the draft.
   releaseId             String?
-  release               PlanRelease? @relation(fields: [releaseId], references: [id], onDelete: Restrict)
+  release               PlanRelease? @relation("ChangeRelease", fields: [releaseId], references: [id], onDelete: Restrict)
 
   @@unique([draftId, seq])
   @@index([draftId, entity, targetKey, field])
@@ -547,7 +551,9 @@ model PlanRelease {
   publishedById         String?
   publishedBy           String?
   publishedAt           DateTime     @default(now())
-  changes               PlanChange[]
+  changes               PlanChange[] @relation("ChangeRelease")
+  restoredChanges       PlanChange[] @relation("ChangeRestoredFrom")
+  baseOf                PlanDraft[]  @relation("DraftBase")
 
   @@unique([planVersionId, number])
 }
@@ -1081,6 +1087,7 @@ model DeckExtraction {
   importRunId String?
   // The plan draft its proposals go into (status IN_DRAFT).
   draftId     String?
+  draft       PlanDraft?           @relation(fields: [draftId], references: [id], onDelete: Restrict)
   // The last AI fill run: when, by whom, and its counts, model and tokens.
   aiRunAt     DateTime?
   aiRunBy     String?
@@ -1461,6 +1468,7 @@ model ReviewChatThread {
   period      ReviewPeriod?            @relation(fields: [periodId], references: [id], onDelete: Cascade)
   // Exactly one of periodId / draftId is set (check constraint ReviewChatThread_one_context in the migration).
   draftId     String?
+  draft       PlanDraft?               @relation(fields: [draftId], references: [id], onDelete: Restrict)
   userId      String
   user        User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt   DateTime                 @default(now())

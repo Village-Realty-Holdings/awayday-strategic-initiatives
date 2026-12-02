@@ -149,3 +149,15 @@ ALTER TABLE "PlanRelease" ADD CONSTRAINT "PlanRelease_planVersionId_fkey" FOREIG
 -- AddForeignKey
 ALTER TABLE "ReviewChatStagedChange" ADD CONSTRAINT "ReviewChatStagedChange_threadId_fkey" FOREIGN KEY ("threadId") REFERENCES "ReviewChatThread"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+
+-- AddForeignKey (soft references made real while the columns are empty)
+ALTER TABLE "PlanDraft" ADD CONSTRAINT "PlanDraft_baseReleaseId_fkey" FOREIGN KEY ("baseReleaseId") REFERENCES "PlanRelease"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PlanChange" ADD CONSTRAINT "PlanChange_restoredFromReleaseId_fkey" FOREIGN KEY ("restoredFromReleaseId") REFERENCES "PlanRelease"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DeckExtraction" ADD CONSTRAINT "DeckExtraction_draftId_fkey" FOREIGN KEY ("draftId") REFERENCES "PlanDraft"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ReviewChatThread" ADD CONSTRAINT "ReviewChatThread_draftId_fkey" FOREIGN KEY ("draftId") REFERENCES "PlanDraft"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
