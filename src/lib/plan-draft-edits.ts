@@ -36,6 +36,16 @@ const read = async <T>(work: () => Promise<Resolved<T>>): Promise<Resolved<T>> =
 export const savedToDraft = (planCode: string) => `Saved to the ${planCode} draft. Live after an admin publishes.`;
 export const DRAFT_SWITCHED = "The plan draft was switched on or off since you opened this form. Reload it and try again.";
 
+/** Why a save that names values from the other side is refused, for a caller with no form (MCP): what to read and send instead. */
+export async function wrongSide(initiativeId: string, target: "live" | "draft"): Promise<string> {
+  if (target === "draft") return "This initiative is edited in the plan draft now, so values read live don't apply. Read it with get_plan_draft and send the edit again; nothing was saved.";
+  const again = "Read it with get_initiative and send the edit again without expected; nothing was saved.";
+  const draft = await activeDraft(db);
+  if (!draft) return `The plan draft is off, so this edit would go live and the draft values in expected don't apply. ${again}`;
+  const row = await db.initiative.findUnique({ where: { id: initiativeId }, select: { code: true } });
+  return `${row?.code ?? "This initiative"} isn't in the ${draft.plan.code} draft, so this edit would go live and the draft values in expected don't apply. ${again}`;
+}
+
 export function siTarget(initiativeId: string): Promise<Resolved<SiTarget>> {
   return read(async () => {
     const draft = await activeDraft(db);
@@ -62,8 +72,9 @@ export function areaTarget(areaId: string): Promise<Resolved<AreaTarget>> {
 
 /** May this person change this SI's charter in the draft? For showing the form; the save checks again under the lock. */
 export async function mayEditCharter(actor: Actor, target: SiTarget): Promise<boolean> {
-  return mayChange(await loadDraftAccess(db, actor, target.plan.id), { entity: "INITIATIVE", key: target.code, field: "name" });
+  return mayChange(await loadDraftAccess(db, actor, target.plan.id), charterOf(target));
 }
+const charterOf = (t: SiTarget): Target => ({ entity: "INITIATIVE", key: t.code, field: "name" });
 
 /** The charter tables that hold other rows live than in the draft (edited on the SI's page since, or changed in the draft). */
 export async function tablesUnlikeLive(initiativeId: string, si: SnapshotSi): Promise<Table[]> {
@@ -142,11 +153,16 @@ export async function saveAreaForm(actor: Actor, target: AreaTarget, post: { sho
 
 const openWhere = (draftId: string) => ({ draftId, undoneAt: null, releaseId: null });
 
-/** The unpublished changes to one SI, for its page's notice. Null when its edits go live. */
-export async function siDraftNotice(initiativeId: string): Promise<{ planCode: string; code: string; count: number; target: SiTarget } | null> {
+/**
+ * The unpublished changes to one SI, for its page's notice, as this person's own
+ * row allows: `sees` the draft (app access), `edits` this charter in it. Null when its edits go live.
+ */
+export async function siDraftNotice(initiativeId: string, actor: Actor): Promise<{ planCode: string; code: string; count: number; sees: boolean; edits: boolean } | null> {
   const t = await siTarget(initiativeId);
   if (t.kind !== "draft") return null;
-  return { planCode: t.plan.code, code: t.code, target: t, count: await prisma.planChange.count({ where: { ...openWhere(t.draftId), entity: "INITIATIVE", targetKey: t.code } }) };
+  const access = await loadDraftAccess(db, actor, t.plan.id);
+  if (!access.app) return { planCode: t.plan.code, code: t.code, count: 0, sees: false, edits: false };
+  return { planCode: t.plan.code, code: t.code, count: await prisma.planChange.count({ where: { ...openWhere(t.draftId), entity: "INITIATIVE", targetKey: t.code } }), sees: true, edits: mayChange(access, charterOf(t)) };
 }
 
 export type ReviewDraft = { planId: string; planCode: string; openChanges: number; areas: Record<string, { name: string | null; goal: string | null; owner: string | null }>; max: { name: number; goal: number; owner: number } };

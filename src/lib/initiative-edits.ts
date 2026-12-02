@@ -7,7 +7,7 @@ import { canEdit } from "@/lib/roles";
 import { effortToLift, quadrantFor, valueFromDollars } from "@/lib/initiatives";
 import { initiativeOwnerMatches } from "@/lib/review-model";
 import { derivedPct, MEASURE_KINDS, MEASURE_UNITS, parseMeasureValue } from "@/lib/measures";
-import { DRAFT_SWITCHED, saveCharterFields, siTarget } from "@/lib/plan-draft-edits";
+import { saveCharterFields, siTarget, wrongSide } from "@/lib/plan-draft-edits";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -90,14 +90,14 @@ export async function updateInitiativeCharter(actor: Actor, initiativeId: string
   if (target.kind === "error") return { ok: false, error: target.error };
   if (target.kind === "draft") {
     // A caller with live values (expectedUpdatedAt) worked from a live form: they aren't the draft's.
-    if (expectedUpdatedAt) return { ok: false, error: DRAFT_SWITCHED, reason: "conflict" };
+    if (expectedUpdatedAt) return { ok: false, error: await wrongSide(initiativeId, "draft"), reason: "conflict" };
     const saved = await saveCharterFields(actor, target, fields, expected);
     if (!saved.ok) return { ok: false, error: saved.error };
     revalidateInitiatives();
     return { ok: true, id: initiativeId, draft: { planCode: target.plan.code, added: saved.added } };
   }
   // `expected` names draft values: they guard nothing live.
-  if (expected) return { ok: false, error: DRAFT_SWITCHED, reason: "conflict" };
+  if (expected) return { ok: false, error: await wrongSide(initiativeId, "live"), reason: "conflict" };
   const before = await prisma.initiative.findUnique({ where: { id: initiativeId } });
   if (!before) return NO_INITIATIVE;
   if (expectedUpdatedAt && before.updatedAt.toISOString() !== expectedUpdatedAt) return { ok: false, error: CONFLICT_ERROR, reason: "conflict" };

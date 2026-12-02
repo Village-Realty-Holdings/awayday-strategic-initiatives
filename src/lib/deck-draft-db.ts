@@ -2,7 +2,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import { deckLabels, NEW_SI, type DeckContent, type DeckMapping, type StoredPlan } from "@/lib/deck-charters";
 import { isAiKey, isProposal, isWaiting, itemToken, namesRetirement, PROPOSES, proposalState, quoteNote, retireChange, retiringCode, sameProposal, storedFromState, type Proposal } from "@/lib/deck-draft";
 import { DECK_SELECT, deckChanges, readDeckInDraft, refreshInDraft, type DeckInDraft, type DeckRow } from "@/lib/deck-draft-plan";
-import { activeDraft, addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, mayWriteDraft, run, undoChangesIn, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
+import { activeDraft, addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, run, undoChangesIn, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
+import { loadDraftAccess } from "@/lib/plan-draft-access";
 import { getAiFeatures } from "@/lib/ai-features";
 import { prisma } from "@/lib/prisma";
 import type { Actor } from "@/lib/review-edits";
@@ -41,9 +42,10 @@ export async function draftStoredPlan(db: Tx, draft: { draftId: string; plan: { 
 export async function withDeck<T extends object>(actor: Actor, id: unknown, work: (tx: Tx, deck: DeckRow, draftId: string, aiOn: boolean) => Promise<T>): Promise<DraftResult<T>> {
   const aiOn = (await getAiFeatures()).available;
   return run(async (tx) => {
-    if (!mayWriteDraft(actor)) throw new DraftRefused(FORBIDDEN, 403);
-    if (typeof id !== "string" || !id) throw new DraftRefused("Not found.", 404);
     const draft = await deckDraft(tx);
+    // From the person's own row, in this transaction: a session's role may be out of date.
+    if (!(await loadDraftAccess(tx, actor, draft?.plan.id ?? "")).admin) throw new DraftRefused(FORBIDDEN, 403);
+    if (typeof id !== "string" || !id) throw new DraftRefused("Not found.", 404);
     if (!draft) throw new DraftRefused("The plan draft is switched off.", 403);
     await lock(tx, draft.draftId);
     // The deck's row is locked too, while it is open: a discard (which doesn't
@@ -110,11 +112,9 @@ export async function acceptDeckItems(actor: Actor, input: { id: unknown; keys: 
   const chosen = readChosen(input.keys, input.tokens);
   const keys = [...chosen.keys()];
   const ai = keys.some(isAiKey);
-  if (ai && mayWriteDraft(actor)) {
-    const features = await getAiFeatures();
-    if (!features.available) return { ok: false, error: features.reason ?? "AI features are unavailable.", status: 409 };
-  }
+  const aiFeatures = ai ? await getAiFeatures() : null;
   return withDeck(actor, input.id, async (tx, deck, draftId, aiOn) => {
+    if (aiFeatures && !aiFeatures.available) throw new DraftRefused(aiFeatures.reason ?? "AI features are unavailable.", 409);
     if (keys.length === 0) throw new DraftRefused("Nothing chosen.", 400);
     if (keys.length > MAX_CHANGES_PER_CALL) throw new DraftRefused(`At most ${MAX_CHANGES_PER_CALL} proposals at once.`, 400);
     if (keys.length > 1 && keys.some((k) => retiringCode(k))) throw new DraftRefused("Retire one SI at a time, with its own reason.", 400);

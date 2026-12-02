@@ -1,5 +1,5 @@
 import { hasApp } from "@/lib/apps";
-import { DRAFT_SI_FIELDS, type Target } from "@/lib/plan-draft";
+import { DRAFT_SI_FIELDS, SI_ACTIONS, type Target } from "@/lib/plan-draft";
 import { TABLES } from "@/lib/charter-import-plan";
 import type { Tx } from "@/lib/plan-draft-load";
 import { canEdit } from "@/lib/roles";
@@ -61,3 +61,9 @@ export function mayUndo(a: DraftAccess, c: Target & { createdById: string | null
 
 /** False for someone who could write nothing at all in the draft. */
 export const writesAnything = (a: DraftAccess) => a.admin || (a.app && (a.editor || a.leads.size > 0));
+
+/** Who may use the assistant's draft tools, and add what it staged. Admins for now (scope B-2; B-3 opens it to everyone who writesAnything). */
+export const mayUseAssistant = (a: DraftAccess) => a.admin;
+
+/** May the assistant stage this for this person: what they may change themselves, and never adding, retiring or bringing back an SI (B-Q6). */
+export const mayStage = (a: DraftAccess, t: Target) => !(SI_ACTIONS as readonly string[]).includes(t.field) && mayChange(a, t);

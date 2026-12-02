@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { TABLES, type ImportSnapshot } from "@/lib/charter-import-plan";
 import { FIELD_LABEL } from "@/lib/deck-charters";
 import { mayChange, mayUndo, type DraftAccess } from "@/lib/plan-draft-access";
-import { planStepBack, planUndo, openChanges, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
+import { planStepBack, planUndo, openChanges, retiredByUndo, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
 import { loadDraft, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
 // ---------------------------------------------------------------------------
@@ -156,7 +156,7 @@ export function rowActions(a: DraftAccess, { state, base, changes }: Pick<Loaded
     const ids = plan.ok ? plan.ids : plan.reason === "blocked" ? plan.cascade : [];
     const back = planStepBack(changes, c.seq).ids;
     const undo = plan.ok ? "free" : ids.length > MAX_CHANGES_PER_CALL ? "too-many" : "cascade";
-    return { ...NO_ACTIONS, undo: mine(ids) ? undo : null, undoCount: ids.length, stepBack: mine(back) ? back.length : 0 };
+    return { ...NO_ACTIONS, undo: mine(ids) && retiredByUndo({ base, state, changes }, ids) === null ? undo : null, undoCount: ids.length, stepBack: mine(back) ? back.length : 0 };
   };
 }
 

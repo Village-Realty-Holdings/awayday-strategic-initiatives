@@ -85,8 +85,12 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
   let n = 0;
   const si = (k: number) => `${code}-SI-00${k}`;
   /** A fresh person each time, so one test's calls never count in another's rate limit. */
-  const person = (role = "admin") => ({ id: `${code}-u${++n}`, name: "Ada Admin", role });
-  const admin = person();
+  const person = async (role = "admin") => {
+    const p = { id: `${code}-u${++n}`, name: "Ada Admin", role };
+    await db.user.create({ data: { ...p, email: `${p.id}@example.test` } });
+    return p;
+  };
+  const admin = { id: `${code}-u0`, name: "Ada Admin", role: "admin" };
   const says = (fills: object[]) => mocks.create.mockResolvedValueOnce({ model: "claude-sonnet-5-5", usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: "text", text: JSON.stringify({ fills }) }] });
   const newDeck = async (slides: Slide[], mapping: object, over: object = {}) => {
     mocks.slides = [divider(1), ...slides];
@@ -170,7 +174,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
   it("stores what Claude can quote as AI items, counted, audited and recorded, and changes nothing else", async () => {
     const id = await newDeck([slide(4, "Widget coaching", { extra: "Today we make 12 widgets a week." })], { 4: si(1) });
     const before = { parsed: [...(await items(id)).values()].map((i) => ({ ...i, id: "", order: 0 })), live: await live(), changes: await changes() };
-    const me = person();
+    const me = await person();
     says([{ slide: 4, field: "baseline", value: "12 widgets a week", quote: "Today we make 12 widgets a week." }]);
     expect(await fill.fillDeckGaps(me, id)).toEqual({ ok: true, calls: 1, items: 1, dropped: 0, stopped: null });
 
@@ -197,7 +201,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
   it("sends only the gap slides' text, as escaped data, with the house model and no retry", async () => {
     const id = await newDeck([slide(4, "Widget coaching", { extra: "A & B." }), slide(5, "Gadget program", { baseline: "3" })], { 4: si(1), 5: si(2) });
     says([]);
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: true, items: 0, dropped: 0 });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: true, items: 0, dropped: 0 });
     const [params, options] = mocks.create.mock.calls[0];
     expect(params.model).toBe("claude-sonnet-5-5");
     expect(params.messages[0].content).toContain('<slide n="4">');
@@ -239,31 +243,34 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
 
   it("never asks about a slide where a value was dropped as markup", async () => {
     const id = await newDeck([slide(4, "Widget coaching", { lead: "<script>x</script>" })], { 4: si(1) });
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/no blank charter fields/) });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/no blank charter fields/) });
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it("is refused for anyone but an admin, with AI off or no key, with the draft off, and without the deck's own file", async () => {
     const id = await newDeck([slide(4, "Widget coaching")], { 4: si(1) });
-    for (const role of ["editor", "user"]) expect(await fill.fillDeckGaps(person(role), id)).toMatchObject({ ok: false, status: 403 });
+    for (const role of ["editor", "user"]) expect(await fill.fillDeckGaps(await person(role), id)).toMatchObject({ ok: false, status: 403 });
+    // A session that still says admin, for a person who isn't one any more.
+    expect(await fill.fillDeckGaps({ ...(await person("editor")), role: "admin" }, id)).toMatchObject({ ok: false, status: 403 });
+    expect(mocks.create).not.toHaveBeenCalled();
     await aiSwitch("off");
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/AI features are turned off/) });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/AI features are turned off/) });
     await aiSwitch("on");
     vi.stubEnv("ANTHROPIC_API_KEY", "");
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/not set up/) });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/not set up/) });
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key-never-sent");
     mocks.planDraft = "off";
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, status: 409 });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, status: 409 });
     mocks.planDraft = "on";
     mocks.file = new Uint8Array([9]);
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/can't be read/) });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/can't be read/) });
     mocks.file = null;
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/can't be read/) });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/can't be read/) });
     await db.deckExtraction.update({ where: { id }, data: { storageKey: null } });
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/SharePoint/) });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/SharePoint/) });
     await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/closed/) });
-    expect(await fill.fillDeckGaps(person(), "nope")).toMatchObject({ ok: false, status: 404 });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, error: expect.stringMatching(/closed/) });
+    expect(await fill.fillDeckGaps(await person(), "nope")).toMatchObject({ ok: false, status: 404 });
     expect(mocks.create).not.toHaveBeenCalled();
     expect(await audits(id)).toEqual([]);
   });
@@ -271,7 +278,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
   it("counts one per call against the shared limit: refused with the minutes left, or stopped part way with what it found", async () => {
     const many = Array.from({ length: 12 }, (_, i) => slide(10 + i, `Charter ${i}`, { extra: "We make 12 widgets." }));
     const id = await newDeck([slide(4, "Widget coaching", { extra: "We make 12 widgets." }), ...many], { 4: si(1), ...Object.fromEntries(many.map((s) => [s.number, "new"])) });
-    const me = person();
+    const me = await person();
     const window = (count: number) => ({ key: `rl:ai:${me.id}`, value: JSON.stringify({ count, resetAt: Date.now() + 25 * 60_000 }) });
     await db.setting.create({ data: window(40) });
     expect(await fill.fillDeckGaps(me, id)).toMatchObject({ ok: false, status: 429, error: expect.stringMatching(/Try again in 2[45] minutes/) });
@@ -291,7 +298,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
 
   it("stops with the budget's own message once the month's budget is spent, without calling the model", async () => {
     const id = await newDeck([slide(4, "Widget coaching")], { 4: si(1) });
-    const me = person();
+    const me = await person();
     await db.setting.upsert({ where: { key: "ai.monthly_budget_usd" }, create: { key: "ai.monthly_budget_usd", value: "0.000001" }, update: { value: "0.000001" } });
     await db.aiInvocation.create({ data: { module: "INITIATIVES", feature: "test", model: "m", latencyMs: 0, outcome: "OK", costUsd: "1", userId: me.id } });
     try {
@@ -313,7 +320,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
 
   it("stops at an answer that was cut off and says so, with what the calls before it found; one count per call", async () => {
     const id = await twoCalls();
-    const me = person();
+    const me = await person();
     says([widgets(4)]);
     mocks.create.mockResolvedValueOnce({ model: "m", usage: {}, stop_reason: "max_tokens", content: [{ type: "text", text: JSON.stringify({ fills: [widgets(19), widgets(20)] }).slice(0, -40) }] });
     expect(await fill.fillDeckGaps(me, id)).toEqual({ ok: true, calls: 2, items: 1, dropped: 0, stopped: "Claude's answer couldn't be read." });
@@ -323,7 +330,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
 
   it("stores and audits each call before the next one, so a request cancelled part way loses nothing it was billed for", async () => {
     const id = await twoCalls();
-    const me = person();
+    const me = await person();
     says([widgets(4), widgets(10)]);
     let midway: unknown = null;
     mocks.create.mockImplementationOnce(async () => {
@@ -339,7 +346,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
 
   it("audits a call whose result can't be stored, and keeps what the calls before it found", async () => {
     const id = await twoCalls();
-    const me = person();
+    const me = await person();
     says([widgets(4)]);
     mocks.create.mockImplementationOnce(async () => {
       mocks.refreshFails = new Error("connection lost");
@@ -353,7 +360,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     mocks.refreshFails = null;
     says([widgets(19)]);
     says([]);
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: true, items: 1 });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: true, items: 1 });
   });
 
   it("says what the calls before a refused store found is saved", async () => {
@@ -363,7 +370,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
       await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
       return { model: "claude-sonnet-5-5", usage: {}, content: [{ type: "text", text: JSON.stringify({ fills: [widgets(19)] }) }] };
     });
-    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, error: "This deck review is closed. The 1 AI value found before that is saved." });
+    expect(await fill.fillDeckGaps(await person(), id)).toMatchObject({ ok: false, error: "This deck review is closed. The 1 AI value found before that is saved." });
     expect((await ai(id)).map((i) => i.key)).toEqual([`ai:${si(1)}:baseline`]);
   });
 
@@ -371,7 +378,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     const id = await newDeck([slide(4, "Widget coaching")], { 4: si(1) });
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.create.mockRejectedValueOnce(new Error("secret internals"));
-    const r = await fill.fillDeckGaps(person(), id);
+    const r = await fill.fillDeckGaps(await person(), id);
     expect(r).toMatchObject({ ok: true, calls: 1, items: 0, stopped: expect.stringMatching(/could not be reached/) });
     expect(JSON.stringify(r)).not.toContain("secret");
     expect(await audits(id)).toHaveLength(1);
@@ -393,7 +400,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     const parsed = [...(await items(id)).values()].find((i) => i.status === "MISSING" || (i.origin !== "AI" && i.status === "DIFF"))!.key;
     expect(await deckDb.acceptDeckItems(admin, await seen([parsed, base], id))).toMatchObject({ ok: false, status: 400 });
     // The manual rules: only who may write the draft; only with AI on; only what their page showed.
-    for (const role of ["editor", "user"]) expect(await deckDb.acceptDeckItems(person(role), await seen([base], id))).toMatchObject({ ok: false, status: 403 });
+    for (const role of ["editor", "user"]) expect(await deckDb.acceptDeckItems(await person(role), await seen([base], id))).toMatchObject({ ok: false, status: 403 });
     await aiSwitch("off");
     expect(await deckDb.acceptDeckItems(admin, await seen([base], id))).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/turned off/) });
     await aiSwitch("on");
@@ -428,7 +435,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     const id = await newDeck([slide(4, "Widget coaching", { extra: "We make 15 widgets. We make 16 widgets." })], { 4: si(2) });
     says([{ slide: 4, field: "baseline", value: "15 widgets", quote: "We make 15 widgets." }]);
     says([{ slide: 4, field: "baseline", value: "16 widgets", quote: "We make 16 widgets." }]);
-    const runs = await Promise.all([fill.fillDeckGaps(person(), id), fill.fillDeckGaps(person(), id)]);
+    const runs = await Promise.all([fill.fillDeckGaps(await person(), id), fill.fillDeckGaps(await person(), id)]);
     expect(runs.map((r) => (r.ok ? r.items : r.error)).sort()).toEqual([0, 1]);
     expect(await ai(id)).toHaveLength(1);
 

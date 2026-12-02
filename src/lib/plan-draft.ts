@@ -35,7 +35,7 @@ export const DRAFT_KPI_FIELDS = KPI_FIELDS;
 export const SI_ACTIONS = ["create", "retire", "unretire"] as const;
 
 export type Entity = "INITIATIVE" | "AREA" | "KPI";
-/** Where a change came from. ASSISTANT is reserved for the Edit Mode assistant writing into the draft; nothing writes it yet. */
+/** Where a change came from. ASSISTANT: the review assistant staged it and a person added it (assistant-draft.ts). */
 export const CHANGE_SOURCES = ["DECK", "MANUAL", "RESTORE", "ASSISTANT"] as const;
 export type ChangeSource = (typeof CHANGE_SOURCES)[number];
 export type Target = { entity: Entity; key: string; field: string };
@@ -392,6 +392,22 @@ export function retiredEdit(state: ImportSnapshot, changes: readonly (Target & {
   const retires = new Map(sis.filter(isAction).map((c) => [c.key, c.field === "retire"]));
   const asPublished = (c: Target & { after?: unknown }) => base !== undefined && own(base.sis, c.key) !== undefined && sameValue(c.after, valueAt(base, c));
   return sis.find((c) => !isAction(c) && (retires.get(c.key) ?? !!own(state.sis, c.key)?.retiredAt) && !asPublished(c))?.key ?? null;
+}
+
+/**
+ * The code of an SI that undoing `ids` would leave retired with an edit not as
+ * last published, or null. Undoing an edit checks what its field goes back to;
+ * undoing a retirement's end checks every edit the SI still has.
+ */
+export function retiredByUndo({ base, state, changes }: { base: ImportSnapshot; state: ImportSnapshot; changes: readonly DraftChange[] }, ids: readonly string[]): string | null {
+  const undone = changes.filter((c) => ids.includes(c.id) && c.entity === "INITIATIVE");
+  // Only an SI retired now, or one whose return is undone, can end up so: the replay below is for those.
+  if (!undone.some((c) => c.field === "unretire" || own(state.sis, c.key)?.retiredAt)) return null;
+  const left = changes.filter((c) => !ids.includes(c.id));
+  const after = replay(base, left).state;
+  const back = new Set(undone.filter((c) => c.field === "unretire").map((c) => c.key));
+  const edits = [...undone, ...openChanges(left).filter((c) => back.has(c.key))].filter((c) => c.entity === "INITIATIVE" && !(SI_ACTIONS as readonly string[]).includes(c.field));
+  return retiredEdit(after, edits.map((c) => ({ entity: c.entity, key: c.key, field: c.field, after: valueAt(after, c) })), base);
 }
 
 export type RedoResult =

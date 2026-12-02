@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { TriangleAlert } from "@/components/icons";
 import { Alert } from "@/components/ui/alert";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { getAiFeatures } from "@/lib/ai-features";
 import { mayEditCharter, siTarget, tablesUnlikeLive } from "@/lib/plan-draft-edits";
 import { FORM_MAX, formatByWhen, formTables, shownCharter } from "@/lib/plan-draft-form";
-import { canEdit, requireEditor, requireSession } from "@/lib/session";
+import { requireEditor, requireSession } from "@/lib/session";
 import { InitiativeForm } from "@/components/initiative-form";
 import { updateInitiative } from "@/app/(app)/initiatives/actions";
 import { getCimKpiMap } from "@/lib/strategy-reference-data";
@@ -27,7 +27,9 @@ export default async function EditInitiativePage({
   const { user } = await requireSession();
   const target = await siTarget(id);
   const actor = { id: user.id, name: user.name, role: user.role };
-  if (target.kind !== "draft" || !(canEdit(user.role) || (await mayEditCharter(actor, target)))) await requireEditor();
+  // The draft's own check alone: a session's role shows no draft values without the person's own rights to them.
+  if (target.kind !== "draft") await requireEditor();
+  else if (!(await mayEditCharter(actor, target))) redirect("/");
   const { conflict, error } = await searchParams;
   const initiative = await prisma.initiative.findUnique({
     where: { id },

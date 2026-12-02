@@ -136,7 +136,12 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
   });
 
   it("refuses a non-admin, and refuses to apply or approve live while the draft is on", async () => {
-    const editor = { ...admin, role: "editor" };
+    const editor = { id: `${code}-editor`, name: "Eli Editor", role: "editor" };
+    await db.user.create({ data: { ...editor, email: `${editor.id}@example.test`, appAccess: ["initiatives"] } });
+    // The person's own row decides, not what the session says.
+    const demoted = { ...editor, role: "admin" };
+    expect(await deckDb.acceptDeckItems(demoted, { ...(await seen([`${si(1)}:quantTarget`])) })).toMatchObject({ ok: false, status: 403 });
+    expect(await deckDb.refreshDeckDraft(demoted, deckId)).toMatchObject({ ok: false, status: 403 });
     expect(await deckDb.acceptDeckItems(editor, { ...(await seen([`${si(1)}:quantTarget`])) })).toMatchObject({ ok: false, status: 403 });
     expect(await deckDb.rejectDeckItems(editor, { ...(await seen([`${si(1)}:quantTarget`])), decision: "REJECT" })).toMatchObject({ ok: false, status: 403 });
     expect(await deckDb.mapDeckSlide(editor, { id: deckId, slide: 6, code: si(3) })).toMatchObject({ ok: false, status: 403 });

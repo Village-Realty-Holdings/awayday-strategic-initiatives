@@ -20,7 +20,7 @@ import { streamTurn, type AiContext } from "@/lib/ai";
 // ---------------------------------------------------------------------------
 
 /** What a tool returns: the text for the model, and a one-line metadata summary for the trace (never document or user text). */
-export type ToolOut = { text: string; error?: boolean; suggestions?: number; trace?: string };
+export type ToolOut = { text: string; error?: boolean; suggestions?: number; staged?: number; trace?: string };
 export type TraceEntry = { tool: string; summary: string; error?: boolean };
 
 export type AssistantEvent =
@@ -38,9 +38,36 @@ export type StoredMessage = { role: string; text: string; toolTrace?: unknown };
 export const HISTORY_RULE = "- Earlier turns' tool results are summarized as [tools: …] lines; don't retract a claim only because its full result isn't shown. Don't narrate tool calls: answer once, after reading.";
 
 const TRACE_MAX = 20;
-/** A line in the model's own text that looks like a replayed trace; stripped before saving, so a trace can't be forged. */
-const FORGED_TRACE = /^[ \t]*\[tools:[^\n]*$/gm;
 const SUMMARY_MAX = 200;
+
+/** The start of a look-alike: "[tools:" in any case, with any emphasis, escapes, spaces or invisible characters around the parts. */
+const FORGED_START = /[*_`~\\]*[[［【][ \t*_`~\\­​-‏⁠﻿]*tools[ \t*_`~\\­​-‏⁠﻿]*[:：]/gi;
+
+/**
+ * Strips what looks like a replayed trace ("[tools: …]", whatever its case,
+ * spacing or emphasis) from the model's own text, so a trace can't be forged.
+ * Only the bracketed part goes: to its closing bracket, or to the end of the
+ * line when it never closes there.
+ */
+export function stripForgedTrace(text: string): string {
+  let out = "";
+  let at = 0;
+  for (const m of text.matchAll(FORGED_START)) {
+    if (m.index < at) continue;
+    const open = m.index + m[0].search(/[[［【]/);
+    let depth = 0;
+    let end = open;
+    while (end < text.length && text[end] !== "\n") {
+      const c = text[end++];
+      if ("[［【".includes(c)) depth++;
+      else if ("]］】".includes(c) && --depth === 0) break;
+    }
+    out += text.slice(at, m.index);
+    // Emphasis opened before the bracket closes after it.
+    at = end + (open > m.index ? (/^[*_`~]*/.exec(text.slice(end))?.[0].length ?? 0) : 0);
+  }
+  return out + text.slice(at);
+}
 
 /** The stored trace, if it is one (anything else is ignored). */
 export function traceOf(json: unknown): TraceEntry[] {
@@ -123,7 +150,7 @@ export type TurnOptions = {
   chargeCall: () => Promise<string | null>;
 };
 
-export type TurnResult = { said: string; trace: TraceEntry[]; tokens: { input: number; output: number }; suggestions: number };
+export type TurnResult = { said: string; trace: TraceEntry[]; tokens: { input: number; output: number }; suggestions: number; /** Plan-draft changes staged for the user to add. */ staged: number };
 
 /** Runs one turn: model rounds and tools until the model stops, the rounds run out, the rate limit refuses, or an error. */
 export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
@@ -135,6 +162,7 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
   let roundText = "";
   let tokens = { input: 0, output: 0 };
   let suggestions = 0;
+  let staged = 0;
   try {
     for (let round = 0; round < o.rounds; round++) {
       roundText = "";
@@ -180,11 +208,14 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
           suggestions += out.suggestions;
           o.emit({ type: "suggestions", count: out.suggestions });
         }
+        staged += out.staged ?? 0;
         trace.push({ tool: block.name, summary: (out.trace ?? defaultSummary(out)).slice(0, SUMMARY_MAX), ...(out.error ? { error: true } : {}) });
         results.push({ type: "tool_result", tool_use_id: block.id, content: out.text, is_error: out.error ?? false });
       }
       messages.push({ role: "user", content: results });
       if (round === o.rounds - 1) {
+        // Stopped during the last round's tools: that is a stop, not too many steps.
+        if (o.signal?.aborted) throw new Error("aborted");
         said = "(I stopped here: too many steps in one turn. Ask me to continue.)";
         o.emit({ type: "text", text: said });
       }
@@ -197,5 +228,5 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
   }
   // Keep the last tools used (the suggestions come last), and strip trace look-alikes from the model's text.
   trace = trace.slice(-TRACE_MAX);
-  return { said: said.replace(FORGED_TRACE, "").trim(), trace, tokens, suggestions };
+  return { said: stripForgedTrace(said).trim(), trace, tokens, suggestions, staged };
 }

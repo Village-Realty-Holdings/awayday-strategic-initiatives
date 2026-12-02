@@ -52,7 +52,7 @@ import {
   TriangleAlert,
 } from "@/components/icons";
 import { DraftNotice } from "@/components/draft-notice";
-import { mayEditCharter, savedToDraft, siDraftNotice } from "@/lib/plan-draft-edits";
+import { savedToDraft, siDraftNotice } from "@/lib/plan-draft-edits";
 import { BreadcrumbTitle } from "@/components/shell/breadcrumbs";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 
@@ -89,8 +89,9 @@ export default async function InitiativeDetail({
   // An SI's own lead also keeps its measures and monthly status up to date.
   const canUpdate = editable || initiativeOwnerMatches(i, session.user);
   // While the plan draft holds this SI its charter is edited there, by its lead too.
-  const notice = canUpdate ? await siDraftNotice(i.id) : null;
-  const editsCharter = editable || (notice !== null && (await mayEditCharter({ id: session.user.id, name: session.user.name, role: session.user.role }, notice.target)));
+  const notice = canUpdate ? await siDraftNotice(i.id, { id: session.user.id, name: session.user.name, role: session.user.role }) : null;
+  // In the draft by the draft's own check alone, whatever the session's role says.
+  const editsCharter = notice ? notice.edits : editable;
   const { periods, home, published } = await resolvePeriod(null, "updates");
   // A retired SI takes updates only for months it was live in.
   const openPeriods = periods.filter((period) => !published.includes(period) && !retiredUpdateError(i.retiredAt, period, appNow()));
@@ -151,12 +152,12 @@ export default async function InitiativeDetail({
         }
       />
 
-      {notice && saved === "saved" && (
+      {notice?.sees && saved === "saved" && (
         <Alert variant="info" className="mb-4" role="status">
           <span>{savedToDraft(notice.planCode)}</span>
         </Alert>
       )}
-      {notice && <DraftNotice planCode={notice.planCode} count={notice.count} si={notice.code} className="mb-4" />}
+      {notice?.sees && <DraftNotice planCode={notice.planCode} count={notice.count} si={notice.code} className="mb-4" />}
 
       {i.retiredAt && (
         <Alert variant={retired ? "warn" : "info"} className="mb-4" data-retirement={retired ? "retired" : "scheduled"}>

@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { chargeAiCall } from "@/lib/ai-rate-limit";
+import { valueDiff } from "@/lib/assistant-diff";
+import { assistantDraft, loadStaged, stagedTarget, type AssistantDraft, type StagedCard } from "@/lib/assistant-draft";
+import { draftPrompt, DRAFT_TOOL_LABEL, DRAFT_TOOLS, runDraftTool } from "@/lib/assistant-draft-tools";
 import { HISTORY_RULE, historyMessages as replay, runAssistantTurn, withUserMessage, type AssistantEvent, type ToolOut } from "@/lib/assistant-core";
 import { PERIOD_PATTERN, periodLabel } from "@/lib/review-model";
 import { REVIEW_BRIEF_GUIDE } from "@/lib/review-brief-guide";
@@ -30,13 +33,15 @@ import type { Actor } from "@/lib/review-edits";
 // revisions, audit). Documents are untrusted: they reach the model only as tool
 // results inside <document> tags, never as instructions. The turn loop, history
 // replay and tool trace are assistant-core.ts; this file is the month context.
+// While the plan draft is on (and the person may use it) the assistant also has
+// the draft's tools (assistant-draft-tools.ts); otherwise it is as it was.
 
 export const CHAT_LIMITS = { textChars: 8000, attachments: 8, history: 24, rounds: 6, docChars: 120_000, reviewChars: 60_000, fieldRows: 120, valueChars: 300 } as const;
 
 export type ChatAttachment = { kind: "version" | "review"; id: string; title: string };
 export type ChatMessageView = { id: string; role: "user" | "assistant"; text: string; attachments: ChatAttachment[]; createdAt: string };
 export type SuggestionView = { id: string; field: string; scope: string | null; label: string; before: string | null; after: string; reason: string; basis: string | null; status: string; versionId: string; createdAt: string };
-export type ChatData = { threadId: string; period: string; messages: ChatMessageView[]; suggestions: SuggestionView[]; status: MonthStatus };
+export type ChatData = { threadId: string; period: string; messages: ChatMessageView[]; suggestions: SuggestionView[]; status: MonthStatus; /** The plan draft's Staged changes card; only while the assistant may work on the draft. */ staged?: StagedCard };
 export type ChatEvent = AssistantEvent;
 
 type Fail = { ok: false; error: string; status: number };
@@ -61,10 +66,11 @@ export async function loadChat(actor: Actor, period: unknown): Promise<{ ok: tru
   if (typeof period !== "string" || !PERIOD_PATTERN.test(period)) return fail("Unknown month.");
   if (!(await prisma.reviewPeriod.findUnique({ where: { id: period }, select: { id: true } }))) return fail("Unknown month.", 404);
   const t = await thread(actor.id, period);
-  const [messages, suggestions, status] = await Promise.all([
+  const [messages, suggestions, status, staged] = await Promise.all([
     prisma.reviewChatMessage.findMany({ where: { threadId: t.id }, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, role: true, text: true, attachments: true, createdAt: true } }),
     prisma.reviewChatSuggestion.findMany({ where: { threadId: t.id }, orderBy: { createdAt: "desc" }, take: 300 }),
     loadMonthStatus(period),
+    loadStaged(actor, t.id),
   ]);
   return {
     ok: true,
@@ -74,6 +80,7 @@ export async function loadChat(actor: Actor, period: unknown): Promise<{ ok: tru
       messages: messages.reverse().map((m) => ({ id: m.id, role: m.role === "assistant" ? "assistant" : "user", text: m.text, attachments: attachmentsOf(m.attachments), createdAt: m.createdAt.toISOString() })),
       suggestions: suggestions.map(suggestionView),
       status,
+      ...(staged ? { staged } : {}),
     },
   };
 }
@@ -104,27 +111,6 @@ function systemStatic(period: string, catalog: string): string {
 }
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[cut at ${n} characters]` : s);
-const short = (s: string | null | undefined, n = 120) => {
-  const t = (s ?? "").replace(/\s+/g, " ").trim();
-  return t ? (t.length > n ? `${t.slice(0, n - 1)}…` : t) : "—";
-};
-
-/**
- * A suggestion's before → after. A multi-line value (a section's so-whats,
- * one "[TONE] headline — body" per line) is diffed per line, so a changed
- * tone or item is shown even when the first lines are long and the same.
- */
-export function valueDiff(before: string | null | undefined, after: string | null | undefined): string {
-  const lines = (s: string | null | undefined) => (s ?? "").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
-  const b = lines(before);
-  const a = lines(after);
-  if (b.length <= 1 && a.length <= 1) return `${short(before)} → ${short(after)}`;
-  const removed = b.filter((l) => !a.includes(l));
-  const added = a.filter((l) => !b.includes(l));
-  if (!removed.length && !added.length) return "same items, new order";
-  return [...removed.map((l) => `\n    − ${short(l, 200)}`), ...added.map((l) => `\n    + ${short(l, 200)}`)].join("");
-}
-
 /** An index that doesn't split a surrogate pair (a lone half is invalid in the API's JSON). */
 function charBoundary(s: string, i: number): number {
   return i > 0 && i < s.length && /[\uD800-\uDBFF]/.test(s[i - 1]) ? i - 1 : i;
@@ -148,7 +134,7 @@ async function resourcesText(period: string): Promise<string> {
     .join("\n");
 }
 
-async function context(actor: Actor, period: string, threadId: string) {
+async function context(actor: Actor, period: string, threadId: string, draft: AssistantDraft | null) {
   const [catalog, doc, status, resources, open] = await Promise.all([
     briefMetricCatalog(period),
     loadReviewDoc(period),
@@ -168,10 +154,21 @@ async function context(actor: Actor, period: string, threadId: string) {
         `<checklist>\n${statusText(status)}\n</checklist>`,
         `<resources>\n${resources}\n</resources>`,
         `<open_suggestions>\n${open.length ? open.map((s) => `- ${s.field} (${s.label}): ${s.after.slice(0, 200)}`).join("\n") : "none"}\n</open_suggestions>`,
+        ...(draft ? [draftPrompt(draft), await stagedText(draft, threadId)] : []),
       ].join("\n\n"),
     },
   ];
   return { system, status };
+}
+
+/** The open staged changes, for the prompt: targets only, so no draft text reaches it outside a tool result. */
+async function stagedText(draft: AssistantDraft, threadId: string): Promise<string> {
+  const rows = await prisma.reviewChatStagedChange.findMany({ where: { threadId, status: "open" }, orderBy: { createdAt: "asc" }, take: 100, select: { entity: true, targetKey: true, field: true } });
+  const lines = rows.flatMap((r) => {
+    const t = stagedTarget(draft.plan.code, r);
+    return t ? [`- ${t.entity} ${t.key} ${t.field}`] : [];
+  });
+  return `<staged_changes>\n${lines.length ? lines.join("\n") : "none"}\n</staged_changes>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -232,7 +229,7 @@ const TOOL_LABEL: Record<string, string> = {
   suggest_from_resources: "Writing suggestions",
 };
 
-type Ctx = { actor: Actor; period: string; threadId: string; published: boolean; messageId: () => string | null };
+type Ctx = { actor: Actor; period: string; threadId: string; published: boolean; messageId: () => string | null; /** The plan draft is on and theirs to use with the assistant. */ draft?: boolean };
 
 const str = (v: unknown, max = 200_000) => (typeof v === "string" && v.length <= max ? v : null);
 
@@ -373,7 +370,9 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
     if (!v.markdown) return { text: `${v.source.title} v${v.version} has no Markdown (the app could not read the file).`, error: true };
     const total = v.markdown.length;
     const asked = typeof input.offset === "string" && /^\d+$/.test(input.offset.trim()) ? Number(input.offset) : input.offset;
-    const offset = Number.isInteger(asked) && (asked as number) > 0 ? (asked as number) : 0;
+    const given = Number.isInteger(asked) && (asked as number) > 0 ? (asked as number) : 0;
+    // Neither end of a part splits a surrogate pair.
+    const offset = given < total ? charBoundary(v.markdown, given) : given;
     if (offset >= total) return { text: `${v.source.title} v${v.version} has ${total} characters; offset ${offset} is past the end.`, error: true };
     const end = charBoundary(v.markdown, Math.min(total, offset + CHAT_LIMITS.docChars));
     const note = end < total ? `\n[Truncated at ${end} of ${total} characters; call read_resource again with offset ${end} to read on.]` : offset > 0 ? `\n[Characters ${offset}–${end} of ${total}: the end.]` : "";
@@ -401,6 +400,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
   }
   if (name === "suggest_changes") return suggestChanges(ctx, input);
   if (name === "suggest_from_resources") return suggestFromResources(ctx, input);
+  if (ctx.draft && DRAFT_TOOLS.some((t) => t.name === name)) return runDraftTool(ctx, name, input);
   return { text: `Unknown tool ${name}.`, error: true };
 }
 
@@ -448,31 +448,33 @@ export async function runChatTurn(actor: Actor, period: string, input: { text: u
   const earlier = await prisma.reviewChatMessage.findMany({ where: { threadId: t.id }, orderBy: { createdAt: "desc" }, take: CHAT_LIMITS.history, select: { role: true, text: true, attachments: true, toolTrace: true } });
   await prisma.reviewChatMessage.create({ data: { threadId: t.id, role: "user", text, attachments: attachments.length ? attachments : undefined } });
 
-  const { system, status } = await context(actor, period, t.id);
+  const draft = await assistantDraft(actor);
+  const { system, status } = await context(actor, period, t.id, draft);
   const messages = withUserMessage(historyMessages(earlier.reverse().map((m) => ({ ...m, attachments: attachmentsOf(m.attachments) }))), userText(text, attachments));
 
   const reply = await prisma.reviewChatMessage.create({ data: { threadId: t.id, role: "assistant", text: "" }, select: { id: true } });
-  const ctx: Ctx = { actor, period, threadId: t.id, published: status.published, messageId: () => reply.id };
-  let result: Awaited<ReturnType<typeof runAssistantTurn>> = { said: "", trace: [], tokens: { input: 0, output: 0 }, suggestions: 0 };
+  const ctx: Ctx = { actor, period, threadId: t.id, published: status.published, messageId: () => reply.id, draft: draft !== null };
+  let result: Awaited<ReturnType<typeof runAssistantTurn>> = { said: "", trace: [], tokens: { input: 0, output: 0 }, suggestions: 0, staged: 0 };
   try {
     result = await runAssistantTurn({
       system,
       messages,
-      tools: CHAT_TOOLS,
-      toolLabel: (name) => TOOL_LABEL[name] ?? name,
+      tools: draft ? [...CHAT_TOOLS, ...DRAFT_TOOLS] : CHAT_TOOLS,
+      toolLabel: (name) => TOOL_LABEL[name] ?? (draft ? DRAFT_TOOL_LABEL[name] : undefined) ?? name,
       runTool: (name, input) => runTool(ctx, name, input),
       emit,
       signal,
       rounds: CHAT_LIMITS.rounds,
-      context: { module: "INITIATIVES", feature: "review-chat", userId: actor.id },
+      context: { module: "INITIATIVES", feature: draft ? "draft-assistant" : "review-chat", userId: actor.id },
       // The route charged the first call; each later round is charged here.
       chargeCall: () => chargeAiCall(actor.id),
     });
   } finally {
-    const { said, trace, tokens, suggestions } = result;
+    const { said, trace, tokens, suggestions, staged } = result;
+    const made = [suggestions ? `Made ${suggestions} suggestion${suggestions === 1 ? "" : "s"}.` : "", staged ? `Staged ${staged} change${staged === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ");
     await prisma.reviewChatMessage.update({
       where: { id: reply.id },
-      data: { text: said || (suggestions ? `Made ${suggestions} suggestion${suggestions === 1 ? "" : "s"}.` : ""), toolTrace: trace.length ? trace : undefined, inputTokens: tokens.input, outputTokens: tokens.output },
+      data: { text: said || made, toolTrace: trace.length ? trace : undefined, inputTokens: tokens.input, outputTokens: tokens.output },
     });
     await prisma.reviewChatThread.update({ where: { id: t.id }, data: { updatedAt: new Date() } });
   }

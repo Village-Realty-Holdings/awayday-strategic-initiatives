@@ -9,6 +9,7 @@ import {
   planRedo,
   planStepBack,
   planUndo,
+  retiredByUndo,
   retiredEdit,
   slotOf,
   validateChange,
@@ -41,9 +42,6 @@ export type DraftResult<T = object> = ({ ok: true } & T) | { ok: false; error: s
 
 const FORBIDDEN = "You can't change the plan draft.";
 const OFF = "The plan draft is switched off.";
-
-/** Who may work on the draft as a whole (deck reviews, AI fills): admins. Single changes follow plan-draft-access.ts. */
-export const mayWriteDraft = (actor: Actor) => actor.role === "admin";
 
 const json = (v: unknown) => (v === undefined || v === null ? undefined : (JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue));
 
@@ -101,7 +99,7 @@ function redoNote(note: string | null, redoOf: string): string {
 }
 
 /** Who made the newest active, unpublished change to this target's slot, for a stale-edit refusal. Null when the value is the base version's. */
-async function lastSetBy(tx: Tx, changes: readonly DraftChange[], t: Target) {
+export async function lastSetBy(tx: Tx, changes: readonly DraftChange[], t: Target) {
   const slot = slotOf(t);
   const last = openChanges(changes).filter((c) => slotOf(c) === slot).at(-1);
   if (!last) return null;
@@ -114,6 +112,8 @@ export type NewChange = ChangeInput & {
   expectedBefore: unknown;
   /** The deck item and slide this one change comes from, when a call accepts several (wins over the call's own). */
   deck?: { itemKey: string; slide: number | null };
+  /** The assistant message that staged this one change, when a call adds several messages' (wins over the call's own). */
+  assistantMessageId?: string | null;
 };
 export type AddOptions = {
   source: ChangeSource;
@@ -124,6 +124,8 @@ export type AddOptions = {
   restoredFromReleaseId?: string | null;
   aiInferred?: boolean;
   assistantMessageId?: string | null;
+  /** How the batch came, for its audit row, beside who and what. */
+  via?: { via: "assistant"; thread: string };
 };
 
 /**
@@ -172,7 +174,7 @@ export async function addChangesIn(tx: Tx, actor: Actor, draftId: string, input:
       deckSlide: c.deck ? c.deck.slide : (opts.deck?.slide ?? null),
       restoredFromReleaseId: opts.restoredFromReleaseId ?? null,
       aiInferred: opts.aiInferred ?? false,
-      assistantMessageId: opts.assistantMessageId ?? null,
+      assistantMessageId: c.assistantMessageId ?? opts.assistantMessageId ?? null,
       note: c.note ?? opts.note ?? null,
       createdById: actor.id,
       createdBy: actor.name,
@@ -185,7 +187,7 @@ export async function addChangesIn(tx: Tx, actor: Actor, draftId: string, input:
       action: "CREATE",
       entity: "PlanChange",
       entityId: batchId ?? ids[0],
-      after: { draftId, source: opts.source, batchId, changes: input.map((c, i) => ({ id: ids[i], seq: loaded.nextSeq + i, entity: c.entity, key: c.key, field: c.field })) },
+      after: { draftId, source: opts.source, batchId, ...(opts.via ? { ...opts.via, batch: batchId } : {}), changes: input.map((c, i) => ({ id: ids[i], seq: loaded.nextSeq + i, entity: c.entity, key: c.key, field: c.field })) },
     },
   });
   return { ids, batchId };
@@ -213,6 +215,8 @@ export async function undoChangesIn(tx: Tx, actor: Actor, draftId: string, ids: 
     throw new DraftRefused(plan.reason === "published" ? "That change is published; restore an earlier version instead." : plan.reason === "undone" ? "That change is already undone." : "Not found.", plan.reason === "not-found" ? 404 : 409);
   }
   await mustUndo(tx, loaded.access, loaded.changes, plan.ids);
+  const retired = retiredByUndo(loaded, plan.ids);
+  if (retired) throw new DraftRefused(`${retired} is retired in the draft, and undoing this would leave it with an edit that can't be published; bring it back there first.`);
   const undoBatchId = await markUndone(tx, actor, draftId, plan.ids, "undone");
   return { ids: plan.ids, undoBatchId };
 }

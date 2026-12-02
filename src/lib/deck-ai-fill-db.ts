@@ -9,7 +9,8 @@ import type { DeckContent } from "@/lib/deck-charters";
 import { askableGaps, fillsOf, type AiFill } from "@/lib/deck-draft";
 import { auditDeck, deckDraft, OPEN, withDeck } from "@/lib/deck-draft-db";
 import { refreshInDraft } from "@/lib/deck-draft-plan";
-import { mayWriteDraft, type DraftResult } from "@/lib/plan-draft-db";
+import { loadDraftAccess } from "@/lib/plan-draft-access";
+import type { DraftResult } from "@/lib/plan-draft-db";
 import { PptxError, readPptx, type Slide } from "@/lib/pptx";
 import { prisma } from "@/lib/prisma";
 import type { Actor } from "@/lib/review-edits";
@@ -73,7 +74,9 @@ async function askBatch(actor: Actor, gaps: readonly Gap[], slides: ReadonlyMap<
 
 /** Asks Claude for the deck's blank charter fields and stores what it can quote as proposals. Admins only. */
 export async function fillDeckGaps(actor: Actor, id: unknown, bucket?: Bucket): Promise<DraftResult<AiFillRun>> {
-  if (!mayWriteDraft(actor)) return { ok: false, error: FORBIDDEN, status: 403 };
+  const draft = await deckDraft(prisma);
+  // From the person's own row (read again in the transaction that stores): a session's role may be out of date.
+  if (!(await loadDraftAccess(prisma, actor, draft?.plan.id ?? "")).admin) return { ok: false, error: FORBIDDEN, status: 403 };
   if (typeof id !== "string" || !id) return { ok: false, error: "Not found.", status: 404 };
   const off = async () => {
     const ai = await getAiFeatures();
@@ -81,7 +84,6 @@ export async function fillDeckGaps(actor: Actor, id: unknown, bucket?: Bucket): 
   };
   const unavailable = await off();
   if (unavailable) return { ok: false, error: unavailable, status: 409 };
-  const draft = await deckDraft(prisma);
   if (!draft) return { ok: false, error: NO_DRAFT, status: 409 };
   const deck = await prisma.deckExtraction.findUnique({
     where: { id },

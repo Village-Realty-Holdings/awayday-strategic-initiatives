@@ -8,8 +8,9 @@ import { AiChat, Check, CircleCheck, Loader2, Paperclip, Send, StopCircle, X } f
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { decideSuggestionsAction, loadChatAction, type ChatOptions } from "@/app/(app)/review-chat-actions";
+import { decideStagedAction, decideSuggestionsAction, loadChatAction, type ChatOptions } from "@/app/(app)/review-chat-actions";
 import { acceptPriorityAction } from "@/app/(app)/resources/actions";
+import type { StagedConflict, StagedView } from "@/lib/assistant-draft";
 import type { ChatAttachment, ChatData, ChatEvent, ChatMessageView, SuggestionView } from "@/lib/review-chat";
 import { ACCEPT, ImportStatus, useImport } from "@/components/resources/import";
 import { useEditMode } from "./edit-mode";
@@ -18,7 +19,8 @@ import { useEditMode } from "./edit-mode";
 // month that opens on the month's checklist and walks the admin through it.
 // Claude only suggests: each suggestion shows over the review section it
 // changes (before → after, why, from which resource) and in the panel; the
-// admin accepts or rejects it. Everything from Claude and from documents is
+// admin accepts or rejects it. While the plan draft is on, changes to it are
+// staged in a card here and enter the draft only on Add to draft. Everything from Claude and from documents is
 // shown as plain text, never as HTML.
 
 type Chat = {
@@ -29,9 +31,13 @@ type Chat = {
   error: string | null;
   reload: () => Promise<void>;
   decide: (ids: string[], decision: "accept" | "reject") => void;
+  decideStaged: (ids: string[], decision: "add" | "reject") => void;
   deciding: boolean;
   notice: string | null;
+  stagedNotice: StagedNotice | null;
 };
+/** What the last Add to draft or Reject did; `conflicts` were left out because the draft moved on. */
+type StagedNotice = { text: string; added: boolean; conflicts: StagedConflict[] };
 const ChatContext = createContext<Chat | null>(null);
 const useChat = () => useContext(ChatContext)!;
 
@@ -44,6 +50,7 @@ export function ReviewChatRoot({ periodId, children }: { periodId: string; child
   const [options, setOptions] = useState<ChatOptions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [stagedNotice, setStagedNotice] = useState<StagedNotice | null>(null);
   const [deciding, startDeciding] = useTransition();
   const shown = open && editing;
 
@@ -99,7 +106,21 @@ export function ReviewChatRoot({ periodId, children }: { periodId: string; child
     [periodId, reload, router],
   );
 
-  const value = useMemo<Chat>(() => ({ open, setOpen, data, options, error, reload, decide, deciding, notice }), [open, data, options, error, reload, decide, deciding, notice]);
+  const decideStaged = useCallback(
+    (ids: string[], decision: "add" | "reject") => {
+      setStagedNotice(null);
+      startDeciding(async () => {
+        const r = await decideStagedAction(ids, decision);
+        if (r.ok) setStagedNotice({ text: r.added ? `${r.added} added to the ${r.planCode} draft. Not live until an admin publishes.` : `${r.rejected} rejected.`, added: r.added > 0, conflicts: [] });
+        else setStagedNotice({ text: r.error, added: false, conflicts: r.conflicts ?? [] });
+        await reload();
+        if (r.ok && r.added) router.refresh();
+      });
+    },
+    [reload, router],
+  );
+
+  const value = useMemo<Chat>(() => ({ open, setOpen, data, options, error, reload, decide, decideStaged, deciding, notice, stagedNotice }), [open, data, options, error, reload, decide, decideStaged, deciding, notice, stagedNotice]);
   return (
     <ChatContext.Provider value={value}>
       {children}
@@ -112,7 +133,7 @@ export function ReviewChatRoot({ periodId, children }: { periodId: string; child
 /** The Edit Mode bar's AI button. */
 export function ChatToggle() {
   const { open, setOpen, data } = useChat();
-  const waiting = data?.suggestions.filter((s) => s.status === "open").length ?? 0;
+  const waiting = (data?.suggestions.filter((s) => s.status === "open").length ?? 0) + (data?.staged?.rows.length ?? 0);
   return (
     <Button type="button" variant={open ? "default" : "secondary"} size="sm" aria-pressed={open} aria-controls="review-chat" onClick={() => setOpen(!open)}>
       <AiChat size={13} aria-hidden /> AI
@@ -193,6 +214,86 @@ function SuggestionCard({ s, compact = false }: { s: SuggestionView; compact?: b
       <p className="mt-1 text-micro text-ink-muted">
         {s.reason}
         {s.basis ? ` · ${s.basis}` : ""}
+      </p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Staged changes to the plan draft
+// ---------------------------------------------------------------------------
+
+function StagedCard() {
+  const { data, decideStaged, deciding, stagedNotice } = useChat();
+  const staged = data?.staged;
+  if (!staged) return null;
+  const { rows, planCode } = staged;
+  if (rows.length === 0 && !stagedNotice) return null;
+  const ids = rows.map((r) => r.id);
+  return (
+    <section aria-label="Staged changes" className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+      {rows.length > 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-ink">
+            {rows.length} staged change{rows.length === 1 ? "" : "s"} · not in the {planCode} draft yet
+          </p>
+          <div className="flex shrink-0 gap-1">
+            <Button type="button" size="sm" className="h-7" disabled={deciding} onClick={() => decideStaged(ids, "add")}>
+              Add {rows.length === 1 ? "to draft" : `all ${rows.length} to draft`}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" className="h-7" disabled={deciding} onClick={() => decideStaged(ids, "reject")}>
+              Reject all
+            </Button>
+          </div>
+        </div>
+      )}
+      {rows.map((r) => (
+        <StagedRow key={r.id} r={r} />
+      ))}
+      <div role="status" className="flex flex-col gap-1 text-micro text-ink-muted empty:hidden">
+        {stagedNotice && (
+          <p>
+            {stagedNotice.text}
+            {stagedNotice.added && (
+              <>
+                {" "}
+                <Link href="/plan/draft/changes" className="font-medium text-navy-deep underline-offset-2 hover:underline">
+                  See the draft&apos;s changes
+                </Link>
+              </>
+            )}
+          </p>
+        )}
+        {stagedNotice?.conflicts.map((c) => (
+          <p key={c.id} className="rounded-md bg-risk-soft px-2 py-1 text-ink">
+            {c.label}: the draft now holds <span className="whitespace-pre-wrap font-medium">{c.current}</span>
+            {c.by ? `, set by ${c.by}${c.at ? ` at ${new Date(c.at).toLocaleString()}` : ""}` : " (as last published, or after an undo)"}. This one was left out; ask the assistant again if you still want it.
+          </p>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function StagedRow({ r }: { r: StagedView }) {
+  const { decideStaged, deciding } = useChat();
+  return (
+    <div className="rounded-lg border border-gold bg-warn-soft px-3 py-2 text-xs text-ink">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-semibold">{r.label}</p>
+        <div className="flex shrink-0 gap-1">
+          <Button type="button" size="sm" className="h-6 px-2 text-micro" disabled={deciding} aria-label={`Add to draft: ${r.label}`} onClick={() => decideStaged([r.id], "add")}>
+            <Check size={11} aria-hidden /> Add to draft
+          </Button>
+          <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-micro" disabled={deciding} aria-label={`Reject: ${r.label}`} onClick={() => decideStaged([r.id], "reject")}>
+            Reject
+          </Button>
+        </div>
+      </div>
+      <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap text-ink-muted line-through decoration-ink-faint">{r.before}</p>
+      <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap">{r.after}</p>
+      <p className="mt-1 text-micro text-ink-muted">
+        {r.reason} · Basis: {r.basis}
       </p>
     </div>
   );
@@ -387,6 +488,8 @@ function ChatPanel({ periodId }: { periodId: string }) {
                 {notice && <p className="text-micro text-ink-muted">{notice}</p>}
               </div>
             )}
+            <StagedCard />
+
             {open.length === 0 && notice && <p className="text-micro text-ink-muted">{notice}</p>}
 
             <ol className="flex flex-col gap-3" aria-label="Conversation">

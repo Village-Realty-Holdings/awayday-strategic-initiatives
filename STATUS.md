@@ -1,5 +1,46 @@
 # Status
 
+## Local, not pushed: B-2, the assistant stages draft changes (2026-12-02, branch `feat/assistant-into-draft`)
+
+- **Needs engineering review under AGENTS.md §1** (a new write path into the
+  plan draft, and its permission checks). Built locally for Angel to test first;
+  no push, PR or production step, no schema change (the tables are M1's), no new
+  dependency. Builds on P6 (`stable/si-p6`). The model is mocked in every test:
+  no real API call was made. Not reviewed yet.
+- **With `plan.draft` or the AI features off, the assistant is as it was:** same
+  tools, prompt, telemetry and panel. Pinned by tests.
+- **With both on, for admins** (unchanged: the assistant is admin-only; B-3
+  opens it), the review assistant gets `read_draft`, `read_initiative` (live and
+  draft), `list_changes` and `propose_draft_changes`
+  (`src/lib/assistant-draft-tools.ts`). Results are data inside `<document>` tags;
+  every list is bounded.
+- **Nothing reaches the draft without a click.** `propose_draft_changes` fills the
+  **Staged changes** card (`ReviewChatStagedChange`: target, before, after,
+  reason, basis); **Add to draft** (all or one row) writes one batch through
+  `addChangesIn`, source ASSISTANT, as the signed-in person, with
+  `assistantMessageId` and an audit row `{via: "assistant", thread, batch}`. No
+  tool adds, publishes, restores, undoes, or adds, retires or brings back an SI.
+- **Checks** (`src/lib/assistant-draft.ts`): the person's rights from their own
+  row (`plan-draft-access.ts`) and the same per-change check, at staging and again
+  at Add to draft. Targets and values only (any other property refuses the item);
+  plain text and the charter rules; a basis that is "user asked" or an existing
+  Resource version; at most 50 staged a turn and 100 open; not on an SI the draft
+  holds retired. A row is bound to its plan. A field that moved on refuses the add
+  (409), is marked stale and audited, and the card shows the newer value and who
+  set it.
+- **Carried fixes.** B-1: the forged-trace strip takes only the bracket and catches
+  look-alikes; `valueDiff` is a multiset; `read_resource` never starts inside a
+  surrogate pair; Stop in the last round's tools says stopped. P6: the edit page
+  and the SI page show draft values and Edit by the person's own rights alone; an
+  undo that would leave an unpublishable edit on a retired SI is refused; deck
+  review and AI fill check the admin in the person's own row; an MCP save with
+  values from the wrong side says what to read and send (no "form").
+- **Defaults taken:** admins may stage every field the draft holds (scope B1), not
+  only charters; the chat stays the month's thread (a thread per draft is B-3); an
+  assistant change needs no tick at publish; one stale row refuses the whole add.
+- **Pre-existing, left:** a Resource's own text can hold `</document>` inside
+  `read_resource`'s tags; step back has no retired-SI check (undo and redo do).
+
 ## Local, not pushed: P6, the plan draft for everyone (2026-12-02, branch `feat/plan-draft-everyone`)
 
 - **Needs engineering review under AGENTS.md §1** (it changes MCP write

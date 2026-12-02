@@ -245,7 +245,8 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
     it("refuses an MCP save that names draft values", async () => {
       const before = await live(1);
       const reply = await mcp(people.editor, "update_initiative", { initiative: si(1), baseline: "78", expected: { baseline: "10" } });
-      expect(reply.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("switched on or off") }] });
+      expect(reply.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("The plan draft is off") }] });
+      expect(reply.result!.content[0].text).not.toContain("form");
       expect((await mcp(people.editor, "update_initiative", { initiative: si(1), baseline: "78", expected: {} })).result!.isError).toBe(true);
       expect(await live(1)).toEqual(before);
     });
@@ -258,7 +259,7 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       const { GET } = await import("@/app/api/plan-draft/revision/route");
       expect((await GET(new Request("http://x/api/plan-draft/revision?seq=1"))).status).toBe(404);
       const edits = await import("./plan-draft-edits");
-      expect(await edits.siDraftNotice(ids[si(1)])).toBeNull();
+      expect(await edits.siDraftNotice(ids[si(1)], people.admin)).toBeNull();
       expect(await edits.reviewDraft()).toBeNull();
       expect(await went(actions.undoAction(fd({ draftId, change: "x" })))).toContain("error=");
       expect((await mcp(people.admin, "get_plan_draft")).error).toBeTruthy();
@@ -278,8 +279,8 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       expect(new Set(changes.map((c) => c.batchId)).size).toBe(1);
       expect((await draftSi(1)).fields.baseline).toBe("15");
       expect(await audits()).toBe(had + 1);
-      const notice = await (await import("./plan-draft-edits")).siDraftNotice(ids[si(1)]);
-      expect(notice).toMatchObject({ planCode: code, count: 2 });
+      const notice = await (await import("./plan-draft-edits")).siDraftNotice(ids[si(1)], people.editor);
+      expect(notice).toEqual({ planCode: code, code: si(1), count: 2, sees: true, edits: true });
       // Saving the same form again changes nothing.
       expect(await went(initiatives.updateInitiative(await charterForm(1)))).toBe(`/initiatives/${ids[si(1)]}`);
       expect(await open()).toHaveLength(2);
@@ -292,6 +293,14 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
         return went(page({ params: Promise.resolve({ id: ids[si(n)] }), searchParams: Promise.resolve({}) }));
       };
       for (const [who, to] of [["admin", "returned"], ["editor", "returned"], ["lead", "returned"], ["otherLead", "/"], ["user", "/"], ["noApp", "/"], ["named", "/"]] as const) expect([who, await opens(people[who], 1)]).toEqual([who, to]);
+      // A session that says editor or admin opens no draft values without the person's own row saying so too.
+      for (const role of ["editor", "admin"]) expect([role, await opens({ ...people.noApp, role }, 1)]).toEqual([role, "/"]);
+      await db.user.update({ where: { id: people.editor.id }, data: { appAccess: [] } });
+      expect(await opens(people.editor, 1)).toBe("/");
+      const { siDraftNotice } = await import("./plan-draft-edits");
+      expect(await siDraftNotice(ids[si(1)], people.editor)).toMatchObject({ count: 0, sees: false, edits: false });
+      expect(await siDraftNotice(ids[si(1)], { ...people.named, role: "editor" })).toMatchObject({ sees: true, edits: false });
+      await db.user.update({ where: { id: people.editor.id }, data: { appAccess: ["initiatives"] } });
       // A name opens nothing, and neither does being the linked account without app access.
       expect([await opens(people.named, 4), await opens(people.noApp, 5)]).toEqual(["/", "/"]);
       expect(await opens(people.lead, 3)).toBe("/");
@@ -431,10 +440,10 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
 
     it("refuses a save that carries live values, and one that names draft values for an SI the draft doesn't hold", async () => {
       const { updateInitiativeCharter } = await import("./initiative-edits");
-      expect(await updateInitiativeCharter(people.editor, ids[si(1)], { baseline: "25" }, (await live(1)).updatedAt.toISOString())).toMatchObject({ ok: false, reason: "conflict", error: expect.stringContaining("switched on or off") });
+      expect(await updateInitiativeCharter(people.editor, ids[si(1)], { baseline: "25" }, (await live(1)).updatedAt.toISOString())).toMatchObject({ ok: false, reason: "conflict", error: expect.stringMatching(/edited in the plan draft now.*get_plan_draft/) });
       expect(await open()).toHaveLength(0);
       const before = await live(3);
-      expect((await mcp(people.editor, "update_initiative", { initiative: si(3), baseline: "25", expected: { baseline: before.baseline } })).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("switched on or off") }] });
+      expect((await mcp(people.editor, "update_initiative", { initiative: si(3), baseline: "25", expected: { baseline: before.baseline } })).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining(`${si(3)} isn't in the ${code} draft`) }] });
       expect(await live(3)).toEqual(before);
     });
 
@@ -568,6 +577,34 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       expect((await open()).map((x) => x.field)).toEqual(["retire"]);
       const p = await previewPublish(people.admin, draftId);
       expect(p.ok ? p.preview.errors.filter((e) => e.includes(si(1))) : p.error).toEqual([]);
+    });
+
+    it("won't undo to an edit on an SI retired in the draft, unless it is as last published", async () => {
+      const none = { retiredAt: null, retiredReason: null };
+      const retire = async () => {
+        const r = await drafts.addDraftChanges(people.admin, draftId, [{ entity: "INITIATIVE", key: si(1), field: "retire", before: none, after: { retiredAt: "2026-11-24", retiredReason: "Done." }, expectedBefore: none }], { source: "MANUAL" });
+        expect(r).toMatchObject({ ok: true });
+        return (await open()).at(-1)!;
+      };
+      const { loadChangeList, readFilters } = await import("./plan-draft-list");
+      const { loadDraftAccess } = await import("./plan-draft-access");
+      const offered = async (id: string) => (await loadChangeList(db as never, draftId, code, await loadDraftAccess(db as never, people.admin, planId), readFilters({})))!.rows.find((r) => r.row.id === id)!.actions.undo;
+      // 10 → 49 → 10, then retired: undoing the second edit would leave 49.
+      await edit(people.admin, "baseline", "49");
+      const back = await edit(people.admin, "baseline", "10");
+      const gone = await retire();
+      expect(await offered(back.id)).toBeNull();
+      expect(await drafts.undoDraftChanges(people.admin, draftId, [back.id])).toMatchObject({ ok: false, error: expect.stringContaining(`${si(1)} is retired in the draft`) });
+      expect(await open()).toHaveLength(3);
+      // Undoing the retirement first is fine, and then so is the edit.
+      expect(await drafts.undoDraftChanges(people.admin, draftId, [gone.id])).toMatchObject({ ok: true });
+      expect(await offered(back.id)).toBe("free");
+      expect(await drafts.undoDraftChanges(people.admin, draftId, [back.id])).toMatchObject({ ok: true });
+      // Undoing an edit to a retired SI back to what is published is fine.
+      const last = (await open())[0];
+      await retire();
+      expect(await offered(last.id)).toBe("free");
+      expect(await drafts.undoDraftChanges(people.admin, draftId, [last.id])).toMatchObject({ ok: true });
     });
 
     it("leaves redoing a deck's change to admins, so nobody else overturns a rejection", async () => {
