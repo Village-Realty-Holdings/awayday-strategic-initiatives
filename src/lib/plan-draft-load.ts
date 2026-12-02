@@ -17,6 +17,8 @@ export type Conflict = { index?: number; current?: unknown; setBy?: { changeId: 
 export const PLAN_DRAFT_SETTING_KEY = "plan.draft";
 /** At most this many unpublished changes are read for one draft. */
 export const MAX_OPEN_CHANGES = 5000;
+/** At most this many changes in one call (an accept-all, a restore, an undo). */
+export const MAX_CHANGES_PER_CALL = 500;
 
 /** A refusal to show the person, not a crash. Thrown inside a transaction to roll it back. */
 export class DraftRefused extends Error {

@@ -1,10 +1,11 @@
 import { CHARTER_RULES } from "@/lib/charter-export";
-import type { SnapshotSi } from "@/lib/charter-import-plan";
-import { openChanges, slotOf, valueAt, type Target } from "@/lib/plan-draft";
-import { activeDraft, addChangesIn, DraftRefused, loadDraft, lock, NothingToDo, run, type ActiveDraft, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
+import { currentSi, SI_SELECT } from "@/lib/charter-import-db";
+import { TABLES, type SnapshotSi, type Table } from "@/lib/charter-import-plan";
+import { openChanges, sameValue, slotOf, valueAt, type Target } from "@/lib/plan-draft";
+import { activeDraft, addChangesIn, DraftRefused, loadDraft, lock, NothingToDo, refuseRetired, run, type ActiveDraft, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
 import { loadDraftAccess, mayChange } from "@/lib/plan-draft-access";
 import { areaChanges, charterChanges, FORM_FIELDS, readShownArea, readShownCharter, type FormField } from "@/lib/plan-draft-form";
-import type { Table } from "@/lib/charter-import-plan";
+import { fieldLabel, fullValue } from "@/lib/plan-draft-list";
 import { prisma } from "@/lib/prisma";
 import type { Actor } from "@/lib/review-edits";
 
@@ -64,9 +65,11 @@ export async function mayEditCharter(actor: Actor, target: SiTarget): Promise<bo
   return mayChange(await loadDraftAccess(db, actor, target.plan.id), { entity: "INITIATIVE", key: target.code, field: "name" });
 }
 
-/** A publish can't write a retired SI's values, so the draft doesn't take them by hand. */
-async function refuseRetired(tx: Tx, draftId: string, code: string): Promise<void> {
-  if ((await loadDraft(tx, draftId))?.state.sis[code]?.retiredAt) throw new DraftRefused(`${code} is retired in the draft; bring it back there before editing its charter.`);
+/** The charter tables that hold other rows live than in the draft (edited on the SI's page since, or changed in the draft). */
+export async function tablesUnlikeLive(initiativeId: string, si: SnapshotSi): Promise<Table[]> {
+  const row = await db.initiative.findUnique({ where: { id: initiativeId }, select: SI_SELECT });
+  const live = row && currentSi(row).tables;
+  return live ? TABLES.filter((t) => !sameValue(live[t], si.tables[t])) : [];
 }
 
 export type CharterPost = { shown: unknown; fields: Record<FormField, string | null>; tables: Partial<Record<Table, string>> };
@@ -78,11 +81,19 @@ export async function saveCharterForm(actor: Actor, target: SiTarget, post: Char
   const c = charterChanges(target.code, shown, post);
   if ("error" in c) return { ok: false, error: c.error, status: 400 };
   if (c.changes.length === 0) return { ok: true, added: 0 };
-  return run(async (tx) => {
+  const saved = await run(async (tx) => {
     const { ids } = await addChangesIn(tx, actor, target.draftId, c.changes, { source: "MANUAL" });
-    await refuseRetired(tx, target.draftId, target.code);
+    const loaded = await loadDraft(tx, target.draftId);
+    if (loaded) refuseRetired(loaded.state, c.changes);
     return { added: ids.length };
   });
+  // Someone changed the same field since the form was loaded: name it and its value, for a person whose edits are still in front of them.
+  if (!saved.ok && saved.conflict && "current" in saved.conflict) {
+    const { index = 0, current, setBy } = saved.conflict;
+    const field = fieldLabel("INITIATIVE", c.changes[index].field);
+    return { ...saved, error: `${setBy?.by ?? "Someone"} changed ${field} in the draft since you opened this form. It is now: ${fullValue(current, 200)}. Nothing was saved and your edits are still here. Put ${field} back as it was to save the rest, or reload the page for the draft's latest values.` };
+  }
+  return saved;
 }
 
 /** MCP has no source of its own in the draft (MANUAL is a person's edit, which this is); the note says how it came. */
@@ -115,7 +126,7 @@ export function saveCharterFields(actor: Actor, target: SiTarget, fields: Partia
     }
     if (changes.length === 0) throw new NothingToDo({ added: 0 });
     const { ids } = await addChangesIn(tx, actor, target.draftId, changes, { source: "MANUAL", note: MCP_NOTE });
-    await refuseRetired(tx, target.draftId, target.code);
+    refuseRetired(loaded.state, changes);
     return { added: ids.length };
   });
 }

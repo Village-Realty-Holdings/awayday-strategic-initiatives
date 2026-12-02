@@ -37,7 +37,8 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
   let drafts: typeof import("./plan-draft-db");
   let step: typeof import("./deck-draft-step");
   let db: import("../../prisma/generated/node/client").PrismaClient;
-  const admin = { id: "u-admin", name: "Ada Admin", role: "admin" };
+  const admin = { id: `${code}-admin`, name: "Ada Admin", role: "admin" };
+  const bob = { id: `${code}-bob`, name: "Bob Admin", role: "admin" };
   let planId = "";
   let draftId = "";
   let deckId = "";
@@ -80,6 +81,7 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
     step = await import("./deck-draft-step");
     const baseline = await import("./plan-baseline");
     db = (await import("@/lib/prisma")).prisma as unknown as typeof db;
+    for (const p of [admin, bob]) await db.user.create({ data: { ...p, email: `${p.id}@example.test` } });
     await db.setting.upsert({ where: { key: drafts.PLAN_DRAFT_SETTING_KEY }, create: { key: drafts.PLAN_DRAFT_SETTING_KEY, value: "on" }, update: { value: "on" } });
     const plan = await db.planVersion.create({ data: { code, title: "Test plan" } });
     planId = plan.id;
@@ -119,6 +121,7 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
     await db.initiative.deleteMany({ where: { planVersionId: planId } });
     await db.strategicArea.deleteMany({ where: { planVersionId: planId } });
     await db.planVersion.deleteMany({ where: { id: planId } });
+    await db.user.deleteMany({ where: { id: { startsWith: code } } });
     await db.$disconnect();
   });
 
@@ -263,7 +266,6 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
     expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
     return id;
   };
-  const bob = { id: "u-bob", name: "Bob Admin", role: "admin" };
   const valueOf = async (n: number, field: string) => ((await state()).sis[si(n)].fields as Record<string, unknown>)[field];
 
   it("refuses an accept of a value that isn't what that person's page showed, whoever refreshed the rows since", async () => {

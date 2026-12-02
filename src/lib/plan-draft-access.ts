@@ -4,7 +4,6 @@ import { TABLES } from "@/lib/charter-import-plan";
 import type { Tx } from "@/lib/plan-draft-load";
 import { canEdit } from "@/lib/roles";
 import type { Actor } from "@/lib/review-edits";
-import { initiativeOwnerMatches } from "@/lib/review-model";
 
 // ---------------------------------------------------------------------------
 // Who may write what in the plan draft (design §9; PR P6). It is today's live
@@ -15,8 +14,9 @@ import { initiativeOwnerMatches } from "@/lib/review-model";
 // - Admins: anything.
 // - Editors: an SI's charter fields and tables, and a pillar's name, objective
 //   and owner (what the charter and pillar forms edit today).
-// - An SI's own lead: that SI's charter fields and tables. Leading is read from
-//   the live SI, so a lead change in the draft gives no right until it is published.
+// - An SI's own lead: that SI's charter fields and tables. The lead is the live
+//   SI's linked account (ownerUserId) and nothing else: a name proves nothing,
+//   because people can change their own.
 // - Everyone else, and anyone without app access: nothing.
 //
 // Moving an SI to another pillar, creating or retiring one, and a measure's
@@ -30,15 +30,19 @@ export const CHARTER_TARGETS: readonly string[] = [...DRAFT_SI_FIELDS.filter((f)
 /** A pillar's own fields: what its edit form holds. */
 export const AREA_TARGETS: readonly string[] = ["name", "goal", "owner"];
 
-/** Read in the transaction that writes, so a withdrawn app access or a new lead counts at once. */
+/**
+ * Read in the transaction that writes, from the person's own row: the session's
+ * role may be out of date. A changed role, a withdrawn app access or a new lead
+ * counts at once.
+ */
 export async function loadDraftAccess(db: Tx, actor: Actor, planVersionId: string): Promise<DraftAccess> {
   const none: DraftAccess = { userId: actor.id, admin: false, editor: false, app: false, leads: new Set() };
-  if (actor.role === "admin") return { ...none, admin: true, editor: true, app: true };
-  const user = await db.user.findUnique({ where: { id: actor.id }, select: { appAccess: true } });
-  if (!user || !hasApp(actor.role, user.appAccess, "initiatives")) return none;
-  if (canEdit(actor.role)) return { ...none, editor: true, app: true };
-  const sis = await db.initiative.findMany({ where: { planVersionId }, select: { code: true, ownerUserId: true, teamLead: true } });
-  return { ...none, app: true, leads: new Set(sis.filter((s) => initiativeOwnerMatches(s, actor)).map((s) => s.code)) };
+  const user = await db.user.findUnique({ where: { id: actor.id }, select: { role: true, appAccess: true } });
+  if (!user || !hasApp(user.role, user.appAccess, "initiatives")) return none;
+  if (user.role === "admin") return { ...none, admin: true, editor: true, app: true };
+  if (canEdit(user.role)) return { ...none, editor: true, app: true };
+  const sis = await db.initiative.findMany({ where: { planVersionId, ownerUserId: actor.id }, select: { code: true } });
+  return { ...none, app: true, leads: new Set(sis.map((s) => s.code)) };
 }
 
 /** May this person make a change to this target? */

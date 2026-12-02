@@ -18,12 +18,13 @@ describe.skipIf(!url)("plan draft writers on real Postgres", () => {
   let mod: typeof import("./plan-draft-db");
   let db: import("../../prisma/generated/node/client").PrismaClient;
   const code = `TEST-PG-${Date.now()}`;
-  const admin = { id: "u-admin", name: "Ada Admin", role: "admin" };
+  const admin = { id: `${code}-admin`, name: "Ada Admin", role: "admin" };
   let draftId = "";
 
   beforeAll(async () => {
     mod = await import("./plan-draft-db");
     db = (await import("@/lib/prisma")).prisma as unknown as typeof db;
+    await db.user.create({ data: { ...admin, email: `${admin.id}@example.test` } });
     const fields = (name: string) => ({ name, strategicArea: "ALPHA", teamLead: "Lee Lead", secondaryLead: "Sam Sponsor", valueWhenComplete: "An objective.", quantMetric: "A metric", quantTarget: "10", baseline: "5", ebitdaValue: null, investmentCost: null, status: "ON_TRACK" });
     const snapshot: ImportSnapshot = { version: 2, sis: {}, areas: {}, kpis: {} };
     for (let i = 1; i <= 8; i++) snapshot.sis[`TEST-SI-00${i}`] = { fields: fields(`Si ${i}`), tables: { risks: [], dependencies: [], milestones: [] }, sourceKey: null, retiredAt: null, retiredReason: null };
@@ -43,6 +44,7 @@ describe.skipIf(!url)("plan draft writers on real Postgres", () => {
       await db.planVersion.delete({ where: { id: plan.id } });
     }
     // The `plan.draft` setting stays "on": the real-Postgres files run in parallel on the same disposable database, and switching it back under another file fails that file's writes.
+    await db.user.deleteMany({ where: { id: { startsWith: code } } });
     await db.$disconnect();
   });
 

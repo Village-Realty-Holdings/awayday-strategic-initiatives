@@ -4,7 +4,7 @@ import { Alert } from "@/components/ui/alert";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { prisma } from "@/lib/prisma";
 import { getAiFeatures } from "@/lib/ai-features";
-import { mayEditCharter, siTarget } from "@/lib/plan-draft-edits";
+import { mayEditCharter, siTarget, tablesUnlikeLive } from "@/lib/plan-draft-edits";
 import { FORM_MAX, formatByWhen, formTables, shownCharter } from "@/lib/plan-draft-form";
 import { canEdit, requireEditor, requireSession } from "@/lib/session";
 import { InitiativeForm } from "@/components/initiative-form";
@@ -49,6 +49,7 @@ export default async function EditInitiativePage({
   // Owners are people from the People directory.
   const owners = [...new Set(roster.map((r) => r.name).filter(Boolean))].sort() as string[];
   const held = target.kind === "draft" ? { ...target, shown: shownCharter(target.si) } : null;
+  const unlikeLive = held ? await tablesUnlikeLive(id, held.si) : [];
   const charter = held ? formTables(held.shown.tables) : {
     risks: initiative.riskLog.map((r) => ({ id: r.id, risk: r.risk, mitigation: r.mitigation ?? "", owner: r.owner ?? "" })),
     dependencies: initiative.actionItems.map((a) => ({ id: a.id, need: a.title, fromWhom: a.owner, byWhen: a.byWhen ?? formatByWhen(a.dueAt) })),
@@ -99,6 +100,12 @@ export default async function EditInitiativePage({
           <Alert variant="warn" className="mb-4">
             <TriangleAlert size={16} aria-hidden />
             {held.code} is retired in the draft. Bring it back there before editing its charter.
+          </Alert>
+        )}
+
+        {unlikeLive.length > 0 && (
+          <Alert variant="info" role="note" className="mb-4">
+            <span>Live {unlikeLive.join(", ")} differ from the draft&apos;s below. What is live stays live until the draft is published.</span>
           </Alert>
         )}
 

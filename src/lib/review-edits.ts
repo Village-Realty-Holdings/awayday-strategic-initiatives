@@ -26,9 +26,9 @@ export type Actor = { id: string; name: string; role?: string | null };
 /** `message`: what the form says instead of "Saved". */
 export type EditResult = { ok: true; message?: string } | { ok: false; error: string };
 
-export const LOCKED: EditResult = { ok: false, error: "This month is published. Unpublish it on the review editor to make changes." };
-const FORBIDDEN: EditResult = { ok: false, error: "Only admins and editors can change the review." };
-const UNKNOWN_MONTH: EditResult = { ok: false, error: "Unknown review month." };
+export const LOCKED: { ok: false; error: string } = { ok: false, error: "This month is published. Unpublish it on the review editor to make changes." };
+const FORBIDDEN: { ok: false; error: string } = { ok: false, error: "Only admins and editors can change the review." };
+const UNKNOWN_MONTH: { ok: false; error: string } = { ok: false, error: "Unknown review month." };
 
 export function revalidateReview() {
   revalidatePath("/", "layout");
@@ -197,6 +197,12 @@ export type PillarMeasureInput = {
  * Pillars can also have their status set by hand for the month.
  */
 export async function setPillarMeasure(actor: Actor, input: PillarMeasureInput): Promise<EditResult> {
+  const saved = await savePillarMeasure(actor, input);
+  return saved.ok ? { ok: true } : saved;
+}
+
+/** setPillarMeasure, saying also whether the value or the status changed. */
+export async function savePillarMeasure(actor: Actor, input: PillarMeasureInput): Promise<{ ok: true; changed: boolean } | { ok: false; error: string }> {
   if (!canEdit(actor.role)) return FORBIDDEN;
   const id = input.periodId;
   if (!validPeriod(id)) return UNKNOWN_MONTH;
@@ -219,6 +225,7 @@ export async function setPillarMeasure(actor: Actor, input: PillarMeasureInput):
   if (statusField && statusField.length > 80) return { ok: false, error: "That status is too long." };
 
   const manual: ManualParts = {};
+  let changed = false;
   if (input.value !== undefined) {
     // A value needs a primary measure to belong to. No mapping, or two, is a
     // neutral configuration gap: refuse the write rather than guess the KPI.
@@ -228,19 +235,21 @@ export async function setPillarMeasure(actor: Actor, input: PillarMeasureInput):
     const value = trimmed(input.value, 60);
     const saved = await saveMeasureValue(actor, selection.kpi.id, id, value);
     if (!saved.ok) return saved;
+    changed = saved.changed;
     if (value) manual.figures = [{ heading: `Pillar ${area.code}`, metric: selection.kpi.name, key: selection.kpi.metricKey, value }];
   }
-  if (statusField) await saveMeasureStatus(actor, input.areaId, id, statusField === "calculated" ? null : statusField);
+  if (statusField) changed = (await saveMeasureStatus(actor, input.areaId, id, statusField === "calculated" ? null : statusField)) || changed;
   if (statusField && statusField !== "calculated") manual.sections = [{ heading: `Pillar ${area.code}`, status: statusField }];
   // What was typed is this person's manual input (a Resource naming them).
   if (manual.figures || manual.sections) await recordManualInput(actor, id, manual);
-  return { ok: true };
+  return { ok: true, changed };
 }
 
-async function saveMeasureStatus(actor: Actor, areaId: string, id: string, status: string | null) {
+/** True when it changed. */
+async function saveMeasureStatus(actor: Actor, areaId: string, id: string, status: string | null): Promise<boolean> {
   const where = { periodId_strategicAreaId: { periodId: id, strategicAreaId: areaId } };
   const before = await prisma.reviewPillarStatus.findUnique({ where, select: { id: true, status: true } });
-  if ((before?.status ?? null) === status) return;
+  if ((before?.status ?? null) === status) return false;
   if (status) {
     await prisma.reviewPeriod.upsert({ where: { id }, create: { id, preparedBy: actor.name }, update: {} });
     const row = await prisma.reviewPillarStatus.upsert({
@@ -255,9 +264,10 @@ async function saveMeasureStatus(actor: Actor, areaId: string, id: string, statu
     await audit(actor.id, "DELETE", "ReviewPillarStatus", before!.id, { before: { status: before!.status, periodId: id, areaId } });
   }
   revalidateReview();
+  return true;
 }
 
-async function saveMeasureValue(actor: Actor, kpiId: string, id: string, value: string | null): Promise<EditResult> {
+async function saveMeasureValue(actor: Actor, kpiId: string, id: string, value: string | null): Promise<{ ok: true; changed: boolean } | { ok: false; error: string }> {
   const { sourceRef, ...identity } = MANUAL_MEASURE_IDENTITY;
   const result = await prisma.$transaction(async (tx): Promise<EditResult & { before?: string | null; observationId?: string }> => {
     const approved = await tx.kpiObservation.findFirst({
@@ -307,5 +317,5 @@ async function saveMeasureValue(actor: Actor, kpiId: string, id: string, value: 
     await audit(actor.id, "UPDATE", "KpiObservation", result.observationId, { before: { value: result.before }, after: { kpiId, reportingPeriod: id, value } });
     revalidateReview();
   }
-  return { ok: true };
+  return { ok: true, changed: Boolean(result.observationId) };
 }

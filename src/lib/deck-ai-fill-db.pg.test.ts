@@ -116,6 +116,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     drafts = await import("./plan-draft-db");
     const baseline = await import("./plan-baseline");
     db = (await import("@/lib/prisma")).prisma as unknown as typeof db;
+    await db.user.create({ data: { ...admin, email: `${admin.id}@example.test` } });
     const plan = await db.planVersion.create({ data: { code, title: "Test plan" } });
     planId = plan.id;
     const area = await db.strategicArea.create({ data: { planVersionId: plan.id, kind: "VALUE_DRIVER", code: "ALPHA", name: "Alpha Growth", goal: "Alpha goal", owner: "Owen Owner", order: 1 } });
@@ -162,6 +163,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     await db.initiative.deleteMany({ where: { planVersionId: planId } });
     await db.strategicArea.deleteMany({ where: { planVersionId: planId } });
     await db.planVersion.deleteMany({ where: { id: planId } });
+    await db.user.deleteMany({ where: { id: { startsWith: code } } });
     await db.$disconnect();
   });
 

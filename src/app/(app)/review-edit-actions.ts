@@ -9,6 +9,7 @@ import { requireEditor } from "@/lib/session";
 import {
   addSiUpdate,
   revalidateReview,
+  savePillarMeasure,
   setPillarMeasure,
   setSoWhats,
   updateReviewDetails,
@@ -87,16 +88,19 @@ export async function editStrategicArea(fd: FormData): Promise<EditResult> {
   if (!name) return { ok: false, error: "Give the pillar a name." };
   const after = { name, goal: str(fd, "goal")?.slice(0, 1000) ?? null, owner: str(fd, "owner")?.slice(0, 200) ?? null };
   // The pillar form also carries the month's measure value and status when it shows them.
+  let measureLive = false;
   if (fd.has("value") || fd.has("pillarStatus")) {
-    const measure = await setPillarMeasure(session.user, measureInput(fd));
+    const measure = await savePillarMeasure(session.user, measureInput(fd));
     if (!measure.ok) return measure;
+    measureLive = measure.changed;
   }
   if (target.kind === "draft") {
     // While the plan draft holds the pillar, its own fields save there; the month's measure above is live.
     const saved = await saveAreaForm({ id: session.user.id, name: session.user.name, role: session.user.role }, target, { shown: fd.get("draftShown"), fields: { name: str(fd, "name"), goal: str(fd, "goal"), owner: str(fd, "owner") } });
-    if (!saved.ok) return { ok: false, error: fd.has("value") || fd.has("pillarStatus") ? `The month's measure was saved, but not the pillar: ${saved.error}` : saved.error };
+    if (!saved.ok) return { ok: false, error: measureLive ? `The month's measure was saved and is live, but not the pillar: ${saved.error}` : saved.error };
     revalidateReview();
-    return saved.added > 0 ? { ok: true, message: savedToDraft(target.plan.code) } : { ok: true };
+    if (saved.added > 0) return { ok: true, message: measureLive ? `The month's measure is live now. The pillar: ${savedToDraft(target.plan.code)}` : savedToDraft(target.plan.code) };
+    return { ok: true, message: measureLive ? "The month's measure is live now. Nothing else changed." : "Nothing changed." };
   }
   await prisma.strategicArea.update({ where: { id }, data: after });
   await audit(session.user.id, "UPDATE", "StrategicArea", id, { before: { name: before.name, goal: before.goal, owner: before.owner }, after });

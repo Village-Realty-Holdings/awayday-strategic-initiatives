@@ -103,19 +103,17 @@ async function back(initiativeId: string, result: Result, success?: string): Pro
   redirect(`/initiatives/${initiativeId}`);
 }
 
+/** A refusal the form shows in place, with the person's edits kept. */
+type Refused = { error: string };
+
 /** A charter form into the plan draft: only what the person changed; live rows aren't touched. */
-async function updateInitiativeInDraft(actor: Actor, target: SiTarget, id: string, formData: FormData): Promise<never> {
+async function updateInitiativeInDraft(actor: Actor, target: SiTarget, id: string, formData: FormData): Promise<Refused> {
   const tables: Partial<Record<Table, string>> = {};
   for (const [table, key] of [["risks", "risksJson"], ["dependencies", "dependenciesJson"], ["milestones", "milestonesJson"]] as const) {
     if (formData.has(key)) tables[table] = str(formData, key) ?? "";
   }
   const result = await saveCharterForm(actor, target, { shown: formData.get("draftShown"), fields: { ...parseFields(formData), name: str(formData, "name") }, tables });
-  if (!result.ok) {
-    // Someone changed the same field in the draft since this form was loaded.
-    if (result.conflict && "current" in result.conflict) redirect(`/admin/initiatives/${id}/edit?conflict=1`);
-    await flash(result.error, "error");
-    redirect(`/admin/initiatives/${id}/edit`);
-  }
+  if (!result.ok) return { error: result.error };
   if (result.added === 0) {
     await flash("Nothing changed");
     redirect(`/initiatives/${id}`);
@@ -124,18 +122,16 @@ async function updateInitiativeInDraft(actor: Actor, target: SiTarget, id: strin
   redirect(`/initiatives/${id}?draft=saved`);
 }
 
-export async function updateInitiative(formData: FormData) {
+export async function updateInitiative(formData: FormData): Promise<Refused> {
   const id = String(formData.get("id"));
   // While the plan draft holds this SI its charter saves there (an SI's own lead may too; the draft checks who).
   const person = await requireSession();
   const target = await siTarget(id);
-  if (target.kind === "draft") await updateInitiativeInDraft(actorOf(person), target, id, formData);
-  const session = await requireEditor();
+  if (target.kind === "draft") return updateInitiativeInDraft(actorOf(person), target, id, formData);
   // A form filled with draft values must never be saved live.
-  if (target.kind === "error" || formData.has("draftShown")) {
-    await flash(target.kind === "error" ? target.error : DRAFT_SWITCHED, "error");
-    redirect(`/admin/initiatives/${id}/edit`);
-  }
+  if (formData.has("draftShown")) return { error: target.kind === "error" ? target.error : DRAFT_SWITCHED };
+  const session = await requireEditor();
+  if (target.kind === "error") return { error: target.error };
   const result = await edits.updateInitiativeCharter(session.user, id, parseFields(formData), String(formData.get("updatedAt")));
   if (!result.ok) {
     // Optimistic concurrency: someone else saved since this form was loaded.

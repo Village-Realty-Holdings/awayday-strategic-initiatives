@@ -81,17 +81,21 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
   const si = (n: number) => `${code}-SI-00${n}`;
   const ids: Record<string, string> = {};
   const id = (k: string) => `${code}-${k}`;
-  const people: Record<"admin" | "editor" | "lead" | "otherLead" | "user" | "noApp", Person> = {
+  const people: Record<"admin" | "editor" | "lead" | "otherLead" | "user" | "noApp" | "named", Person> = {
     admin: { id: id("admin"), name: "Ada Admin", role: "admin" },
     editor: { id: id("editor"), name: "Eli Editor", role: "editor" },
     lead: { id: id("lead"), name: "Lee Lead", role: "user" },
     otherLead: { id: id("other"), name: "Oli Other", role: "user" },
     user: { id: id("user"), name: "Uma User", role: "user" },
-    // Leads SI-001 by name, but has no access to the app.
+    // SI-005's linked account, but without access to the app.
     noApp: { id: id("out"), name: "Lee Lead", role: "user" },
+    // Took SI-004's lead's name (anyone can change their own); SI-004 has no linked account.
+    named: { id: id("named"), name: "Nina Named", role: "user" },
   };
 
   const as = (p: Person) => (m.user = p);
+  /** The error a refused save gave back to the form. */
+  const refusal = async (work: Promise<unknown>) => ((await work) as { error: string }).error;
   /** The path an action redirected to, or the error it threw. */
   const went = async (work: Promise<unknown>) => {
     try {
@@ -154,9 +158,11 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
     planId = plan.id;
     areaId = (await db.strategicArea.create({ data: { planVersionId: plan.id, kind: "VALUE_DRIVER", code: "ALPHA", name: "Alpha Growth", goal: "Alpha goal", owner: "Owen Owner", order: 1 } })).id;
     for (const [n, name, ownerUserId, teamLead, managed] of [
-      [1, "One thing", null, "Lee Lead", true],
+      [1, "One thing", people.lead.id, "Lee Lead", true],
       [2, "Other thing", people.otherLead.id, "Oli Other", true],
-      [3, "Made in the app", null, "Lee Lead", false],
+      [3, "Made in the app", people.lead.id, "Lee Lead", false],
+      [4, "Led by name", null, "Nina Named", true],
+      [5, "Led from outside", people.noApp.id, "Lee Lead", true],
     ] as const) {
       const row = await db.initiative.create({
         data: {
@@ -230,10 +236,18 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
 
     it("never saves a form filled with draft values live", async () => {
       as(people.editor);
-      expect(await went(initiatives.updateInitiative(await charterForm(1, { baseline: "77" })))).toBe(`/admin/initiatives/${ids[si(1)]}/edit`);
+      expect(await refusal(initiatives.updateInitiative(await charterForm(1, { baseline: "77" })))).toContain("switched on or off");
       expect(await review.editStrategicArea(await areaForm({ goal: "Draft goal" }))).toMatchObject({ ok: false, error: expect.stringContaining("switched on or off") });
       expect((await live(1)).baseline).toBe("10");
       expect((await db.strategicArea.findUniqueOrThrow({ where: { id: areaId } })).goal).toBe("Alpha goal");
+    });
+
+    it("refuses an MCP save that names draft values", async () => {
+      const before = await live(1);
+      const reply = await mcp(people.editor, "update_initiative", { initiative: si(1), baseline: "78", expected: { baseline: "10" } });
+      expect(reply.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("switched on or off") }] });
+      expect((await mcp(people.editor, "update_initiative", { initiative: si(1), baseline: "78", expected: {} })).result!.isError).toBe(true);
+      expect(await live(1)).toEqual(before);
     });
 
     it("hides the draft: pages, freshness, notices, actions and the MCP read", async () => {
@@ -242,7 +256,7 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       const root = (await import("@/app/(app)/plan/draft/page")).default;
       await expect(root({ searchParams: Promise.resolve({}) })).rejects.toThrow("NOT FOUND");
       const { GET } = await import("@/app/api/plan-draft/revision/route");
-      expect((await GET(new Request("http://x/api/plan-draft/revision?seq=0"))).status).toBe(404);
+      expect((await GET(new Request("http://x/api/plan-draft/revision?seq=1"))).status).toBe(404);
       const edits = await import("./plan-draft-edits");
       expect(await edits.siDraftNotice(ids[si(1)])).toBeNull();
       expect(await edits.reviewDraft()).toBeNull();
@@ -277,7 +291,9 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
         as(who);
         return went(page({ params: Promise.resolve({ id: ids[si(n)] }), searchParams: Promise.resolve({}) }));
       };
-      for (const [who, to] of [["admin", "returned"], ["editor", "returned"], ["lead", "returned"], ["otherLead", "/"], ["user", "/"], ["noApp", "/"]] as const) expect([who, await opens(people[who], 1)]).toEqual([who, to]);
+      for (const [who, to] of [["admin", "returned"], ["editor", "returned"], ["lead", "returned"], ["otherLead", "/"], ["user", "/"], ["noApp", "/"], ["named", "/"]] as const) expect([who, await opens(people[who], 1)]).toEqual([who, to]);
+      // A name opens nothing, and neither does being the linked account without app access.
+      expect([await opens(people.named, 4), await opens(people.noApp, 5)]).toEqual(["/", "/"]);
       expect(await opens(people.lead, 3)).toBe("/");
       m.flag = "off";
       expect(await opens(people.lead, 1)).toBe("/");
@@ -295,6 +311,47 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       }
     });
 
+    it("gives an SI's lead rights by the linked account only: no name, and no renamed person, gets any", async () => {
+      const { mayEditCharter, siTarget } = await import("./plan-draft-edits");
+      const { loadDraftAccess, writesAnything } = await import("./plan-draft-access");
+      const button = async (p: Person, n: number) => mayEditCharter(p, (await siTarget(ids[si(n)])) as never);
+      const tries = async (p: Person, n: number) => {
+        const form = await charterForm(n, { baseline: "60" });
+        as(p);
+        return went(initiatives.updateInitiative(form));
+      };
+      // Named after the lead, or renamed to it in their own row and session.
+      await db.user.update({ where: { id: people.user.id }, data: { name: "Lee Lead" } });
+      for (const [p, n] of [[people.named, 4], [{ ...people.user, name: "Lee Lead" }, 1], [people.noApp, 5]] as const) {
+        expect([p.name, n, await button(p, n), await tries(p, n)]).toEqual([p.name, n, false, "returned"]);
+        expect(writesAnything(await loadDraftAccess(db as never, p, planId))).toBe(false);
+      }
+      expect(await open()).toHaveLength(0);
+      // The linked account, whatever its name is now; only while it is linked.
+      const renamed = { ...people.lead, name: "New Name" };
+      expect([await button(renamed, 1), await tries(renamed, 1)]).toEqual([true, `/initiatives/${ids[si(1)]}?draft=saved`]);
+      await db.initiative.update({ where: { code: si(1) }, data: { ownerUserId: people.otherLead.id } });
+      expect([await button(people.lead, 1), await button(people.otherLead, 1)]).toEqual([false, true]);
+      await db.initiative.update({ where: { code: si(1) }, data: { ownerUserId: people.lead.id } });
+      await db.user.update({ where: { id: people.user.id }, data: { name: people.user.name } });
+    });
+
+    it("says when live tables differ from the draft's", async () => {
+      const { tablesUnlikeLive, siTarget } = await import("./plan-draft-edits");
+      const differ = async () => tablesUnlikeLive(ids[si(1)], ((await siTarget(ids[si(1)])) as { si: SnapshotSi }).si);
+      const page = (await import("@/app/(app)/admin/initiatives/[id]/edit/page")).default;
+      const text = async () => {
+        as(people.editor);
+        return JSON.stringify(await page({ params: Promise.resolve({ id: ids[si(1)] }), searchParams: Promise.resolve({}) }), (k, v) => (k === "_owner" || k === "_store" ? undefined : v));
+      };
+      expect(await differ()).toEqual([]);
+      expect(await text()).not.toContain("stays live until");
+      const m1 = await db.initiativeMilestone.create({ data: { initiativeId: ids[si(1)], title: "Added live", order: 0 } });
+      expect(await differ()).toEqual(["milestones"]);
+      expect(await text()).toContain("stays live until");
+      await db.initiativeMilestone.delete({ where: { id: m1.id } });
+    });
+
     it("refuses a field someone else changed since, and keeps edits to other fields", async () => {
       const mine = await charterForm(1, { baseline: "17" });
       const theirs = await charterForm(1, { baseline: "18" });
@@ -302,21 +359,22 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       as(people.editor);
       await went(initiatives.updateInitiative(theirs));
       as(people.lead);
-      expect(await went(initiatives.updateInitiative(mine))).toBe(`/admin/initiatives/${ids[si(1)]}/edit?conflict=1`);
+      // Back to the form, which keeps the edits, naming the field and what it is now.
+      expect(await refusal(initiatives.updateInitiative(mine))).toMatch(/Eli Editor changed Baseline .*now: 18\. /);
       expect(await went(initiatives.updateInitiative(other))).toContain("draft=saved");
       expect((await draftSi(1)).fields).toMatchObject({ baseline: "18", quantTarget: "30" });
     });
 
     it("refuses values the charter rules refuse, a form with live values, and a retired SI", async () => {
       as(people.editor);
-      expect(await went(initiatives.updateInitiative(await charterForm(1, { teamLead: "" })))).toBe(`/admin/initiatives/${ids[si(1)]}/edit`);
-      expect(m.flash).toHaveBeenLastCalledWith(expect.any(String), "error");
-      expect(await went(initiatives.updateInitiative(await charterForm(1, { baseline: "19" }, "live")))).toBe(`/admin/initiatives/${ids[si(1)]}/edit`);
+      expect(await refusal(initiatives.updateInitiative(await charterForm(1, { teamLead: "" })))).toBeTruthy();
+      expect(await refusal(initiatives.updateInitiative(await charterForm(1, { baseline: "19" }, "live")))).toContain("switched on or off");
       expect(await open()).toHaveLength(0);
       const none = { retiredAt: null, retiredReason: null };
       const r = await drafts.addDraftChanges(people.admin, draftId, [{ entity: "INITIATIVE", key: si(1), field: "retire", before: none, after: { retiredAt: "2026-11-24", retiredReason: "Done." }, expectedBefore: none }], { source: "MANUAL" });
       expect(r.ok).toBe(true);
-      expect(await went(initiatives.updateInitiative(await charterForm(1, { baseline: "19" })))).toBe(`/admin/initiatives/${ids[si(1)]}/edit`);
+      expect(await refusal(initiatives.updateInitiative(await charterForm(1, { baseline: "19" })))).toContain("is retired in the draft");
+      expect((await mcp(people.editor, "update_initiative", { initiative: si(1), baseline: "19" })).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("is retired in the draft") }] });
       expect((await open()).map((c) => c.field)).toEqual(["retire"]);
     });
 
@@ -369,6 +427,15 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       const { updateInitiativeCharter } = await import("./initiative-edits");
       expect(await updateInitiativeCharter(people.lead, ids[si(1)], { quantMetric: "Other" })).toMatchObject({ ok: false });
       expect(await open()).toHaveLength(1);
+    });
+
+    it("refuses a save that carries live values, and one that names draft values for an SI the draft doesn't hold", async () => {
+      const { updateInitiativeCharter } = await import("./initiative-edits");
+      expect(await updateInitiativeCharter(people.editor, ids[si(1)], { baseline: "25" }, (await live(1)).updatedAt.toISOString())).toMatchObject({ ok: false, reason: "conflict", error: expect.stringContaining("switched on or off") });
+      expect(await open()).toHaveLength(0);
+      const before = await live(3);
+      expect((await mcp(people.editor, "update_initiative", { initiative: si(3), baseline: "25", expected: { baseline: before.baseline } })).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("switched on or off") }] });
+      expect(await live(3)).toEqual(before);
     });
 
     it("won't replace another person's draft change unseen", async () => {
@@ -484,6 +551,47 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       expect(await open()).toHaveLength(1);
     });
 
+    it("won't redo an edit to an SI retired in the draft since, so the draft stays publishable", async () => {
+      const { previewPublish } = await import("./plan-publish-db");
+      const { loadChangeList, readFilters } = await import("./plan-draft-list");
+      const { loadDraftAccess } = await import("./plan-draft-access");
+      const c = await edit(people.lead, "baseline", "47");
+      await drafts.undoDraftChanges(people.lead, draftId, [c.id]);
+      const none = { retiredAt: null, retiredReason: null };
+      const redoes = async (p: Person) => (await loadChangeList(db as never, draftId, code, await loadDraftAccess(db as never, p, planId), readFilters({ state: "undone" })))!.rows.map((r) => r.actions.redo);
+      expect(await redoes(people.lead)).toEqual([true]);
+      expect(await drafts.addDraftChanges(people.admin, draftId, [{ entity: "INITIATIVE", key: si(1), field: "retire", before: none, after: { retiredAt: "2026-11-24", retiredReason: "Done." }, expectedBefore: none }], { source: "MANUAL" })).toMatchObject({ ok: true });
+      for (const p of [people.lead, people.editor, people.admin]) {
+        expect(await redoes(p)).toEqual([false]);
+        expect(await drafts.redoDraftChange(p, draftId, c.id)).toMatchObject({ ok: false, error: expect.stringContaining("is retired in the draft") });
+      }
+      expect((await open()).map((x) => x.field)).toEqual(["retire"]);
+      const p = await previewPublish(people.admin, draftId);
+      expect(p.ok ? p.preview.errors.filter((e) => e.includes(si(1))) : p.error).toEqual([]);
+    });
+
+    it("leaves redoing a deck's change to admins, so nobody else overturns a rejection", async () => {
+      const deck = await db.deckExtraction.create({ data: { fileName: "261124 Test deck v3.pptx", contentHash: "h", size: 1, parser: "t", planCode: code, content: {}, mapping: {} } });
+      for (const [n, key, aiInferred] of [[1, `${si(1)}:baseline`, false], [2, `ai:${si(1)}:baseline`, true]] as const) {
+        await db.planChange.deleteMany({ where: { draftId } });
+        await drafts.addDraftChanges(people.admin, draftId, [{ entity: "INITIATIVE", key: si(1), field: "baseline", before: "10", after: "48", expectedBefore: "10" }], { source: "DECK", deck: { extractionId: deck.id, itemKey: key, slide: 4 }, aiInferred });
+        const [c] = await open();
+        const item = await db.deckExtractionItem.create({ data: { extractionId: deck.id, key, order: n, subject: si(1), target: si(1), field: "baseline", incoming: "48", status: "DIFF", decision: "REJECT", decidedBy: "Bob Admin", changeId: c.id, origin: aiInferred ? "AI" : "PARSER" } });
+        await drafts.undoDraftChanges(people.admin, draftId, [c.id]);
+        for (const p of [people.lead, people.editor]) {
+          as(p);
+          expect(await went(actions.redoAction(fd({ draftId, change: c.id })))).toContain("error=");
+        }
+        expect(await db.deckExtractionItem.findUniqueOrThrow({ where: { id: item.id } })).toEqual(item);
+        as(people.admin);
+        expect(await went(actions.redoAction(fd({ draftId, change: c.id })))).toBe(list);
+        const [copy] = await open();
+        expect(await db.deckExtractionItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ decision: "APPROVE", decidedBy: "Ada Admin", changeId: copy.id });
+        expect(await db.auditLog.findFirstOrThrow({ where: { entity: "DeckExtraction", entityId: deck.id, userId: people.admin.id }, orderBy: { createdAt: "desc" } })).toMatchObject({ before: { items: [{ key, decision: "REJECT", decidedBy: "Bob Admin", changeId: c.id }] }, after: { decision: "APPROVE", changes: [copy.id] } });
+      }
+      await db.deckExtraction.delete({ where: { id: deck.id } });
+    });
+
     it("lets an editor undo a batch only if each member is theirs to undo", async () => {
       const s = (await drafts.loadDraft(db as never, draftId))!.state;
       const r = await drafts.addDraftChanges(people.admin, draftId, [
@@ -543,13 +651,17 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       await drafts.addDraftChanges(people.editor, draftId, [{ entity: "INITIATIVE", key: si(1), field: "baseline", before: "10", after: "52", expectedBefore: "10" }], { source: "MANUAL" });
       const { nextSeq } = await db.planDraft.findUniqueOrThrow({ where: { id: draftId } });
       as(people.user);
-      const res = await get(String(nextSeq - 2));
+      const res = await get(String(nextSeq - 1));
       expect(res.headers.get("cache-control")).toBe("no-store");
       expect(await res.json()).toMatchObject({ added: 1, by: ["Eli Editor"] });
-      expect(await (await get(String(nextSeq - 1))).json()).toMatchObject({ added: 0, by: [] });
-      expect((await get("x")).status).toBe(400);
+      expect(await (await get(String(nextSeq))).json()).toMatchObject({ added: 0, by: [] });
+      // Not a seq: refused before the draft is read.
+      const asked = vi.spyOn(await import("./plan-versions"), "draftPlan");
+      for (const bad of ["x", "", "0", "-1", "1.5", "1e400"]) expect([bad, (await get(bad)).status]).toEqual([bad, 400]);
+      expect(asked).not.toHaveBeenCalled();
+      asked.mockRestore();
       as(people.noApp);
-      expect(await went(get("0"))).toBe("/no-access");
+      expect(await went(get("1"))).toBe("/no-access");
     });
 
     it("answers get_plan_draft in bounded pages, read-only, to any token", async () => {

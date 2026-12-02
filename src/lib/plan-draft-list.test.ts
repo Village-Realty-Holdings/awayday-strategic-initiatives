@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ImportSnapshot } from "./charter-import-plan";
 import type { DraftAccess } from "./plan-draft-access";
 import type { DraftChange } from "./plan-draft";
-import { changeWhere, filterQuery, fullValue, namesAt, readFilters, rowActions, targetLabel } from "./plan-draft-list";
+import type { Tx } from "./plan-draft-load";
+import { changeWhere, draftFreshness, filterQuery, fullValue, loadConfirm, namesAt, readFilters, rowActions, targetLabel } from "./plan-draft-list";
 
 // The Changes list's filters, labels and row actions. Test fixtures only: neutral codes, not business data.
 const state = { version: 2, sis: { "T-1": { fields: { name: "New name", strategicArea: "ALPHA" } }, "T-2": { fields: { name: "Two", strategicArea: "BETA" } } }, areas: { ALPHA: { name: "Alpha" }, BETA: { name: "Beta" } }, kpis: {} } as unknown as ImportSnapshot;
@@ -49,7 +50,7 @@ describe("labels", () => {
 describe("row actions", () => {
   const changes = [change(1, "T-1", "name"), change(2, "T-1", "name"), change(3, "T-2", "name", { undone: true }), change(4, "T-2", "quantTarget", { source: "RESTORE", undone: true })];
   const by = new Map([["c1", "me"], ["c2", "other"]]);
-  const act = (a: DraftAccess, i: number) => rowActions(a, changes, by, changes[i]);
+  const act = (a: DraftAccess, i: number) => rowActions(a, { state, base, changes }, by)(changes[i]);
 
   it("offers an undo that takes later changes only to someone who may undo them all", () => {
     expect(act(access({ admin: true }), 0)).toMatchObject({ undo: "cascade", undoCount: 2, stepBack: 1 });
@@ -66,7 +67,44 @@ describe("row actions", () => {
     expect(act(access({ admin: true }), 3).redo).toBe(true);
   });
 
+  it("offers no redo of a deck's change to anyone but admins", () => {
+    const deck = [change(1, "T-1", "name", { source: "DECK", undone: true })];
+    const redo = (a: DraftAccess) => rowActions(a, { state, base, changes: deck }, by)(deck[0]).redo;
+    expect([redo(access({ editor: true })), redo(access({ leads: new Set(["T-1"]) })), redo(access({ admin: true }))]).toEqual([false, false, true]);
+  });
+
+  it("offers no redo of an edit to an SI retired in the draft, unless the redo brings it back too", () => {
+    const published = { ...base, sis: { ...base.sis, "T-1": { ...base.sis["T-1"], tables: { risks: [] } } } } as unknown as ImportSnapshot;
+    const retired = { ...state, sis: { ...state.sis, "T-1": { ...state.sis["T-1"], retiredAt: "2026-11-24" } } } as unknown as ImportSnapshot;
+    const edits = [change(1, "T-1", "quantTarget", { undone: true }), change(2, "T-1", "risks", { undone: true }), change(3, "T-2", "quantTarget", { undone: true }), change(4, "T-1", "unretire", { undone: true, batchId: "b" }), change(5, "T-1", "quantTarget", { undone: true, batchId: "b" })];
+    const act = rowActions(access({ admin: true }), { state: retired, base: published, changes: edits }, by);
+    expect(edits.map((c) => act(c).redo)).toEqual([false, false, true, true, true]);
+  });
+
+  it("says when an undo would take more changes than one call may, and where a step back wouldn't", async () => {
+    const many = Array.from({ length: 501 }, (_, i) => change(i + 1, "T-1", "name"));
+    const act = rowActions(access({ admin: true }), { state, base, changes: many }, new Map());
+    expect(act(many[0])).toMatchObject({ undo: "too-many", undoCount: 501 });
+    expect(act(many[1])).toMatchObject({ undo: "cascade", undoCount: 500 });
+    const tx = { planChange: { findMany: async () => [] } } as unknown as Tx;
+    const loaded = { state, base, changes: many } as never;
+    expect(await loadConfirm(tx, loaded, access({ admin: true }), { undo: "c1" })).toMatchObject({ tooMany: true });
+    expect(await loadConfirm(tx, loaded, access({ admin: true }), { undo: "c2" })).toMatchObject({ tooMany: false });
+    expect(await loadConfirm(tx, loaded, access({ admin: true }), { back: 0 })).toMatchObject({ tooMany: false });
+  });
+
   it("offers nothing on a published change", () => {
-    expect(rowActions(access({ admin: true }), changes, by, change(9, "T-1", "name", { releaseId: "r" }))).toMatchObject({ undo: null, redo: false, stepBack: 0 });
+    expect(rowActions(access({ admin: true }), { state, base, changes }, by)(change(9, "T-1", "name", { releaseId: "r" }))).toMatchObject({ undo: null, redo: false, stepBack: 0 });
+  });
+});
+
+describe("freshness", () => {
+  it("asks the database for a few names, grouped, and only when something was added", async () => {
+    const asked: unknown[] = [];
+    const tx = { planDraft: { findUnique: async () => ({ id: "d", revision: 7, nextSeq: 4 }) }, planChange: { groupBy: async (q: unknown) => (asked.push(q), [{ createdBy: "Dana" }]) } } as unknown as Tx;
+    expect(await draftFreshness(tx, "p", 4)).toEqual({ revision: 7, added: 0, by: [] });
+    expect(asked).toEqual([]);
+    expect(await draftFreshness(tx, "p", 1)).toEqual({ revision: 7, added: 3, by: ["Dana"] });
+    expect(asked).toMatchObject([{ by: ["createdBy"], take: 5 }]);
   });
 });

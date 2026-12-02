@@ -380,6 +380,20 @@ export function planStepBack(changes: readonly DraftChange[], seq: number): { id
   return { ids: newestFirst(open.filter((c) => c.seq > to)), to };
 }
 
+/**
+ * The code of an SI these changes would edit while it is retired once they are
+ * made, or null. A publish can't write a retired SI's values, so the draft
+ * doesn't take them. `base`: a value as last published passes (a restore that
+ * retires an SI sets those back), because there is nothing of it to publish.
+ */
+export function retiredEdit(state: ImportSnapshot, changes: readonly (Target & { after?: unknown })[], base?: ImportSnapshot): string | null {
+  const isAction = (c: Target) => (SI_ACTIONS as readonly string[]).includes(c.field);
+  const sis = changes.filter((c) => c.entity === "INITIATIVE");
+  const retires = new Map(sis.filter(isAction).map((c) => [c.key, c.field === "retire"]));
+  const asPublished = (c: Target & { after?: unknown }) => base !== undefined && own(base.sis, c.key) !== undefined && sameValue(c.after, valueAt(base, c));
+  return sis.find((c) => !isAction(c) && (retires.get(c.key) ?? !!own(state.sis, c.key)?.retiredAt) && !asPublished(c))?.key ?? null;
+}
+
 export type RedoResult =
   | { ok: true; changes: ChangeInput[]; batch: boolean }
   | { ok: false; reason: "not-found" | "published" | "not-undone" | "changed-since" | "no-longer-applies"; id?: string; current?: unknown; message?: string };

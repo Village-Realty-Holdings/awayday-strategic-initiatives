@@ -9,6 +9,7 @@ import {
   planRedo,
   planStepBack,
   planUndo,
+  retiredEdit,
   slotOf,
   validateChange,
   type ChangeInput,
@@ -16,7 +17,7 @@ import {
   type DraftChange,
   type Target,
 } from "@/lib/plan-draft";
-import { DraftRefused, loadDraft, lock, planDraftEnabled, type Conflict, type Tx } from "@/lib/plan-draft-load";
+import { DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, planDraftEnabled, type Conflict, type Tx } from "@/lib/plan-draft-load";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -34,12 +35,10 @@ import type { Actor } from "@/lib/review-edits";
 // ---------------------------------------------------------------------------
 
 // Reading and locking live in plan-draft-load.ts (the CLI uses them too); re-exported here for the app.
-export { activeDraft, DraftRefused, loadDraft, lock, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, planDraftEnabled, type ActiveDraft, type Conflict, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
+export { activeDraft, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, planDraftEnabled, type ActiveDraft, type Conflict, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
 export type DraftResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status: number; conflict?: Conflict };
 
-/** At most this many changes in one call (an accept-all, a restore). */
-export const MAX_CHANGES_PER_CALL = 500;
 const FORBIDDEN = "You can't change the plan draft.";
 const OFF = "The plan draft is switched off.";
 
@@ -62,6 +61,12 @@ async function access(db: Tx, actor: Actor, planVersionId: string): Promise<Draf
 function mustChange(a: DraftAccess, targets: readonly Target[]): void {
   const no = targets.find((t) => !mayChange(a, t));
   if (no) throw new DraftRefused(`You can't change ${no.key} ${no.field} in the plan draft.`, 403);
+}
+
+/** Refuses an edit to an SI the draft holds retired (see retiredEdit). */
+export function refuseRetired(...args: Parameters<typeof retiredEdit>): void {
+  const code = retiredEdit(...args);
+  if (code) throw new DraftRefused(`${code} is retired in the draft; bring it back there before editing its charter.`);
 }
 
 /** An undo is theirs to make: their own change, or one they could make now (each member of a batch, too). */
@@ -199,7 +204,8 @@ async function markUndone(tx: Tx, actor: Actor, draftId: string, ids: string[], 
 
 /** Undoes changes (each with its whole batch). Refused, naming what blocks it, when later changes depend on them. */
 export async function undoChangesIn(tx: Tx, actor: Actor, draftId: string, ids: readonly string[]) {
-  if (ids.length === 0 || ids.length > MAX_CHANGES_PER_CALL) throw new DraftRefused("Choose the changes to undo.", 400);
+  if (ids.length === 0) throw new DraftRefused("Choose the changes to undo.", 400);
+  if (ids.length > MAX_CHANGES_PER_CALL) throw new DraftRefused(`At most ${MAX_CHANGES_PER_CALL} changes can be undone at once; step back to an earlier point instead.`, 400);
   const loaded = await locked(tx, actor, draftId);
   const plan = planUndo(loaded.changes, ids);
   if (!plan.ok) {
@@ -244,8 +250,10 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
   // The same members, in the same order, as planRedo returns: each copy keeps its member's source.
   const members = original.batchId ? loaded.changes.filter((x) => x.batchId === original.batchId && x.undone && x.releaseId === null).sort((a, b) => a.seq - b.seq) : [original];
   mustChange(loaded.access, plan.changes);
-  // Redoing a restore is restoring: admins only (design §9).
+  // Redoing a restore is restoring, and redoing a deck's change accepts its proposal again: both are admins' (design §9).
   if (!loaded.access.admin && members.some((m) => m.source === "RESTORE")) throw new DraftRefused("Only admins can restore a version, and redo a restore.", 403);
+  if (!loaded.access.admin && members.some((m) => m.source === "DECK")) throw new DraftRefused("Only admins can accept a deck's proposals, and redo one.", 403);
+  refuseRetired(loaded.state, plan.changes, loaded.base);
   // Each copy keeps its member's provenance: the deck item, restored version, AI and assistant marks.
   const provenance = new Map(
     (
@@ -280,10 +288,18 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
       };
     }),
   });
-  // A deck proposal follows its change: the copy stands for it now.
+  // A deck proposal follows its change: the copy stands for it now. What its item said before is audited, as the deck review's decisions are.
+  const fromDeck = members.filter((m) => provenance.get(m.id)?.deckExtractionId).map((m) => m.id);
+  const prior = fromDeck.length > 0 ? await tx.deckExtractionItem.findMany({ where: { changeId: { in: fromDeck } }, select: { extractionId: true, key: true, decision: true, decidedBy: true, decidedAt: true, changeId: true } }) : [];
   for (const [i, m] of members.entries()) {
-    if (!provenance.get(m.id)?.deckExtractionId) continue;
+    if (!fromDeck.includes(m.id)) continue;
     await tx.deckExtractionItem.updateMany({ where: { changeId: m.id }, data: { changeId: ids[i], decision: "APPROVE", decidedBy: actor.name, decidedAt: new Date() } });
+  }
+  for (const deckId of new Set(prior.map((i) => i.extractionId))) {
+    const items = prior.filter((i) => i.extractionId === deckId);
+    const before = { items: items.map((i) => ({ key: i.key, decision: i.decision, decidedBy: i.decidedBy, decidedAt: i.decidedAt?.toISOString() ?? null, changeId: i.changeId })) };
+    const after = { decision: "APPROVE", keys: items.map((i) => i.key), changes: items.map((i) => ids[members.findIndex((m) => m.id === i.changeId)]), redoOf: original.batchId ?? original.id };
+    await tx.auditLog.create({ data: { userId: actor.id, action: "UPDATE", entity: "DeckExtraction", entityId: deckId, before, after } });
   }
   await tx.planDraft.update({ where: { id: draftId }, data: { nextSeq: { increment: ids.length } } });
   await tx.auditLog.create({ data: { userId: actor.id, action: "CREATE", entity: "PlanChange", entityId: batchId ?? ids[0], after: { draftId, redoOf: original.batchId ?? original.id, ids, batchId } } });

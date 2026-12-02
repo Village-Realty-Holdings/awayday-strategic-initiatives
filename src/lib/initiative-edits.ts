@@ -82,7 +82,7 @@ export const CONFLICT_ERROR = "Someone else saved this initiative since you load
 /**
  * Edit the charter fields. `expectedUpdatedAt` (ISO) refuses the save if someone saved since.
  * While the plan draft holds the SI, the fields go into the draft; `expected` is then what
- * the caller read there (see saveCharterFields).
+ * the caller read there (see saveCharterFields), and it refuses a save that would go live.
  */
 export async function updateInitiativeCharter(actor: Actor, initiativeId: string, fields: CharterInput, expectedUpdatedAt?: string, expected?: CharterInput): Promise<InitiativeEditResult> {
   if (!canEdit(actor.role)) return NOT_EDITOR;
@@ -96,6 +96,8 @@ export async function updateInitiativeCharter(actor: Actor, initiativeId: string
     revalidateInitiatives();
     return { ok: true, id: initiativeId, draft: { planCode: target.plan.code, added: saved.added } };
   }
+  // `expected` names draft values: they guard nothing live.
+  if (expected) return { ok: false, error: DRAFT_SWITCHED, reason: "conflict" };
   const before = await prisma.initiative.findUnique({ where: { id: initiativeId } });
   if (!before) return NO_INITIATIVE;
   if (expectedUpdatedAt && before.updatedAt.toISOString() !== expectedUpdatedAt) return { ok: false, error: CONFLICT_ERROR, reason: "conflict" };

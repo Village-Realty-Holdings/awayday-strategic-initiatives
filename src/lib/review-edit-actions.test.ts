@@ -30,6 +30,8 @@ const m = vi.hoisted(() => ({
   transaction: vi.fn(async (arg: unknown) => (typeof arg === "function" ? arg(m.tx) : arg)),
   getReviewPlan: vi.fn(),
   audit: vi.fn(),
+  areaTarget: vi.fn(),
+  saveAreaForm: vi.fn(),
   redirect: vi.fn((to: string) => {
     throw new Error(`REDIRECT ${to}`);
   }),
@@ -40,6 +42,8 @@ vi.mock("@/lib/audit", () => ({ audit: m.audit }));
 vi.mock("@/lib/active-plan", () => ({ getActivePlan: vi.fn(async () => m.activePlan) }));
 vi.mock("@/lib/review-data", () => ({ getReviewPlan: m.getReviewPlan }));
 vi.mock("@/lib/si-updates", () => ({ recordSiUpdate: m.recordSiUpdate }));
+// Live unless a test puts the pillar in the plan draft.
+vi.mock("@/lib/plan-draft-edits", async (original) => ({ ...(await original<object>()), areaTarget: m.areaTarget, saveAreaForm: m.saveAreaForm }));
 vi.mock("@/lib/session", () => ({
   requireEditor: vi.fn(async () => {
     if (m.session.user.role !== "admin" && m.session.user.role !== "editor") m.redirect("/");
@@ -76,6 +80,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.session.user = { id: "u-ed", name: "Erin Editor", role: "editor" };
   m.activePlan = { id: "fy27", code: "FY27", title: "FY27" };
+  m.areaTarget.mockResolvedValue({ kind: "live" });
   m.periodFindUnique.mockResolvedValue(null);
   m.getReviewPlan.mockResolvedValue({ areas: [{ code: "GROW" }, { code: "MARGIN" }] });
 });
@@ -202,6 +207,45 @@ describe("editStrategicArea", () => {
     expect((await editStrategicArea(form({ areaId: "a1", periodId: "2026-10", name: "Grow", value: "1" }))).ok).toBe(false);
     expect(m.areaUpdate).not.toHaveBeenCalled();
     expect(m.obsCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("editStrategicArea into the plan draft", () => {
+  const toDraft = "Saved to the FY27 draft. Live after an admin publishes.";
+  const save = (stored: string | null, added: number) => {
+    m.areaTarget.mockResolvedValue({ kind: "draft", plan: { code: "FY27" }, code: "GROW", fields: {} });
+    m.areaFindUnique.mockResolvedValue({ planVersionId: "fy27", name: "Grow", goal: null, owner: null, kind: "VALUE_DRIVER", code: "GROW", kpis: [{ id: "k1", name: "Unit adds", measureMapping: { active: true } }] });
+    m.obsFindFirst.mockResolvedValue(stored === null ? null : { id: "o1", value: stored, sourceRef: "review:edit-mode", sourceDocumentName: null });
+    m.obsCreate.mockResolvedValue({ id: "o-new", revision: 1 });
+    m.obsUpdate.mockResolvedValue({ id: "o1", revision: 2 });
+    m.statusFindUnique.mockResolvedValue({ id: "s1", status: "AHEAD" });
+    m.saveAreaForm.mockResolvedValue({ ok: true, added });
+    return editStrategicArea(form({ areaId: "a1", periodId: "2026-10", name: "Grow", draftShown: "{}", value: "9%", pillarStatus: "AHEAD" }));
+  };
+
+  it("says which part is live and which went to the draft", async () => {
+    expect(await save("8%", 1)).toEqual({ ok: true, message: `The month's measure is live now. The pillar: ${toDraft}` });
+    expect(await save("8%", 0)).toEqual({ ok: true, message: "The month's measure is live now. Nothing else changed." });
+    expect(await save("9%", 1)).toEqual({ ok: true, message: toDraft });
+    expect(m.areaUpdate).not.toHaveBeenCalled();
+  });
+
+  it("says a changed status is live, too", async () => {
+    await save("9%", 0);
+    m.statusFindUnique.mockResolvedValue({ id: "s1", status: "BEHIND" });
+    m.statusUpsert.mockResolvedValue({ id: "s1" });
+    expect(await editStrategicArea(form({ areaId: "a1", periodId: "2026-10", name: "Grow", draftShown: "{}", pillarStatus: "AHEAD" }))).toEqual({ ok: true, message: "The month's measure is live now. Nothing else changed." });
+  });
+
+  it("doesn't say Saved when nothing changed, and says what was saved before a refusal", async () => {
+    expect(await save("9%", 0)).toEqual({ ok: true, message: "Nothing changed." });
+    const refused = async (stored: string) => {
+      await save(stored, 0);
+      m.saveAreaForm.mockResolvedValue({ ok: false, error: "No.", status: 409 });
+      return editStrategicArea(form({ areaId: "a1", periodId: "2026-10", name: "Grow", draftShown: "{}", value: "9%" }));
+    };
+    expect(await refused("8%")).toEqual({ ok: false, error: "The month's measure was saved and is live, but not the pillar: No." });
+    expect(await refused("9%")).toEqual({ ok: false, error: "No." });
   });
 });
 

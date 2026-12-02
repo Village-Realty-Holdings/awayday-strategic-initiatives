@@ -2,8 +2,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import { TABLES, type ImportSnapshot } from "@/lib/charter-import-plan";
 import { FIELD_LABEL } from "@/lib/deck-charters";
 import { mayChange, mayUndo, type DraftAccess } from "@/lib/plan-draft-access";
-import { planStepBack, planUndo, openChanges, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
-import { loadDraft, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
+import { planStepBack, planUndo, openChanges, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
+import { loadDraft, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
 // ---------------------------------------------------------------------------
 // The plan draft's Changes list (design §11; PR P6): its filters, its rows and
@@ -134,22 +134,30 @@ export function matchesText(r: Row, label: { pillar: string | null; subject: str
   return hay.includes(q.toLowerCase());
 }
 
-export type RowActions = { undo: "free" | "cascade" | null; undoCount: number; redo: boolean; redoCount: number; stepBack: number };
+/** `undo` "too-many": it takes more later changes with it than one undo may. */
+export type RowActions = { undo: "free" | "cascade" | "too-many" | null; undoCount: number; redo: boolean; redoCount: number; stepBack: number };
+const NO_ACTIONS: RowActions = { undo: null, undoCount: 0, redo: false, redoCount: 0, stepBack: 0 };
 
-/** What the viewer may do with a change. `by` gives who made each unpublished change. */
-export function rowActions(a: DraftAccess, changes: readonly DraftChange[], by: ReadonlyMap<string, string | null>, c: DraftChange): RowActions {
-  const none: RowActions = { undo: null, undoCount: 0, redo: false, redoCount: 0, stepBack: 0 };
-  if (c.releaseId !== null) return none;
-  const mine = (ids: readonly string[]) => ids.length > 0 && changes.filter((x) => ids.includes(x.id)).every((x) => mayUndo(a, { ...x, createdById: by.get(x.id) ?? null }));
-  if (c.undone) {
-    const group = c.batchId ? changes.filter((x) => x.batchId === c.batchId && x.undone && x.releaseId === null) : [c];
-    const ok = group.every((x) => mayChange(a, x)) && (a.admin || group.every((x) => x.source !== "RESTORE"));
-    return { ...none, redo: ok, redoCount: group.length };
-  }
-  const plan = planUndo(changes, [c.id]);
-  const ids = plan.ok ? plan.ids : plan.reason === "blocked" ? plan.cascade : [];
-  const back = planStepBack(changes, c.seq).ids;
-  return { ...none, undo: mine(ids) ? (plan.ok ? "free" : "cascade") : null, undoCount: ids.length, stepBack: mine(back) ? back.length : 0 };
+/** What the viewer may do with each change; what it needs of the whole draft is worked out once. `by` gives who made each unpublished change. */
+export function rowActions(a: DraftAccess, { state, base, changes }: Pick<LoadedDraft, "state" | "base" | "changes">, by: ReadonlyMap<string, string | null>): (c: DraftChange) => RowActions {
+  const undoable = new Set(changes.filter((x) => mayUndo(a, { ...x, createdById: by.get(x.id) ?? null })).map((x) => x.id));
+  const mine = (ids: readonly string[]) => ids.length > 0 && ids.every((id) => undoable.has(id));
+  const undoneBatch = new Map<string, DraftChange[]>();
+  for (const x of changes) if (x.batchId && x.undone && x.releaseId === null) undoneBatch.set(x.batchId, [...(undoneBatch.get(x.batchId) ?? []), x]);
+  const adminsOnly = (x: DraftChange) => x.source === "RESTORE" || x.source === "DECK";
+  return (c) => {
+    if (c.releaseId !== null) return NO_ACTIONS;
+    if (c.undone) {
+      const group = (c.batchId && undoneBatch.get(c.batchId)) || [c];
+      const ok = group.every((x) => mayChange(a, x)) && (a.admin || !group.some(adminsOnly)) && retiredEdit(state, group, base) === null;
+      return { ...NO_ACTIONS, redo: ok, redoCount: group.length };
+    }
+    const plan = planUndo(changes, [c.id]);
+    const ids = plan.ok ? plan.ids : plan.reason === "blocked" ? plan.cascade : [];
+    const back = planStepBack(changes, c.seq).ids;
+    const undo = plan.ok ? "free" : ids.length > MAX_CHANGES_PER_CALL ? "too-many" : "cascade";
+    return { ...NO_ACTIONS, undo: mine(ids) ? undo : null, undoCount: ids.length, stepBack: mine(back) ? back.length : 0 };
+  };
 }
 
 export type ChangeList = {
@@ -160,8 +168,8 @@ export type ChangeList = {
   /** A text search stopped at SEARCH_ROWS. */
   cut: boolean;
   people: string[];
-  /** The highest seq given out, for the freshness banner. */
-  lastSeq: number;
+  /** The next seq to be given out, for the freshness banner. */
+  nextSeq: number;
 };
 
 /** One page of the Changes list, newest first. Null when there is no such draft. */
@@ -184,19 +192,23 @@ export async function loadChangeList(db: Tx, draftId: string, planCode: string, 
     total = await db.planChange.count({ where });
     page = await find((f.page - 1) * PAGE_SIZE, PAGE_SIZE);
   }
-  const people = (await db.planChange.findMany({ where: { draftId }, distinct: ["createdBy"], orderBy: { createdBy: "asc" }, take: 200, select: { createdBy: true } })).map((p) => p.createdBy).filter((p): p is string => p !== null);
-  const by = await makers(db, draftId);
+  const people = await makersNamed(db, { draftId }, 200);
+  const actions = rowActions(access, loaded, await makers(db, draftId));
   const byId = new Map(loaded.changes.map((c) => [c.id, c]));
   const rows = page.map((row) => {
     const c = byId.get(row.id);
-    return { row, label: targetLabel(row, loaded, names), actions: c ? rowActions(access, loaded.changes, by, c) : { undo: null, undoCount: 0, redo: false, redoCount: 0, stepBack: 0 } };
+    return { row, label: targetLabel(row, loaded, names), actions: c ? actions(c) : NO_ACTIONS };
   });
-  return { loaded, rows, total, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)), cut, people, lastSeq: loaded.draft.nextSeq - 1 };
+  return { loaded, rows, total, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)), cut, people, nextSeq: loaded.draft.nextSeq };
 }
 
-const makers = async (db: Tx, draftId: string) => new Map((await db.planChange.findMany({ where: { draftId, releaseId: null }, select: { id: true, createdById: true } })).map((r) => [r.id, r.createdById] as const));
+const makers = async (db: Tx, draftId: string) => new Map((await db.planChange.findMany({ where: { draftId, releaseId: null }, take: MAX_OPEN_CHANGES, select: { id: true, createdById: true } })).map((r) => [r.id, r.createdById] as const));
 
-export type Confirm = { kind: "undo" | "back"; ids: string[]; seq: number; lines: { id: string; seq: number; label: string; by: string | null }[]; allowed: boolean };
+/** Who made these changes, by name: at most `take` names, grouped by the database (Prisma's `distinct` reads every row first). */
+const makersNamed = async (db: Tx, where: Prisma.PlanChangeWhereInput, take: number) =>
+  (await db.planChange.groupBy({ by: ["createdBy"], where: { AND: [where, { createdBy: { not: null } }] }, orderBy: { createdBy: "asc" }, take })).map((r) => r.createdBy as string);
+
+export type Confirm = { kind: "undo" | "back"; ids: string[]; seq: number; lines: { id: string; seq: number; label: string; by: string | null }[]; allowed: boolean; /** An undo of more changes than one call takes (a step back has no such limit). */ tooMany: boolean };
 
 /** What an undo that takes later changes with it, or a step back, would undo; null when there is nothing to confirm. */
 export async function loadConfirm(db: Tx, loaded: LoadedDraft, access: DraftAccess, ask: { undo?: string; back?: number }): Promise<Confirm | null> {
@@ -213,18 +225,17 @@ export async function loadConfirm(db: Tx, loaded: LoadedDraft, access: DraftAcce
     return { id: r.id, seq: r.seq, by: r.createdBy, label: [l.pillar, l.subject, l.field].filter(Boolean).join(" › ") };
   });
   const allowed = rows.every((r) => mayUndo(access, { entity: r.entity as Entity, key: r.targetKey, field: r.field, createdById: r.createdById }));
-  return { kind: ask.undo !== undefined ? "undo" : "back", ids, seq: ask.back ?? 0, lines, allowed };
+  return { kind: ask.undo !== undefined ? "undo" : "back", ids, seq: ask.back ?? 0, lines, allowed, tooMany: ask.undo !== undefined && ids.length > MAX_CHANGES_PER_CALL };
 }
 
 export type Freshness = { revision: number; added: number; by: string[] };
 
-/** What changed since a page read the draft at `seq`: how many changes were added, and by whom. Cheap: no replay. */
+/** What changed since a page read the draft, whose next change was then `seq`: how many changes were added, and by whom. Cheap: no replay. */
 export async function draftFreshness(db: Tx, planId: string, seq: number): Promise<Freshness | null> {
   const draft = await db.planDraft.findUnique({ where: { planVersionId: planId }, select: { id: true, revision: true, nextSeq: true } });
   if (!draft) return null;
-  const added = Math.max(0, draft.nextSeq - 1 - seq);
-  const by = added > 0 ? await db.planChange.findMany({ where: { draftId: draft.id, seq: { gt: seq } }, distinct: ["createdBy"], take: 5, select: { createdBy: true } }) : [];
-  return { revision: draft.revision, added, by: by.map((r) => r.createdBy).filter((n): n is string => n !== null) };
+  const added = Math.max(0, draft.nextSeq - seq);
+  return { revision: draft.revision, added, by: added > 0 ? await makersNamed(db, { draftId: draft.id, seq: { gte: seq } }, 5) : [] };
 }
 
 /** How many unpublished changes are active. */

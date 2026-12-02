@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { loadDraftAccess } from "@/lib/plan-draft-access";
-import { DraftRefused, type Tx } from "@/lib/plan-draft-load";
+import { DraftRefused, MAX_CHANGES_PER_CALL, type Tx } from "@/lib/plan-draft-load";
 import { countOpen, filterQuery, fullValue, GROUPS, loadChangeList, loadConfirm, readFilters, SEARCH_ROWS, SOURCE_LABEL, stateOf, STATES, type ChangeList, type Confirm, type Filters, type Row } from "@/lib/plan-draft-list";
 import { draftPlan } from "@/lib/plan-versions";
 import { prisma } from "@/lib/prisma";
@@ -90,7 +90,7 @@ export default async function PlanDraftChangesPage({ searchParams }: { searchPar
 
       {list && (
         <>
-          <DraftFreshness key={list.loaded.draft.revision} revision={list.loaded.draft.revision} seq={list.lastSeq} />
+          <DraftFreshness key={list.loaded.draft.revision} revision={list.loaded.draft.revision} seq={list.nextSeq} />
           {confirm && <ConfirmPanel confirm={confirm} hidden={hidden} cancel={`/plan/draft/changes${filterQuery(f)}`} />}
           <FilterBar f={f} list={list} />
           <section aria-label="Changes" className="flex flex-col gap-2">
@@ -171,7 +171,13 @@ function ConfirmPanel({ confirm, hidden, cancel }: { confirm: Confirm; hidden: R
       <form action={back ? stepBackAction : undoAction} className="flex items-center gap-3">
         <Hidden values={{ ...hidden, ...(back ? { seq: String(confirm.seq) } : {}) }} />
         {confirm.ids.map((id) => <input key={id} type="hidden" name="id" value={id} />)}
-        {confirm.allowed ? <SubmitButton size="sm">Undo {some(confirm.ids.length)}</SubmitButton> : <p className="text-xs text-ink">Some of these aren&apos;t yours to undo.</p>}
+        {!confirm.allowed ? (
+          <p className="text-xs text-ink">Some of these aren&apos;t yours to undo.</p>
+        ) : confirm.tooMany ? (
+          <p className="text-xs text-ink">At most {MAX_CHANGES_PER_CALL} changes can be undone at once. Step back to an earlier point instead.</p>
+        ) : (
+          <SubmitButton size="sm">Undo {some(confirm.ids.length)}</SubmitButton>
+        )}
         <Link href={cancel} className="text-xs font-medium text-navy hover:underline">Cancel</Link>
       </form>
     </section>
@@ -223,6 +229,7 @@ function ChangeRow({ row, label, actions, hidden, f }: ChangeList["rows"][number
             <Link href={ask(`undo=${encodeURIComponent(row.id)}`)}>Undo with later changes ({actions.undoCount})</Link>
           </Button>
         )}
+        {actions.undo === "too-many" && <span>Undoing this takes {some(actions.undoCount)} with it, more than {MAX_CHANGES_PER_CALL} at once: step back instead.</span>}
         {actions.stepBack > 0 && (
           <Button asChild size="xs" variant="outline">
             <Link href={ask(`back=${row.seq}`)}>Step back to here ({actions.stepBack})</Link>

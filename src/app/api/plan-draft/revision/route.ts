@@ -12,9 +12,10 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 
 export async function GET(req: Request) {
   await requireApp("initiatives");
+  // The seq the list's next change would get: 1 or more. Anything else is refused before the draft is read.
+  const seq = Number(new URL(req.url).searchParams.get("seq"));
+  if (!Number.isSafeInteger(seq) || seq < 1) return json({ error: "Bad request." }, 400);
   const plan = await draftPlan();
-  const seq = Number(new URL(req.url).searchParams.get("seq") ?? "");
-  if (!Number.isInteger(seq) || seq < 0) return json({ error: "Bad request." }, 400);
   const fresh = plan && (await draftFreshness(prisma as unknown as Tx, plan.id, seq));
   return fresh ? json(fresh) : json({ error: "Not found." }, 404);
 }

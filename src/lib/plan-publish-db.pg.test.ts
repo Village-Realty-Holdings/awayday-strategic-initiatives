@@ -19,7 +19,7 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
   let drafts: typeof import("./plan-draft-db");
   let db: import("../../prisma/generated/node/client").PrismaClient;
   const code = `TPUB${Date.now().toString(36).toUpperCase()}`;
-  const admin = { id: "u-admin", name: "Ada Admin", role: "admin" };
+  const admin = { id: `${code}-admin`, name: "Ada Admin", role: "admin" };
   let planId = "";
   let draftId = "";
   let v1 = "";
@@ -31,6 +31,7 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     drafts = await import("./plan-draft-db");
     const baseline = await import("./plan-baseline");
     db = (await import("@/lib/prisma")).prisma as unknown as typeof db;
+    await db.user.create({ data: { ...admin, email: `${admin.id}@example.test` } });
     activeBefore = (await db.planVersion.findMany({ where: { active: true }, select: { id: true } })).map((p) => p.id);
     await db.setting.upsert({ where: { key: drafts.PLAN_DRAFT_SETTING_KEY }, create: { key: drafts.PLAN_DRAFT_SETTING_KEY, value: "on" }, update: { value: "on" } });
     // The active plan, as a draft's is (a publish refuses for a plan that isn't); afterAll puts the active flags back.
@@ -68,6 +69,7 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     await db.planVersion.deleteMany({ where: { id: planId } });
     await db.planVersion.updateMany({ where: { id: { in: activeBefore } }, data: { active: true } });
     // The `plan.draft` setting stays "on": the real-Postgres files run in parallel on the same disposable database, and switching it back under another file fails that file's writes.
+    await db.user.deleteMany({ where: { id: { startsWith: code } } });
     await db.$disconnect();
   });
 

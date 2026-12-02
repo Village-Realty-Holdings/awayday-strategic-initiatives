@@ -42,6 +42,7 @@ const db = vi.hoisted(() => {
       },
     },
     deckExtractionItem: {
+      findMany: async ({ where }: { where: Row }) => structuredClone(state.deckItems.filter((i) => matches(i, where))),
       updateMany: async ({ where, data }: { where: Row; data: Row }) => {
         const hit = state.deckItems.filter((i) => matches(i, where));
         for (const i of hit) Object.assign(i, data);
@@ -49,7 +50,7 @@ const db = vi.hoisted(() => {
       },
     },
     user: { findUnique: async ({ where }: { where: { id: string } }) => state.users.find((u) => u.id === where.id) ?? null },
-    initiative: { findMany: async ({ where }: { where: { planVersionId: string } }) => state.sis.filter((i) => i.planVersionId === where.planVersionId) },
+    initiative: { findMany: async ({ where }: { where: Row }) => state.sis.filter((i) => matches(i, where)) },
     auditLog: { create: async ({ data }: { data: Row }) => (state.audit.push(data), data) },
   };
   // Rolls back on any throw, as a real transaction does.
@@ -103,7 +104,8 @@ beforeEach(() => {
   db.state.changes = [];
   db.state.audit = [];
   db.state.deckItems = [];
-  db.state.users = [{ id: "u-editor", appAccess: ["initiatives"] }, { id: "u-lead", appAccess: ["initiatives"] }, { id: "u-other", appAccess: ["initiatives"] }, { id: "u-user", appAccess: ["initiatives"] }, { id: "u-out", appAccess: [] }];
+  const user = (id: string, role: string, appAccess = ["initiatives"]) => ({ id, role, appAccess });
+  db.state.users = [user("u-admin", "admin"), user("u-editor", "editor"), user("u-lead", "user"), user("u-other", "user"), user("u-user", "user"), user("u-out", "editor", [])];
   db.state.sis = [
     { code: "TEST-SI-001", planVersionId: "pv1", ownerUserId: "u-lead", teamLead: "Lee Lead" },
     { code: "TEST-SI-002", planVersionId: "pv1", ownerUserId: null, teamLead: "Oli Other" },
@@ -205,6 +207,22 @@ describe("addDraftChanges", () => {
     db.state.changes = [];
     expect(await addDraftChanges(people.lead[0], "d1", [si, name("TEST-SI-002", "Alpha two", "A2")], { source: "MANUAL" })).toMatchObject({ ok: false, status: 403 });
     expect(db.state.changes).toHaveLength(0);
+  });
+
+  it("takes rights from the person's own row, not the session, and leading from the linked account, not a name", async () => {
+    const add = (actor: { id: string; name: string; role: string }, key = "TEST-SI-001") => {
+      db.state.changes = [];
+      return addDraftChanges(actor, "d1", [name(key, key === "TEST-SI-001" ? "Alpha one" : "Alpha two", "A1")], { source: "MANUAL" });
+    };
+    // The session still says admin or editor; the row says user, has no app access, or is gone.
+    for (const [id, role] of [["u-user", "admin"], ["u-user", "editor"], ["u-out", "editor"], ["u-gone", "admin"]]) expect([id, role, await add({ id, name: "X", role })]).toMatchObject([id, role, { ok: false, status: 403 }]);
+    // And the other way: the row's role counts at once.
+    expect(await add({ ...admin, role: "user" })).toMatchObject({ ok: true });
+    // A name, a renamed one included, makes no one a lead; the linked account does, whatever its name.
+    expect(await add({ id: "u-user", name: "Lee Lead", role: "user" })).toMatchObject({ ok: false, status: 403 });
+    expect(await add({ id: "u-other", name: "Oli Other", role: "user" }, "TEST-SI-002")).toMatchObject({ ok: false, status: 403 });
+    expect(await add({ id: "u-lead", name: "Renamed", role: "user" })).toMatchObject({ ok: true });
+    expect(await add({ id: "u-lead", name: "Oli Other", role: "user" }, "TEST-SI-002")).toMatchObject({ ok: false, status: 403 });
   });
 
   it("refuses people without rights, a switched-off draft, empty and oversized calls, and an unknown source", async () => {
@@ -331,6 +349,69 @@ describe("undo, step back and redo", () => {
       expect(db.state.deckItems.map((x) => x.changeId)).toEqual(active().map((c) => c.id));
       expect(db.state.deckItems[0]).toMatchObject({ decision: "APPROVE", decidedBy: "Ada Admin" });
     }
+  });
+
+  it("leaves redoing a deck's change to admins, and audits what its item said before", async () => {
+    for (const origin of ["PARSER", "AI"]) {
+      db.state.changes = [];
+      db.state.audit = [];
+      const item = origin === "AI" ? "ai:TEST-SI-001:name" : "TEST-SI-001:name";
+      const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "DECK", deck: { extractionId: "x1", itemKey: item, slide: 3 }, aiInferred: origin === "AI" });
+      const id = r.ok ? r.ids[0] : "";
+      await undoDraftChanges(admin, "d1", [id]);
+      const at = new Date("2026-12-01T10:00:00Z");
+      db.state.deckItems = [{ extractionId: "x1", key: item, origin, changeId: id, decision: "REJECT", decidedBy: "Bob Admin", decidedAt: at }];
+      for (const actor of [editor, { id: "u-lead", name: "Lee Lead", role: "user" }]) expect(await redoDraftChange(actor, "d1", id)).toMatchObject({ ok: false, status: 403, error: expect.stringContaining("Only admins") });
+      expect(db.state.deckItems[0]).toMatchObject({ decision: "REJECT", decidedBy: "Bob Admin", changeId: id });
+      expect(active()).toHaveLength(0);
+      const redo = await redoDraftChange(admin, "d1", id);
+      const copy = redo.ok ? redo.ids[0] : "";
+      expect(db.state.deckItems[0]).toMatchObject({ decision: "APPROVE", decidedBy: "Ada Admin", changeId: copy });
+      expect(active()).toMatchObject([{ id: copy, aiInferred: origin === "AI" }]);
+      expect(db.state.audit.filter((a) => a.entity === "DeckExtraction")).toEqual([
+        {
+          userId: "u-admin", action: "UPDATE", entity: "DeckExtraction", entityId: "x1",
+          before: { items: [{ key: item, decision: "REJECT", decidedBy: "Bob Admin", decidedAt: at.toISOString(), changeId: id }] },
+          after: { decision: "APPROVE", keys: [item], changes: [copy], redoOf: id },
+        },
+      ]);
+    }
+  });
+
+  it("refuses redoing an edit to an SI retired in the draft, except a value as last published", async () => {
+    const none = { retiredAt: null, retiredReason: null };
+    const gone = { retiredAt: "2026-11-24", retiredReason: "Done." };
+    const edit = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" });
+    const id = edit.ok ? edit.ids[0] : "";
+    await undoDraftChanges(admin, "d1", [id]);
+    await addDraftChanges(admin, "d1", [{ entity: "INITIATIVE", key: "TEST-SI-001", field: "retire", before: none, after: gone, expectedBefore: none }], { source: "MANUAL" });
+    for (const actor of [admin, editor, { id: "u-lead", name: "Lee Lead", role: "user" }]) expect(await redoDraftChange(actor, "d1", id)).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("is retired in the draft") });
+    expect(active().map((c) => c.field)).toEqual(["retire"]);
+    await undoDraftChanges(admin, "d1", [active()[0].id as string]);
+    expect(await redoDraftChange(editor, "d1", id)).toMatchObject({ ok: true });
+    // A restore that retires an SI and puts its values back as published can be redone.
+    const restore = await addDraftChanges(admin, "d1", [{ ...name("TEST-SI-001", "A1", "Alpha one") }, { entity: "INITIATIVE", key: "TEST-SI-001", field: "retire", before: none, after: gone, expectedBefore: none }], { source: "RESTORE" });
+    const rid = restore.ok ? restore.ids[0] : "";
+    await undoDraftChanges(admin, "d1", [rid]);
+    expect(await redoDraftChange(admin, "d1", rid)).toMatchObject({ ok: true });
+  });
+
+  it("lets an editor undo their own change that they couldn't make now, and no one else's", async () => {
+    const add = async () => {
+      db.state.changes = [];
+      const r = await addDraftChanges(admin, "d1", [{ entity: "AREA", key: "ALPHA", field: "kpiTarget", before: "100", after: "120", expectedBefore: "100" }], { source: "MANUAL" });
+      return r.ok ? r.ids[0] : "";
+    };
+    const theirs = await add();
+    expect(await undoDraftChanges(editor, "d1", [theirs])).toMatchObject({ ok: false, status: 403 });
+    const own = await add();
+    db.state.changes[0].createdById = editor.id;
+    expect(await undoDraftChanges(editor, "d1", [own])).toMatchObject({ ok: true });
+  });
+
+  it("says how many changes one undo may take", async () => {
+    expect(await undoDraftChanges(admin, "d1", Array.from({ length: MAX_CHANGES_PER_CALL + 1 }, (_, i) => `c${i}`))).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/At most 500 changes.*step back/) });
+    expect(await undoDraftChanges(admin, "d1", [])).toMatchObject({ ok: false, status: 400 });
   });
 
   it("refuses redoing a change that isn't undone or doesn't exist", async () => {

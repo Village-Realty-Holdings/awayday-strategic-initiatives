@@ -14,18 +14,34 @@
   `addChangesIn` (its lock, stale check, charter rules and audit) and nothing
   live (`src/lib/plan-draft-edits.ts`, `plan-draft-form.ts`). A form carries the
   values it showed: only what the person changed is written, and a field someone
-  else changed since is refused. A form filled with draft values is never saved
+  else changed since is refused, in the form, with the person's edits kept. The
+  edit page says when the live tables differ from the draft's. The pillar form
+  says which part is live (the month's measure) and which went to the draft. A form filled with draft values is never saved
   live, or the reverse, when the setting flips while it is open.
 - **Who may write** (`src/lib/plan-draft-access.ts`, checked in the write
-  transaction): admins anything; editors an SI's charter and a pillar's name,
-  objective and owner; an SI's own lead that SI's charter (read from the live
-  SI); nobody else, and no one without app access. Undo: your own change (editors)
-  or any you could make; redo: what you could make, and a restore's only by
-  admins; step back: only if every change after the point is yours to undo.
+  transaction, from the person's own row, not the session): admins anything;
+  editors an SI's charter and a pillar's name, objective and owner; an SI's own
+  lead that SI's charter, when the live SI's linked account (`ownerUserId`) is
+  theirs; nobody else, and no one without app access. A name gives no right in
+  the draft, because people can change their own. Undo: your own change (editors)
+  or any you could make, at most 500 at once; redo: what you could make, a
+  restore's or a deck's only by admins (an admin's redo of a deck's change audits
+  what the deck item said before), and never an edit to an SI the draft holds
+  retired; step back: only if every change after the point is yours to undo.
   MCP stays editors and admins. Publish, restore and the deck review stay admin.
 - **Plan draft › Changes** (`/plan/draft/changes`): the list with filters,
   Undo, Step back to here (confirmed, exactly what was listed) and Redo, and a
   banner when someone else changed the draft (checked every 30 s while in view).
+- **MCP `update_initiative` with `expected`** (draft values) is refused when the
+  save would go live.
+- **Review round 1** (3 mediums, 8 lows) is fixed; round 2 is next.
+- **Defaults taken:** editors can't change a pillar's KPI name or target in the
+  draft (narrower than design §9): no form gives editors those today.
+- **To know:** nothing in the app or the scripts sets an SI's `ownerUserId`, so
+  no lead has draft rights until engineering links their account to the SI.
+- **Pre-existing:** live measure edits by an SI's lead match by name; engineering
+  should disable `/update-user` or move to ownerUserId. (The same name match
+  covers the lead's other live rights: the month's update and marking items done.)
 - **MCP `get_plan_draft`:** read access, hidden while the setting is off; pages
   of at most 50 changes, long values cut.
 - **Still live, by design or left:** SI status, updates, progress, measures,

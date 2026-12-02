@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { Sparkles, Loader2, TriangleAlert } from "@/components/icons";
 import { Alert } from "@/components/ui/alert";
@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { SubmitButton } from "@/components/ui/submit-button";
 import { Textarea } from "@/components/ui/textarea";
 import type { Initiative } from "@/generated/prisma/client";
 import { draftFromName } from "@/app/(app)/ai-actions";
@@ -52,7 +51,8 @@ export function InitiativeForm({
   aiDraft = false,
   planDraft,
 }: {
-  action: (formData: FormData) => void | Promise<void>;
+  /** Redirects when it saves; a refusal it returns is shown in the form, with the edits kept. */
+  action: (formData: FormData) => Promise<{ error: string } | void>;
   initiative?: Initiative;
   submitLabel: string;
   cancelHref: string;
@@ -90,6 +90,20 @@ export function InitiativeForm({
   const [objective, setObjective] = useState(i?.valueWhenComplete ?? "");
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+
+  // Saved by hand rather than by `action` alone: React empties the form's uncontrolled fields after an action returns.
+  const [saving, startSaving] = useTransition();
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const post: (formData: FormData) => void = action;
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    setSaveError(null);
+    startSaving(async () => {
+      const refused = await action(formData);
+      if (refused) setSaveError(refused.error);
+    });
+  }
 
   async function draft() {
     setDrafting(true);
@@ -129,7 +143,7 @@ export function InitiativeForm({
   };
 
   return (
-    <form action={action} className="grid gap-4">
+    <form action={post} onSubmit={onSubmit} className="grid gap-4">
       {i && <input type="hidden" name="id" value={i.id} />}
       {i && <input type="hidden" name="updatedAt" value={i.updatedAt.toISOString()} />}
       {planDraft && <input type="hidden" name="draftShown" value={JSON.stringify(planDraft.shown)} />}
@@ -281,7 +295,11 @@ export function InitiativeForm({
 
       {/* Sticky save bar: stays in reach at the bottom of the scrolling inset. */}
       <div className="sticky bottom-0 z-10 -mx-2 flex flex-wrap items-center gap-3 border-t border-border bg-bg/95 px-2 py-3 backdrop-blur supports-[backdrop-filter]:bg-bg/80">
-        <SubmitButton>{submitLabel}</SubmitButton>
+        {saveError && <Alert variant="risk" className="basis-full"><TriangleAlert size={15} aria-hidden /><span className="min-w-0 [overflow-wrap:anywhere]">{saveError}</span></Alert>}
+        <Button type="submit" disabled={saving} aria-busy={saving || undefined}>
+          {saving && <Loader2 size={14} className="animate-spin" aria-hidden />}
+          {submitLabel}
+        </Button>
         <Button asChild variant="outline">
           <Link href={cancelHref}>Cancel</Link>
         </Button>
