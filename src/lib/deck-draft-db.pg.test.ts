@@ -83,7 +83,17 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
         },
       });
     }
-    const t = (f: (tx: never) => Promise<unknown>) => db.$transaction((tx) => f(tx as never), { isolationLevel: "Serializable", timeout: 60_000 });
+    const t = async <T = unknown>(f: (tx: never) => Promise<T>): Promise<T> => {
+      // Serializable, as the script runs it; the other real-Postgres files' serializable publishes can fail it with a false write conflict: retried.
+      const { isWriteConflict } = await import("./plan-draft-db");
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await db.$transaction((tx) => f(tx as never), { isolationLevel: "Serializable", timeout: 60_000 });
+        } catch (e) {
+          if (!isWriteConflict(e) || attempt >= 5) throw e;
+        }
+      }
+    };
     const dry = baseline.planBaseline(await baseline.loadBaselineState(db as never, code), new Date());
     if (dry.kind !== "create") throw new Error("fixture");
     draftId = ((await t((tx) => baseline.writeBaseline(tx, code, dry.hash.slice(0, 12), new Date(), "Test"))) as { draftId: string }).draftId;
@@ -240,7 +250,17 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
     const id = await newDeck({ mapping: { 4: "new", 6: "new" } });
     await db.deckExtractionItem.create({ data: { extractionId: id, key: "create:slide4", order: 0, slide: 4, subject: "New: Widget coaching", target: "x", field: "create", incoming: "old text", status: "NEW", decision: "REJECT", decidedBy: "Ada" } });
     const input = { planCode: code, revision: "v3", remaps: [{ slide: 4, charter: "Widget coaching", from: "new", code: si(1), si: "Widget coaching" }], by: "Test" };
-    const t = <T>(f: (tx: never) => Promise<T>) => db.$transaction((tx) => f(tx as never), { isolationLevel: "Serializable", timeout: 60_000 });
+    const t = async <T>(f: (tx: never) => Promise<T>): Promise<T> => {
+      // Serializable, as the script runs it; the other real-Postgres files' serializable publishes can fail it with a false write conflict: retried.
+      const { isWriteConflict } = await import("./plan-draft-db");
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await db.$transaction((tx) => f(tx as never), { isolationLevel: "Serializable", timeout: 60_000 });
+        } catch (e) {
+          if (!isWriteConflict(e) || attempt >= 5) throw e;
+        }
+      }
+    };
     const read = async () => ({ deck: await db.deckExtraction.findUniqueOrThrow({ where: { id }, select: { status: true, draftId: true, mapping: true } }), items: await db.deckExtractionItem.findMany({ where: { extractionId: id }, orderBy: { id: "asc" } }) });
     const before = await read();
 
