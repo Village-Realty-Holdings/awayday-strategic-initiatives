@@ -124,6 +124,7 @@ export const FILL_SYSTEM = [
 export function buildFillPrompt(gaps: readonly Gap[], slides: ReadonlyMap<number, Slide>): { system: string; user: string } {
   const bySlide = new Map<number, Gap[]>();
   for (const g of gaps) bySlide.set(g.slide, [...(bySlide.get(g.slide) ?? []), g]);
+  if (bySlide.size > SLIDES_PER_CALL) throw new Error(`At most ${SLIDES_PER_CALL} slides per call; batch the gaps first (batchGaps).`);
   const parts: string[] = [];
   for (const [n, list] of bySlide) {
     const slide = slides.get(n);
@@ -175,8 +176,23 @@ export function normalise(s: string): string {
     .trim();
 }
 
-const numbersIn = (s: string) => (s.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, ""));
-const wordsIn = (s: string) => normalise(s).toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'&-]*/gu) ?? [];
+// A minus counts as a sign only at the start of a number ("-5", "(-5)"), not in a range ("5-10").
+const numbersIn = (s: string) => (normalise(s).match(/(?<![\p{L}\p{N}.])-?\d+(?:[.,]\d+)*/gu) ?? []).map((n) => n.replace(/,/g, ""));
+const wordsIn = (s: string) => normalise(s).match(/[\p{L}\p{N}][\p{L}\p{N}'&-]*/gu) ?? [];
+const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+
+/** Is `quote` in `text` as whole words (not the middle of a word), after normalising both? */
+export function quotedOn(text: string, quote: string): boolean {
+  const t = normalise(text);
+  const q = normalise(quote);
+  if (!q) return false;
+  for (let at = t.indexOf(q); at >= 0; at = t.indexOf(q, at + 1)) {
+    const before = isWordChar(q[0]) ? t[at - 1] : undefined;
+    const after = isWordChar(q[q.length - 1]) ? t[at + q.length] : undefined;
+    if (!isWordChar(before) && !isWordChar(after)) return true;
+  }
+  return false;
+}
 
 /** Why a fill is refused, or null when it may become a proposal. */
 export function refuseFill(fill: Fill, wanted: ReadonlySet<string>, texts: ReadonlyMap<number, string>): string | null {
@@ -188,16 +204,19 @@ export function refuseFill(fill: Fill, wanted: ReadonlySet<string>, texts: Reado
   if (value.length > fieldMax(fill.field)) return `Longer than ${fieldMax(fill.field)} characters.`;
   if (quote.length < QUOTE_MIN || quote.length > QUOTE_MAX) return "No usable quote.";
   const text = texts.get(fill.slide);
-  if (!text || !normalise(text).includes(normalise(quote))) return "The quote is not on that slide word for word.";
+  if (!text || !quotedOn(text, quote)) return "The quote is not on that slide word for word.";
   const quoted = new Set(numbersIn(quote));
   if (numbersIn(value).some((n) => !quoted.has(n))) return "A number in the value is not in the quote.";
-  const inQuote = new Set(wordsIn(quote));
-  const valueWords = wordsIn(value);
   if (PEOPLE.has(fill.field) || fill.field === "name") {
-    if (valueWords.some((w) => !inQuote.has(w))) return "The value has words the quote doesn't.";
+    // Names exactly as the slide writes them, capitals included.
+    const inQuote = new Set(wordsIn(quote));
+    if (wordsIn(value).some((w) => !inQuote.has(w))) return "The value has words the quote doesn't, as the slide writes them.";
   } else {
     // Longer text may be trimmed or reflowed, but most of it must come from the quote.
-    const meaningful = valueWords.filter((w) => w.length >= 3 || /\d/.test(w));
+    const inQuote = new Set(wordsIn(quote).map((w) => w.toLowerCase()));
+    const meaningful = wordsIn(value)
+      .map((w) => w.toLowerCase())
+      .filter((w) => w.length >= 3 || /\d/.test(w));
     if (meaningful.length && meaningful.filter((w) => inQuote.has(w)).length * 2 < meaningful.length) return "Most of the value is not in the quote.";
   }
   return null;
