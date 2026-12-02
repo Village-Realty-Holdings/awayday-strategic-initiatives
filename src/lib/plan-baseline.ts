@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { currentSi, isReviewBriefRun, SI_SELECT } from "./charter-import-db";
-import type { ImportSnapshot } from "./charter-import-plan";
+import { readSnapshot, type ImportSnapshot } from "./charter-import-plan";
 import { snapshotFromRows, snapshotHash, type SnapshotRows } from "./plan-draft";
 
 // ---------------------------------------------------------------------------
@@ -54,18 +54,22 @@ export async function loadBaselineState(tx: Tx, planCode: string): Promise<Basel
   const runs = await tx.importRun.findMany({ where: { planVersionId: plan.id, status: "CONFIRMED" }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, sourceFileName: true, sourceRevision: true, createdAt: true, summary: true } });
   const kpiRows = await tx.kpiDefinition.findMany({ where: { metricKey: { in: areaRows.map((a) => `${plan.code}:${a.code}`) } }, orderBy: { metricKey: "asc" }, select: { metricKey: true, name: true, target: true } });
   const run = runs.find((r) => !isReviewBriefRun(r.summary)) ?? null;
+  // The newest 5000 audit rows since that import (newest first, then put in order); a reverted row doesn't name its set.
   const audits = run
     ? await tx.auditLog.findMany({
         where: { createdAt: { gt: run.createdAt }, entity: { in: ["Initiative", "StrategicArea", "KpiDefinition", "KpiMeasureMapping"] } },
-        orderBy: { createdAt: "asc" },
+        orderBy: { createdAt: "desc" },
         take: 5000,
         select: { after: true },
       })
     : [];
   const correctionsSince: string[] = [];
-  for (const a of audits) {
-    const source = a.after && typeof a.after === "object" && !Array.isArray(a.after) ? (a.after as Record<string, unknown>).source : undefined;
-    if (typeof source === "string" && /^[a-z0-9][a-z0-9-]{0,80}$/.test(source) && !correctionsSince.includes(source)) correctionsSince.push(source);
+  for (const a of audits.reverse()) {
+    const after = a.after && typeof a.after === "object" && !Array.isArray(a.after) ? (a.after as Record<string, unknown>) : null;
+    const source = after?.source;
+    if (after?.reverted === true || typeof source !== "string") continue;
+    const name = source.replace(/\s+/g, " ").trim();
+    if (/^[\w .:-]{1,100}$/.test(name) && !correctionsSince.includes(name)) correctionsSince.push(name);
   }
   return {
     plan,
@@ -193,6 +197,9 @@ export async function revertBaseline(tx: Tx, record: BaselineRecord): Promise<vo
   if (linked) refuse(`${linked} change(s) refer to version 1`);
   const release = releases.find((r) => r.id === record.releaseId);
   if (!release || release.number !== 1 || release.kind !== "BASELINE" || release.snapshotHash !== record.snapshotHash) refuse("version 1 is not the one the backfill wrote");
+  const stored = await tx.planRelease.findUnique({ where: { id: record.releaseId }, select: { snapshot: true } });
+  const snapshot = stored ? readSnapshot(stored.snapshot) : null;
+  if (!snapshot || snapshotHash(snapshot) !== record.snapshotHash) refuse("version 1's snapshot no longer matches what the backfill wrote");
   if (releases.length !== 1) refuse(`the plan has ${releases.length} published versions`);
   await tx.planDraft.delete({ where: { id: record.draftId } });
   await tx.auditLog.create({ data: { userId: null, action: "DELETE", entity: "PlanDraft", entityId: record.draftId, before: { plan: record.planCode, baseReleaseId: record.releaseId }, after: { reverted: true, source: BASELINE_SET } } });

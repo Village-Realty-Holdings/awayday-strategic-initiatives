@@ -43,6 +43,7 @@ async function main() {
       const path = snapshotFile(args, SET_FILE);
       const record = readBaselineRecord(JSON.parse(await readFile(path, "utf8")));
       if (typeof record === "string") throw new Error(`Refusing to revert: ${path} is ${record}. Nothing was written.`);
+      if (args.includes("--plan") && record.planCode !== planCode) throw new Error(`Refusing to revert: ${path} is for ${record.planCode}, not ${planCode}. Nothing was written.`);
       await prisma.$transaction((tx) => revertBaseline(tx as unknown as Tx, record), SCRIPT_TRANSACTION);
       console.log(`Reverted: removed the ${record.planCode} draft ${record.draftId} and version 1 ${record.releaseId}.`);
       return;

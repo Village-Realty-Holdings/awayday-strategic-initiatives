@@ -29,7 +29,8 @@ describe("plan versions", () => {
   it("groups a snapshot by pillar in order, SIs with no known pillar last", () => {
     const si = (name: string, area: string | null) => ({
       fields: { name, strategicArea: area, teamLead: "Lee", secondaryLead: null, valueWhenComplete: null, quantMetric: null, quantTarget: null, baseline: null, ebitdaValue: null, investmentCost: null, status: null },
-      tables: { risks: [{ risk: "R", mitigation: "M", owner: null }], dependencies: [], milestones: [] },
+      // Keys in another order, as stored JSON gives them back.
+      tables: { risks: [{ owner: "O", risk: "R", mitigation: "M" }], dependencies: [{ byWhen: null, owner: "F", title: "Need", dueAt: "2027-03-31" }], milestones: [{ dueAt: null, title: "Ms", owner: null }] },
       retiredAt: name === "Two" ? "2026-11-24" : null,
       retiredReason: name === "Two" ? "Merged" : null,
     });
@@ -47,6 +48,10 @@ describe("plan versions", () => {
     ]);
     expect(view[0].kpi).toEqual({ name: "Measure", target: "10" });
     expect(view[0].sis[0]).toMatchObject({ retired: "2026-11-24 · Merged", fields: [{ field: "teamLead", value: "Lee" }] });
-    expect(view[1].sis[0].tables[0]).toEqual({ table: "risks", rows: ["R · M"] });
+    expect(view[1].sis[0].tables).toEqual([
+      { table: "risks", rows: ["R · Mitigation: M · Owner: O"] },
+      { table: "dependencies", rows: ["Need · From: F · By: 2027-03-31"] },
+      { table: "milestones", rows: ["Ms"] },
+    ]);
   });
 });

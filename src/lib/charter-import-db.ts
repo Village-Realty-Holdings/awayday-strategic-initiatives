@@ -35,9 +35,10 @@ export const SI_SELECT = {
   baseline: true, ebitdaValue: true, investmentCost: true, status: true,
   planVersion: { select: { code: true } },
   strategicArea: { select: { code: true } },
-  riskLog: { orderBy: { order: "asc" }, select: { risk: true, mitigation: true, owner: true } },
-  actionItems: { where: { kind: "DEPENDENCY" }, orderBy: { order: "asc" }, select: { title: true, owner: true, dueAt: true, byWhen: true } },
-  milestones: { orderBy: { order: "asc" }, select: { title: true, owner: true, dueAt: true } },
+  // Rows the app added can share an order (add appends at the count, remove doesn't renumber): the id breaks the tie, so the read order is stable.
+  riskLog: { orderBy: [{ order: "asc" }, { id: "asc" }], select: { risk: true, mitigation: true, owner: true } },
+  actionItems: { where: { kind: "DEPENDENCY" }, orderBy: [{ order: "asc" }, { id: "asc" }], select: { title: true, owner: true, dueAt: true, byWhen: true } },
+  milestones: { orderBy: [{ order: "asc" }, { id: "asc" }], select: { title: true, owner: true, dueAt: true } },
 } as const satisfies Prisma.InitiativeSelect;
 
 export type SiRow = Prisma.InitiativeGetPayload<{ select: typeof SI_SELECT }>;

@@ -71,9 +71,9 @@ export default async function PlanVersionsPage() {
         )}
       </section>
 
-      <section aria-label="Charter imports before the draft" className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold text-ink">Charter imports before the draft</h2>
-        <p className="text-xs text-ink-muted">History only: these imports recorded no full snapshot, so they can&apos;t be viewed or restored as versions.</p>
+      <section aria-label="Charter imports" className="flex flex-col gap-3">
+        <h2 className="text-sm font-semibold text-ink">Charter imports</h2>
+        <p className="text-xs text-ink-muted">History only: imports of a charter export or deck, not published versions of the draft, so they can&apos;t be viewed or restored here.</p>
         {history.length === 0 ? (
           <p className="rounded-xl border border-border bg-surface p-4 text-sm text-ink-muted">No charter imports recorded.</p>
         ) : (
@@ -87,7 +87,6 @@ export default async function PlanVersionsPage() {
                 <span className="text-ink-faint">
                   {day(h.createdAt)}
                   {h.createdBy ? ` · ${h.createdBy}` : ""}
-                  {h.hasSnapshot ? " · snapshot kept" : ""}
                 </span>
               </li>
             ))}

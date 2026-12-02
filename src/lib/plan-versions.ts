@@ -1,5 +1,6 @@
 import { isReviewBriefRun } from "@/lib/charter-import-db";
 import { readSnapshot, type ImportSnapshot } from "@/lib/charter-import-plan";
+import { getActivePlan } from "@/lib/active-plan";
 import { planDraftEnabled } from "@/lib/plan-draft-db";
 import { prisma } from "@/lib/prisma";
 
@@ -56,27 +57,27 @@ export function charterHistory(runs: readonly { id: string; sourceFileName: stri
 /** Whether the draft's pages show: the `plan.draft` setting is "on" and there is an active plan. */
 export async function draftPlan(): Promise<{ id: string; code: string; title: string } | null> {
   if (!(await planDraftEnabled(prisma))) return null;
-  return prisma.planVersion.findFirst({ where: { active: true }, orderBy: { updatedAt: "desc" }, select: { id: true, code: true, title: true } });
+  return getActivePlan();
 }
 
 export async function loadPlanVersions(plan: { id: string; code: string; title: string }): Promise<PlanVersions> {
-  const [versions, draft, runs] = await Promise.all([
-    prisma.planRelease.findMany({ where: { planVersionId: plan.id }, orderBy: { number: "desc" }, take: 200, select: VERSION_SELECT }),
+  const [versions, draft] = await Promise.all([
+    prisma.planRelease.findMany({ where: { planVersionId: plan.id }, orderBy: { number: "desc" }, take: 200, select: { ...VERSION_SELECT, importRunId: true } }),
     prisma.planDraft.findUnique({ where: { planVersionId: plan.id }, select: { id: true, baseRelease: { select: { number: true } }, _count: { select: { changes: { where: { undoneAt: null, releaseId: null } } } } } }),
-    prisma.importRun.findMany({
-      where: { planVersionId: plan.id, status: "CONFIRMED" },
-      orderBy: { createdAt: "desc" },
-      take: 100,
-      select: { id: true, sourceFileName: true, sourceRevision: true, createdAt: true, createdBy: true, summary: true },
-    }),
   ]);
-  // A publish writes through the importer, so its own run is a version, not history.
-  const published = new Set((await prisma.planRelease.findMany({ where: { planVersionId: plan.id, importRunId: { not: null } }, select: { importRunId: true } })).map((r) => r.importRunId));
+  // A publish writes through the importer, so its own run is a version, not history; review briefs aren't charter imports.
+  const published = versions.map((v) => v.importRunId).filter((id): id is string => id !== null);
+  const runs = await prisma.importRun.findMany({
+    where: { planVersionId: plan.id, status: "CONFIRMED", id: { notIn: published } },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    select: { id: true, sourceFileName: true, sourceRevision: true, createdAt: true, createdBy: true, summary: true },
+  });
   return {
     plan,
     draft: draft ? { id: draft.id, baseNumber: draft.baseRelease?.number ?? null, openChanges: draft._count.changes } : null,
-    versions: versions.map((v) => ({ ...v, counts: readCounts(v.counts) })),
-    history: charterHistory(runs.filter((r) => !published.has(r.id))),
+    versions: versions.map((v) => ({ id: v.id, number: v.number, kind: v.kind, publishedAt: v.publishedAt, publishedBy: v.publishedBy, note: v.note, counts: readCounts(v.counts) })),
+    history: charterHistory(runs),
   };
 }
 
@@ -92,6 +93,8 @@ export type SnapshotSiView = { code: string; name: string; retired: string | nul
 export type SnapshotAreaView = { code: string; name: string; fields: { field: string; value: string | null }[]; kpi: { name: string | null; target: string | null } | null; sis: SnapshotSiView[] };
 
 const text = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));
+/** One table row as read: its main text, then each named column that has a value (names, not key order: stored JSON reorders keys). */
+const row = (main: unknown, cols: [string, unknown][]) => [text(main) ?? "—", ...cols.filter(([, v]) => text(v) !== null).map(([k, v]) => `${k}: ${text(v)}`)].join(" · ");
 
 /** A snapshot grouped by area for reading: each area's fields and measure, then its SIs (SIs with no known area last). */
 export function snapshotView(snapshot: ImportSnapshot, planCode: string, siFields: readonly string[], areaFields: readonly string[]): SnapshotAreaView[] {
@@ -108,10 +111,11 @@ export function snapshotView(snapshot: ImportSnapshot, planCode: string, siField
       name: text(si.fields.name) ?? code,
       retired: si.retiredAt ? `${si.retiredAt}${si.retiredReason ? ` · ${si.retiredReason}` : ""}` : null,
       fields: siFields.map((field) => ({ field, value: text(si.fields[field as keyof typeof si.fields]) })),
-      tables: (["risks", "dependencies", "milestones"] as const).map((table) => ({
-        table,
-        rows: si.tables[table].map((r) => Object.values(r).filter((v) => v !== null && v !== "").join(" · ")),
-      })),
+      tables: [
+        { table: "risks", rows: si.tables.risks.map((r) => row(r.risk, [["Mitigation", r.mitigation], ["Owner", r.owner]])) },
+        { table: "dependencies", rows: si.tables.dependencies.map((d) => row(d.title, [["From", d.owner], ["By", d.byWhen ?? d.dueAt]])) },
+        { table: "milestones", rows: si.tables.milestones.map((m) => row(m.title, [["Owner", m.owner], ["Due", m.dueAt]])) },
+      ],
     };
     (areas.find((a) => a.code === si.fields.strategicArea) ?? none).sis.push(view);
   }

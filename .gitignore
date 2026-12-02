@@ -219,3 +219,5 @@ prisma/generated/
 
 # Before-snapshots written by the reviewed configuration scripts
 .october-*-before.json
+# Undo record of the plan draft backfill (prisma/backfill-plan-draft.ts), and any set aside
+.plan-draft-baseline.json*

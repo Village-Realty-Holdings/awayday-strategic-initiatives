@@ -48,6 +48,16 @@ describe.skipIf(!url)("plan baseline backfill on real Postgres", () => {
     await db.$disconnect();
   });
 
+  it("reads table rows that share an order in a stable order", async () => {
+    const si = await db.initiative.findFirstOrThrow({ where: { code: `${code}-SI-1` }, select: { id: true } });
+    await db.initiativeMilestone.createMany({ data: [{ initiativeId: si.id, title: "Tied A", order: 5 }, { initiativeId: si.id, title: "Tied B", order: 5 }] });
+    const read = async () => (await mod.loadBaselineState(db as unknown as Tx, code)).rows.sis.find((s) => s.code === `${code}-SI-1`)!.tables.milestones.map((m) => m.title);
+    const first = await read();
+    await db.initiativeMilestone.updateMany({ where: { initiativeId: si.id, title: "Tied A" }, data: { completedAt: new Date() } });
+    expect(await read()).toEqual(first);
+    await db.initiativeMilestone.deleteMany({ where: { initiativeId: si.id, title: { startsWith: "Tied" } } });
+  });
+
   it("writes version 1 of the live rows and an empty draft on it, audited, and refuses a stale hash", async () => {
     const dry = mod.planBaseline(await mod.loadBaselineState(db as unknown as Tx, code), at);
     expect(dry.kind).toBe("create");
@@ -57,7 +67,11 @@ describe.skipIf(!url)("plan baseline backfill on real Postgres", () => {
     expect(dry.counts).toMatchObject({ sis: 2, areas: 1, kpis: 1, milestones: 2 });
 
     await expect(tx((t) => mod.writeBaseline(t, code, "0".repeat(12), at, "Test"))).rejects.toThrow(/changed since the dry run/);
-    const record = await tx((t) => mod.writeBaseline(t, code, dry.hash.slice(0, 12), at, "Test"));
+    // Two applies at once: exactly one writes.
+    const both = await Promise.allSettled([0, 1].map(() => tx((t) => mod.writeBaseline(t, code, dry.hash.slice(0, 12), at, "Test"))));
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await db.planRelease.count({ where: { planVersionId: planId } })).toBe(1);
+    const record = (both.find((r) => r.status === "fulfilled") as PromiseFulfilledResult<Awaited<ReturnType<typeof mod.writeBaseline>>>).value;
     const release = await db.planRelease.findUniqueOrThrow({ where: { id: record.releaseId } });
     expect(release).toMatchObject({ number: 1, kind: "BASELINE", snapshotHash: dry.hash, importRunId: null });
     expect(await db.planDraft.findUniqueOrThrow({ where: { id: record.draftId } })).toMatchObject({ baseReleaseId: release.id, revision: 0, nextSeq: 1 });
