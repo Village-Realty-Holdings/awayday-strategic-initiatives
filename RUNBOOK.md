@@ -74,10 +74,14 @@ The publish is one transaction. If it fails, live and the draft are as they were
 | "The draft holds N unpublished changes and can take 5000 at most" | Publish, or undo some; undone changes don't count, and a publish clears them from the draft |
 | "AI features are off, so an AI-inferred value can't be put back in the draft" | Turn AI features on to redo it, or leave it undone |
 | "Claude's answer couldn't be read for N of the M calls" | The other calls' values are saved; press Fill gaps with AI again to retry the slides that stay blank |
-| "<Month> hasn't started. An admin starts a month's review before it takes updates" | An admin starts that month's review (Start review), or the update is filed under the right month |
+| "<Month> hasn't started. An admin starts a month's review before it takes updates" (an SI update, a pillar's value or status, the month's details or so-whats, a sent brief) | An admin starts that month's review (Start review), or the entry is filed under the right month. An admin who sets a future default month should start that month's review too, or Inbox opens on a month that refuses updates |
+| "Choose the month this update is for" | The update form was posted without its month; reload Inbox and save again |
+| "The risks couldn't be read; nothing was saved", or "At most 50 rows in milestones" on the charter form | Reload the form. With more than 50 rows stored, remove some on the initiative's page first: the form saves a whole table at a time |
 | A staged change refused for "without naming or quoting a document", or for "Basis:" in its reason | Ask the assistant again: the reason is public, so it can't name a Resource; the basis is recorded on its own |
 | The deck page says "The plan draft can't be read" | Fix what the message names on the plan draft first (it is the draft's own error) |
 
-A change undone before a publish stays in the list under **All** as history; it has no Redo, because it was made on an earlier version.
+A change undone before a publish stays in the list under **All** as history; it has no Redo, because it was made on an earlier version. (A version published by code from before this rule recorded only its last active change, so on a test copy published earlier a few such changes can still show Redo until the next publish; production has never had the setting on.)
+
+A deck read against another plan, or opened while the active plan has no draft, shows why and offers only Discard: upload it again once the plan has its draft.
 
 **Stopping a turn.** Stop, or closing the panel, aborts the model call from the browser: both assistants do this, so closing the **month assistant's** panel now also stops its turn. Whether the abort reaches the Worker on Cloudflare may need the `enable_request_signal` compatibility flag, which `wrangler.jsonc` doesn't set. This is **unverified**, and the Wrangler change is engineering's. Until then, a turn whose Stop did not reach the server still runs and is billed, up to its limits, and in the draft assistant the person's next send is refused while it runs (a turn counts as gone 30 seconds after its last beat).

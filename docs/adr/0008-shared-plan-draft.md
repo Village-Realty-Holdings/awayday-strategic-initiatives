@@ -42,7 +42,10 @@
   change made so far (`PlanRelease.throughSeq`): the active ones are published, and the
   undone ones become history. They stay listed under "All", are no longer read into the
   draft, and can't be redone onto a base they were never made on.
-- **Every write takes the draft's lock** (an update of `PlanDraft.revision`) first,
+- **Every write that adds or undoes a change takes the draft's lock** (an update of
+  `PlanDraft.revision`, which open screens watch) first; deck work that changes nothing
+  in the draft (a comparison, a rejection, a mapping) holds the same row without moving
+  the revision. All of it runs
   in a read committed transaction, and writes its audit rows in the same transaction.
   A write names the value it saw; if the field moved, it is refused (409) and the
   answer says who set what.

@@ -121,7 +121,10 @@ restore of a version ─────────── RESTORE ─┘         �
 | Review assistant, the month's (Edit Mode) | Admins | Suggestions; with the draft on, staged changes too |
 | Draft assistant | Admins, editors, an SI's lead by its linked account | Staged changes |
 | Fill gaps with AI (decks) | Admins | Deck proposals with a quote |
-| Ask, charter assists, reading a Resource's values | As each page allows | See ADR 0005 to 0007 |
+| Ask | Everyone with app access, scoped by role | See ADR 0005 to 0007 |
+| Charter assists | Editors, admins | Text for the form; nothing is saved by it |
+| Draft from a name (new initiative) | Admins | Text for the form |
+| Reading a Resource's values | Admins | See ADR 0006, 0007 |
 
 - **The first three never write live or draft values on their own:** a person accepts
   a suggestion, adds a staged change, or accepts a proposal, with their own rights.

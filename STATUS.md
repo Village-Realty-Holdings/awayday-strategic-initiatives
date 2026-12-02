@@ -1,5 +1,58 @@
 # Status
 
+## Local, not pushed: full review of the project, two rounds (2026-12-02, branch `review/si-full`, from `stable/si-p7` `bd79ba5`)
+
+- **Local only:** not pushed, not deployed, not reviewed by engineering, no data step
+  run. No schema, migration, dependency, CI or Wrangler change. `session.ts` and the
+  other auth internals are untouched; access checks are **stricter** in their callers
+  (below), which engineering should review with the rest of the chain.
+- **What it was:** eleven fresh-context reviews over two rounds (the plan draft's
+  storage and publish; decks and AI fill; edits, access and MCP; the assistant; how the
+  steps work together; every other entry point; documents and dead code; then the fix
+  commits themselves, every screen as each kind of person, a second security pass, and
+  the review's numbers and statuses), each followed by fixes with tests.
+- **Fixed, the ones that matter most:**
+  - **The draft could lock itself for good.** Undone changes were never cleared, and at
+    5,000 unpublished rows every load, save and publish refused. Now a publish settles
+    every change made so far (`PlanRelease.throughSeq`), undone ones don't count, and a
+    write is refused before the limit.
+  - **`/quadrant` had no access check of its own**, and server actions checked the role
+    but not app access, so a person whose access was withdrawn could still save. Every
+    page and action under `(app)` now calls `requireApp`, `requireAppEditor`
+    (`src/lib/app-guards.ts`) or `requireAdmin`; `tests/app-entry-guards.test.ts`
+    checks every page and every exported action.
+  - **A publish that waited for the draft's lock** could go through for an admin demoted
+    meanwhile, or after the setting went off. It now locks the admin's row and the
+    setting row; a real-Postgres test covers it.
+  - **An SI with unpublished edits could be retired in the draft**, leaving a draft
+    that couldn't be published. Refused now, naming the fields.
+  - **A month that hasn't started** could be opened by any editor or lead (an update, a
+    pillar value, a sent brief), and became everyone's home month. Only an admin starts
+    a future month now.
+  - **The charter form could delete rows**: a table it couldn't read, or one over 50
+    rows, was saved as fewer rows. Refused now; table edits are audited in the same
+    transaction.
+  - **The assistant:** a change's reason can't name a Resource or state its own basis
+    (checked in code); a draft turn is ended at 15 minutes.
+  - **AI fill:** an answer that can't be read no longer stops every later run.
+  - Documents corrected where the code said otherwise (README, ARCHITECTURE, SETUP,
+    DEPLOYMENT, RUNBOOK, ADR 0008 and the status lines of ADR 0004 to 0007).
+- **Left open, for a decision or for engineering** (the full list with reasons is in
+  the review report kept with the project's plans):
+  - Single milestones, dependencies and retirement on the SI page and through MCP
+    still save **live** while the draft holds the SI (ADR 0008, Consequences).
+  - **KPI status rules** on the scorecard: a lower-is-better measure whose target has
+    no "<" is judged as higher-is-better; the scorecard and the headline use different
+    rules; "this year" is fixed at 2026; a month's figure isn't limited to that month.
+    Changes to KPI calculation need engineering review (AGENTS.md §1), so none was made.
+  - Ask sends the admin-entered EBITDA build to every role.
+  - Better Auth's own admin and consent endpoints, and localhost in the trusted
+    origins (engineering-owned).
+- **Checks at the last commit:** `npm run typecheck`, `npm run lint`, `npm run build`
+  pass; `npm test` **1704 passed** (153 files), three runs in a row, with the
+  real-Postgres tests on a disposable database (`PLAN_DRAFT_TEST_DATABASE_URL`).
+  No real AI call was made (the model is mocked in every test).
+
 ## Local, not pushed: P7, the plan draft's documents and cleanup (2026-12-02, branch `feat/plan-draft-docs`)
 
 - **Local only:** not pushed, not deployed, not reviewed by engineering, no data step
