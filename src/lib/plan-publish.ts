@@ -101,8 +101,10 @@ export function draftToExport(state: ImportSnapshot, plan: { code: string; title
   return { ok: true, data: parsed.data, kpiOverride };
 }
 
-export type LiveDriftReason = "restored-live" | "deleted-live" | "reason-changed-live";
+export type LiveDriftReason = "restored-live" | "deleted-live" | "retirement-changed-live" | "objective-changed-live";
 export type LiveDrift = { key: string; subject: string; field: string; reason: LiveDriftReason; live: unknown; draft: unknown; base: unknown };
+/** A value a publish writes itself, because the importer can't: a same-day retirement reason, or an objective the draft cleared. */
+export type DirectWrite = { code: string; field: "retiredReason" | "valueWhenComplete"; from: string | null; to: string | null };
 export type Reconciled = {
   /** Decisions the importer can't see: the admin chooses keep live or take draft. */
   drift: LiveDrift[];
@@ -112,79 +114,122 @@ export type Reconciled = {
   keepUnlisted: string[];
   /** Measures the export must not recreate. */
   kpiNone: string[];
-  /** Retirement reasons to write (the importer doesn't compare them). */
-  reasons: { code: string; from: string | null; to: string | null }[];
+  /** The importer's own flags a decision here already covers: accepted, not asked twice. */
+  covered: string[];
+  writes: DirectWrite[];
   errors: string[];
   warnings: string[];
 };
 
-const RETIRED_EDITABLE = (si: ImportSnapshot["sis"][string]) => [
-  ...Object.keys(si.fields).filter((f) => f !== "status"),
-  ...TABLES,
-];
-const valueOf = (si: ImportSnapshot["sis"][string] | undefined, field: string): unknown =>
+type Si = ImportSnapshot["sis"][string];
+const RETIRED_EDITABLE = (si: Si) => [...Object.keys(si.fields).filter((f) => f !== "status"), ...TABLES];
+const valueOf = (si: Si | undefined, field: string): unknown =>
   si ? ((TABLES as readonly string[]).includes(field) ? si.tables[field as (typeof TABLES)[number]] : si.fields[field as keyof typeof si.fields]) ?? null : undefined;
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
+/** An SI's retirement as compared: its day and reason (a blank reason is none); active is both null. */
+const retirementOf = (si: Si | undefined) => ({ at: si?.retiredAt ?? null, reason: si?.retiredAt ? text(si.retiredReason) : null });
+const sameRetirement = (x: ReturnType<typeof retirementOf>, y: ReturnType<typeof retirementOf>) => x.at === y.at && x.reason === y.reason;
+const showRetirement = (r: ReturnType<typeof retirementOf>) => (r.at ? `retired ${r.at} · ${r.reason ?? "no reason"}` : "active");
 
 /**
  * What the charter importer can't decide for a publish, worked out from the
- * base version, the draft and live (design §7). An undecided choice is read as
- * keep live, which is never a write; the publish refuses until every one is made.
- * - An SI retired in the base and the draft but brought back live: keep it
- *   active (left alone) or retire it again.
- * - An SI or measure in the base but deleted live: keep it deleted or recreate
- *   it. A retired one, or one the draft created and then retired before it was
- *   ever published, is left out.
- * - A retirement live and in the draft on the same day: nothing for the
- *   importer; a reason the draft changed is written, one changed live is a choice.
+ * base version, the draft and live (design §7). A live value that differs
+ * from both the base and the draft changed outside the draft: the admin
+ * chooses keep live or take draft. An undecided choice is read as keep live,
+ * which is never a write; the publish refuses until every one is made.
+ * - An SI retired in the base but active live, which the draft holds retired:
+ *   keep it active (left alone) or retire it as the draft has it.
+ * - An SI or measure in the base but deleted live: keep it deleted or
+ *   recreate it. A retired one, or one the draft created and retired before
+ *   it was ever published, is left out.
+ * - A retirement (day and reason) both live and in the draft: unchanged is
+ *   left out; one live changed is a choice; otherwise the draft's goes live
+ *   (a new day through the importer, a same-day reason written here).
  * - Edits the draft made to an SI it holds retired can't go live (the importer
  *   writes a retired SI's retirement only): refused, naming the SI.
+ * - An objective the draft cleared (the importer reads a blank objective as
+ *   "keep what's stored"): written here, or a choice if live changed it too.
  */
 export function reconcileLive(draft: ImportSnapshot, base: ImportSnapshot, live: ImportSnapshot, choices: Readonly<Record<string, "keep" | "take">>): Reconciled {
-  const out: Reconciled = { drift: [], omit: [], keepUnlisted: [], kpiNone: [], reasons: [], errors: [], warnings: [] };
+  const out: Reconciled = { drift: [], omit: [], keepUnlisted: [], kpiNone: [], covered: [], writes: [], errors: [], warnings: [] };
   const take = (key: string) => choices[key] === "take";
+  const needsReason = (code: string, d: Si) => {
+    if (!text(d.retiredReason)) out.errors.push(`${code} has no retirement reason in the draft, so its retirement can't be published; give one in the draft, or keep live.`);
+  };
   for (const [code, d] of Object.entries(draft.sis)) {
     const b = base.sis[code];
     const l = live.sis[code];
-    const name = String(d.fields.name ?? code);
+    const subject = `${code} ${String(d.fields.name ?? code)}`;
     if (!l) {
       if (d.retiredAt) {
         out.omit.push(code);
         out.warnings.push(b ? `${code} was deleted live; it stays deleted.` : `${code} was added in the draft and retired before it was published; it is left out.`);
       } else if (b) {
         const key = `${code}:deleted`;
-        out.drift.push({ key, subject: `${code} ${name}`, field: "deleted", reason: "deleted-live", live: "(deleted)", draft: "active", base: "active" });
+        out.drift.push({ key, subject, field: "deleted", reason: "deleted-live", live: "deleted", draft: "active", base: showRetirement(retirementOf(b)) });
         if (!take(key)) out.omit.push(code);
       }
       continue;
     }
-    if (!d.retiredAt) continue;
-    const edited = RETIRED_EDITABLE(d).filter((f) => !same(valueOf(d, f), valueOf(b, f) ?? null) && !same(valueOf(d, f), valueOf(l, f)));
-    if (edited.length) out.errors.push(`${code} is retired in the draft, so its ${edited.join(", ")} change${edited.length === 1 ? "" : "s"} can't go live; undo ${edited.length === 1 ? "it" : "them"}, or bring ${code} back first.`);
-    if (!l.retiredAt) {
-      if (b?.retiredAt && b.retiredAt === d.retiredAt) {
-        const key = `${code}:restored-live`;
-        out.drift.push({ key, subject: `${code} ${name}`, field: "retiredAt", reason: "restored-live", live: "active", draft: `retired ${d.retiredAt}`, base: `retired ${b.retiredAt}` });
-        if (!take(key)) {
-          out.omit.push(code);
-          out.keepUnlisted.push(code);
+    if (!d.retiredAt) {
+      // The draft cleared the objective; live still has one.
+      const dv = text(d.fields.valueWhenComplete);
+      const lv = text(l.fields.valueWhenComplete);
+      const bv = b ? text(b.fields.valueWhenComplete) : null;
+      if (dv === null && lv !== null && bv !== null) {
+        const write: DirectWrite = { code, field: "valueWhenComplete", from: lv, to: null };
+        if (lv === bv) out.writes.push(write);
+        else {
+          const key = `${code}:objective-cleared`;
+          out.drift.push({ key, subject, field: "valueWhenComplete", reason: "objective-changed-live", live: lv, draft: null, base: bv });
+          if (take(key)) out.writes.push(write);
         }
       }
       continue;
     }
-    if (l.retiredAt !== d.retiredAt) continue; // a changed date: the importer flags and writes it, with its reason
-    out.omit.push(code);
-    if (same(d.retiredReason ?? null, l.retiredReason ?? null)) continue;
-    const reason = { code, from: l.retiredReason ?? null, to: d.retiredReason ?? null };
-    if (b?.retiredAt === d.retiredAt && same(d.retiredReason ?? null, b.retiredReason ?? null)) {
-      const key = `${code}:retiredReason`;
-      out.drift.push({ key, subject: `${code} ${name}`, field: "retiredReason", reason: "reason-changed-live", live: reason.from, draft: reason.to, base: b.retiredReason ?? null });
-      if (take(key)) out.reasons.push(reason);
-    } else out.reasons.push(reason);
+    const edited = RETIRED_EDITABLE(d).filter((f) => !same(valueOf(d, f), valueOf(b, f) ?? null) && !same(valueOf(d, f), valueOf(l, f)));
+    if (edited.length) out.errors.push(`${code} is retired in the draft, so its ${edited.join(", ")} change${edited.length === 1 ? "" : "s"} can't go live; undo ${edited.length === 1 ? "it" : "them"}, or bring ${code} back first.`);
+    const lr = retirementOf(l);
+    const br = retirementOf(b);
+    const dr = retirementOf(d);
+    if (!l.retiredAt) {
+      if (b?.retiredAt) {
+        const key = `${code}:restored-live`;
+        out.drift.push({ key, subject, field: "retiredAt", reason: "restored-live", live: "active", draft: showRetirement(dr), base: showRetirement(br) });
+        if (!take(key)) {
+          out.omit.push(code);
+          out.keepUnlisted.push(code);
+          continue;
+        }
+      }
+      needsReason(code, d);
+      continue;
+    }
+    if (sameRetirement(lr, dr)) {
+      out.omit.push(code);
+      continue;
+    }
+    if (!sameRetirement(lr, br)) {
+      const key = `${code}:retirement`;
+      out.drift.push({ key, subject, field: "retiredAt", reason: "retirement-changed-live", live: showRetirement(lr), draft: showRetirement(dr), base: showRetirement(br) });
+      if (!take(key)) {
+        out.omit.push(code);
+        continue;
+      }
+    }
+    // The draft's retirement goes live.
+    if (lr.at === dr.at) {
+      out.omit.push(code);
+      out.writes.push({ code, field: "retiredReason", from: lr.reason, to: dr.reason });
+    } else {
+      out.covered.push(`${code}:retiredAt`);
+      needsReason(code, d);
+    }
   }
   for (const key of Object.keys(draft.kpis)) {
     if (!base.kpis[key] || live.kpis[key]) continue;
     const k = `${key}:deleted`;
-    out.drift.push({ key: k, subject: `Measure ${key}`, field: "deleted", reason: "deleted-live", live: "(deleted)", draft: draft.kpis[key].name ?? key, base: base.kpis[key].name ?? key });
+    out.drift.push({ key: k, subject: `Measure ${key}`, field: "deleted", reason: "deleted-live", live: "deleted", draft: draft.kpis[key].name ?? key, base: base.kpis[key].name ?? key });
     if (!take(k)) out.kpiNone.push(key);
   }
   return out;

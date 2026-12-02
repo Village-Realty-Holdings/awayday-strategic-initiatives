@@ -97,8 +97,11 @@ async function prepare(tx: Tx, draftId: string, choices: Readonly<Record<string,
   const keepUnlisted = [...added, ...rec.keepUnlisted];
   const prior = { snapshot: loaded.base, label: `version ${base.number}` };
   const first = await loadCharterState(tx, exp.data, { decisions: { accept: [], keep: [] }, prior, keepUnlisted, kpiOverride: exp.kpiOverride });
-  const { auto, drift } = classifyFlags(planCharterImport(first.input), loaded.base);
-  const accept = [...auto, ...drift.filter((f) => choices[f.key] === "take").map((f) => f.key)];
+  const classified = classifyFlags(planCharterImport(first.input), loaded.base);
+  // A retirement decided above (live changed it too) isn't asked again as the importer's flag: taking the draft's accepts it.
+  const covered = new Set(rec.covered);
+  const drift = classified.drift.filter((f) => !covered.has(f.key));
+  const accept = [...classified.auto, ...classified.drift.filter((f) => covered.has(f.key) || choices[f.key] === "take").map((f) => f.key)];
   const keep = drift.filter((f) => choices[f.key] === "keep").map((f) => f.key);
   const state = { ...first, input: { ...first.input, decisions: { accept, keep } } };
   const importPlan = planCharterImport(state.input);
@@ -117,7 +120,7 @@ function toPreview(p: Prepared): PublishPreview {
     nextNumber: p.nextNumber,
     openChanges: openChanges(p.loaded.changes).length,
     hash: p.hash,
-    lines: p.importPlan ? [...previewLines(p.importPlan), ...(p.live?.reasons ?? []).map((r) => ({ subject: r.code, field: "retiredReason", from: r.from, to: r.to }))] : [],
+    lines: p.importPlan ? [...previewLines(p.importPlan), ...(p.live?.writes ?? []).map((w) => ({ subject: w.code, field: w.field, from: w.from, to: w.to }))] : [],
     drift: driftItems(p),
     errors: p.errors,
     warnings: p.warnings,
@@ -166,10 +169,11 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
       // Every row's audit names the version it went live in; the PlanRelease audit row lists the draft changes.
       auditExtra: { release: p.nextNumber, draftId },
     });
-    // Retirement reasons the importer doesn't compare: written here, audited the same way.
-    for (const r of p.live?.reasons ?? []) {
-      const row = await tx.initiative.update({ where: { code: r.code }, data: { retiredReason: r.to }, select: { id: true } });
-      await tx.auditLog.create({ data: { userId: actor.id, action: "UPDATE", entity: "Initiative", entityId: row.id, before: { retiredReason: r.from }, after: { retiredReason: r.to, importRun: written.run, source: PUBLISH_SOURCE, revision: `v${p.nextNumber}`, release: p.nextNumber, draftId } } });
+    // Values the importer can't write (a same-day retirement reason, a cleared objective): written here, audited the same way.
+    for (const w of p.live?.writes ?? []) {
+      const data = w.field === "retiredReason" ? { retiredReason: w.to } : { valueWhenComplete: w.to };
+      const row = await tx.initiative.update({ where: { code: w.code }, data, select: { id: true } });
+      await tx.auditLog.create({ data: { userId: actor.id, action: "UPDATE", entity: "Initiative", entityId: row.id, before: { [w.field]: w.from }, after: { [w.field]: w.to, importRun: written.run, source: PUBLISH_SOURCE, revision: `v${p.nextNumber}`, release: p.nextNumber, draftId } } });
     }
     const live = snapshotFromRows(await loadPlanRows(tx, p.plan));
     const restored = await tx.planChange.findFirst({ where: { id: { in: open.map((c) => c.id) }, source: "RESTORE", restoredFromReleaseId: { not: null } }, orderBy: { seq: "desc" }, select: { restoredFromReleaseId: true } });
@@ -217,7 +221,7 @@ async function restorePlan(tx: Tx, draftId: string, number: number): Promise<{ r
   const release = Number.isInteger(number) && number > 0 && number <= MAX_VERSION ? await tx.planRelease.findUnique({ where: { planVersionId_number: { planVersionId: loaded.draft.planVersionId, number } }, select: { id: true, snapshot: true } }) : null;
   const snapshot: ImportSnapshot | null = release ? readSnapshot(release.snapshot) : null;
   if (!release || !snapshot) throw new DraftRefused("There is no such version.", 404);
-  const { changes, problems } = restoreChanges(loaded.state, snapshot, { number, effectiveDate: today() });
+  const { changes, problems } = restoreChanges(loaded.state, snapshot, { number, effectiveDate: today(), base: loaded.base });
   if (changes.length > MAX_CHANGES_PER_CALL) problems.push(`Restoring version ${number} takes ${changes.length} changes, more than the ${MAX_CHANGES_PER_CALL} one restore can add; publish or undo part of the draft first.`);
   return { release, loaded, preview: { number, changes, problems, hash: restoreHash(changes) } };
 }

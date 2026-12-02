@@ -21,7 +21,7 @@ describe.skipIf(!url)("plan baseline backfill on real Postgres", () => {
       try {
         return await db.$transaction((t) => f(t as unknown as Tx), { isolationLevel: "Serializable", timeout: 60_000 });
       } catch (e) {
-        if ((e as { code?: string }).code !== "P2034" || attempt >= 5) throw e;
+        if (!(await import("./plan-draft-db")).isWriteConflict(e) || attempt >= 5) throw e;
       }
     }
   };

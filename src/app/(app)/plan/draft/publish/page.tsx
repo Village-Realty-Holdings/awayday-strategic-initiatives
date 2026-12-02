@@ -22,7 +22,8 @@ const REASON: Record<string, string> = {
   "retirement-changed": "retirement changed live outside the draft",
   "restored-live": "brought back live outside the draft; the draft still has it retired",
   "deleted-live": "deleted live outside the draft; keep it deleted, or recreate it",
-  "reason-changed-live": "retirement reason changed live outside the draft",
+  "retirement-changed-live": "retirement (day or reason) changed live outside the draft",
+  "objective-changed-live": "the draft clears the objective, which changed live outside the draft",
 };
 
 /** The Publish dialog (design §7, §11): what goes live, the drift to decide, a note, confirm. Admins only. */

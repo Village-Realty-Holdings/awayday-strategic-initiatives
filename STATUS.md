@@ -12,10 +12,12 @@
   decides (keep live / take draft); the draft's own lead changes,
   retirements and bring-backs are accepted, as permission-checked. Also
   decided by the admin, never automatically: an SI retired in the draft but
-  brought back live, an SI or measure deleted live, a retirement reason
-  changed live. Edits the draft made to an SI it holds retired are refused
-  (the importer writes a retired SI's retirement only); a same-day reason
-  the draft corrects is written and audited. One serializable transaction
+  brought back live, an SI or measure deleted live, a retirement (day or
+  reason) or an objective the draft clears changed live too. Edits the
+  draft made to an SI it holds retired are refused (the importer writes a
+  retired SI's retirement only); a same-day reason the draft corrects and
+  an objective it clears (the importer reads a blank objective as "keep")
+  are written and audited. One serializable transaction
   (the importer's rule: a live edit committed meanwhile fails it, and the
   retry finds the preview stale) that takes the draft lock first: recheck
   the preview hash (open changes + live's draft fields, not SI status),
@@ -27,7 +29,8 @@
   editor, restore, SIs brought back or deleted live, retirement reasons.
 - **Restore:** version k's values come back into the draft as one RESTORE
   batch (SIs added since are retired, never deleted); the next publish
-  makes them live.
+  makes them live. An SI version k holds retired comes back retired with
+  its other values as last published, so the draft stays publishable.
 - **Importer, three narrow additions:** a publish's own ImportRun is never
   taken as "what the file last said" (a later CLI or deck import still
   compares against the last file import); a per-area measure override so a

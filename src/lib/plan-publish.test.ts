@@ -188,8 +188,11 @@ describe("reconcileLive: what the importer can't decide", () => {
     const live = structuredClone(base());
     delete live.sis[code];
     const r = reconcileLive(base(), base(), live, {});
-    expect(r.drift.map((d) => d.key)).toEqual([`${code}:deleted`]);
+    expect(r.drift.map((d) => [d.key, d.base])).toEqual([[`${code}:deleted`, "active"]]);
     expect(r.omit).toEqual([code]);
+    // The base had it retired; the draft brought it back.
+    const back = retire(base(), code, "2026-11-24", "Merged");
+    expect(reconcileLive(base(), back, live, {}).drift.map((d) => d.base)).toEqual(["retired 2026-11-24 · Merged"]);
     expect(reconcileLive(base(), base(), live, { [`${code}:deleted`]: "take" }).omit).toEqual([]);
     // Retired and deleted live, or added in the draft and retired before it was ever published.
     const d = retire(base(), code, "2026-11-24", "Merged");
@@ -203,20 +206,61 @@ describe("reconcileLive: what the importer can't decide", () => {
   it("leaves an unchanged retirement out of the export, so a live one with no reason doesn't block a publish", () => {
     const live = retire(base(), code, "2026-11-24", null);
     const r = reconcileLive(live, live, live, {});
-    expect(r).toMatchObject({ drift: [], omit: [code], reasons: [], errors: [] });
+    expect(r).toMatchObject({ drift: [], omit: [code], writes: [], errors: [] });
     expect(draftToExport(live, { code: "TEST", title: "Synthetic plan" }, 2, { omit: r.omit }).ok).toBe(true);
     expect(draftToExport(live, { code: "TEST", title: "Synthetic plan" }, 2).ok).toBe(false);
   });
 
-  it("writes a reason the draft changed; asks about one changed live", () => {
+  it("writes a reason the draft changed; asks when live changed the retirement too, on either path", () => {
     const b = retire(base(), code, "2026-11-24", "Merged");
     const d = retire(base(), code, "2026-11-24", "Corrected reason");
-    expect(reconcileLive(d, b, b, {}).reasons).toEqual([{ code, from: "Merged", to: "Corrected reason" }]);
+    expect(reconcileLive(d, b, b, {}).writes).toEqual([{ code, field: "retiredReason", from: "Merged", to: "Corrected reason" }]);
+    // Live changed the reason, the draft didn't.
     const live = retire(base(), code, "2026-11-24", "Changed live");
     const r = reconcileLive(b, b, live, {});
-    expect(r.drift.map((x) => x.key)).toEqual([`${code}:retiredReason`]);
-    expect(r.reasons).toEqual([]);
-    expect(reconcileLive(b, b, live, { [`${code}:retiredReason`]: "take" }).reasons).toEqual([{ code, from: "Changed live", to: "Merged" }]);
+    expect(r.drift.map((x) => [x.key, x.live, x.draft])).toEqual([[`${code}:retirement`, "retired 2026-11-24 · Changed live", "retired 2026-11-24 · Merged"]]);
+    expect([r.writes, r.omit]).toEqual([[], [code]]);
+    expect(reconcileLive(b, b, live, { [`${code}:retirement`]: "take" }).writes).toEqual([{ code, field: "retiredReason", from: "Changed live", to: "Merged" }]);
+    // Both changed the reason on the same day.
+    expect(reconcileLive(d, b, live, {}).drift.map((x) => x.key)).toEqual([`${code}:retirement`]);
+    // The draft moved the day, live changed the reason: asked, and taking it accepts the importer's own flag.
+    const moved = retire(base(), code, "2026-11-30", "Merged");
+    const q = reconcileLive(moved, b, live, {});
+    expect([q.drift.map((x) => x.key), q.omit, q.covered]).toEqual([[`${code}:retirement`], [code], []]);
+    const t = reconcileLive(moved, b, live, { [`${code}:retirement`]: "take" });
+    expect([t.omit, t.covered, t.errors]).toEqual([[], [`${code}:retiredAt`], []]);
+    // The base active, both retired on the same day with different reasons.
+    const both = retire(base(), code, "2026-11-24", "Draft reason");
+    expect(reconcileLive(both, base(), live, {}).drift.map((x) => x.key)).toEqual([`${code}:retirement`]);
+  });
+
+  it("asks about an SI brought back live even when the draft moved its retirement day", () => {
+    const b = retire(base(), code, "2026-11-24", "Merged");
+    const d = retire(base(), code, "2026-11-30", "Merged");
+    const r = reconcileLive(d, b, base(), {});
+    expect(r.drift.map((x) => x.key)).toEqual([`${code}:restored-live`]);
+    expect([r.omit, r.keepUnlisted]).toEqual([[code], [code]]);
+  });
+
+  it("names a retirement it would publish with no reason, instead of the export's type error", () => {
+    const b = retire(base(), code, "2026-11-24", null);
+    // Live retired again on another day; taking the draft's would publish a retirement with no reason.
+    const live = retire(base(), code, "2026-11-30", null);
+    expect(reconcileLive(b, b, live, {})).toMatchObject({ errors: [], omit: [code] });
+    expect(reconcileLive(b, b, live, { [`${code}:retirement`]: "take" }).errors).toEqual([expect.stringContaining(`${code} has no retirement reason in the draft`)]);
+    expect(reconcileLive(b, b, base(), { [`${code}:restored-live`]: "take" }).errors).toEqual([expect.stringContaining(`${code} has no retirement reason in the draft`)]);
+  });
+
+  it("writes an objective the draft cleared; asks when live changed it too", () => {
+    const b = base();
+    expect(b.sis[code].fields.valueWhenComplete).toBeTruthy();
+    const d = edit(b, { entity: "INITIATIVE", key: code, field: "valueWhenComplete", before: b.sis[code].fields.valueWhenComplete, after: null });
+    expect(reconcileLive(d, b, b, {}).writes).toEqual([{ code, field: "valueWhenComplete", from: b.sis[code].fields.valueWhenComplete, to: null }]);
+    const live = structuredClone(b);
+    live.sis[code].fields.valueWhenComplete = "Changed live";
+    const r = reconcileLive(d, b, live, {});
+    expect([r.drift.map((x) => x.key), r.writes]).toEqual([[`${code}:objective-cleared`], []]);
+    expect(reconcileLive(d, b, live, { [`${code}:objective-cleared`]: "take" }).writes).toEqual([{ code, field: "valueWhenComplete", from: "Changed live", to: null }]);
   });
 
   it("refuses edits the draft made to an SI it holds retired, naming the SI and the fields", () => {
@@ -238,5 +282,16 @@ describe("reconcileLive: what the importer can't decide", () => {
     expect(r.kpiNone).toEqual(["TEST:ALPHA"]);
     const exp = draftToExport(base(), { code: "TEST", title: "Synthetic plan" }, 2, { kpiNone: r.kpiNone });
     expect(exp.ok && exp.kpiOverride["TEST:ALPHA"]).toBeNull();
+  });
+});
+
+describe("isWriteConflict", () => {
+  it("knows Prisma's P2034 and a conflict Postgres reports at commit", async () => {
+    const { isWriteConflict } = await import("./plan-draft-db");
+    expect(isWriteConflict({ code: "P2034" })).toBe(true);
+    expect(isWriteConflict(Object.assign(new Error("DriverAdapterError"), { cause: { kind: "TransactionWriteConflict" } }))).toBe(true);
+    expect(isWriteConflict({ kind: "TransactionWriteConflict" })).toBe(true);
+    expect(isWriteConflict(new Error("other"))).toBe(false);
+    expect(isWriteConflict(null)).toBe(false);
   });
 });

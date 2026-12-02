@@ -477,17 +477,35 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
  * snapshot is what an import read from its deck, with no retirements, so
  * restoring it would bring back every retired SI.
  */
-export function restoreChanges(draft: ImportSnapshot, version: ImportSnapshot, opts: { number: number; effectiveDate: string }): { changes: ChangeInput[]; problems: string[] } {
+export function restoreChanges(draft: ImportSnapshot, version: ImportSnapshot, opts: { number: number; effectiveDate: string; base?: ImportSnapshot }): { changes: ChangeInput[]; problems: string[] } {
   if (version.version !== 2) return { changes: [], problems: [`Version ${opts.number} has no published snapshot (snapshot version ${String(version.version)}), so it can't be restored.`] };
   const diff = diffSnapshots(draft, version, { retiredAt: opts.effectiveDate, retiredReason: `Restored to version ${opts.number}.` });
   // A value the draft would refuse (an old one longer than the export allows, say) is reported, not restored.
   const changes: ChangeInput[] = [];
   const problems = [...diff.problems];
-  for (const c of diff.changes) {
+  // An SI the version holds retired comes back retired, with its other values
+  // as last published (`base`), not the version's: a publish can't write a
+  // retired SI's values, so any other value would leave the draft unpublishable.
+  const skipped = new Map<string, string[]>();
+  const retiredThere = (c: ChangeInput) => c.entity === "INITIATIVE" && c.field !== "retire" && c.field !== "unretire" && !!own(version.sis, c.key)?.retiredAt;
+  const resets: ChangeInput[] = [];
+  for (const [code, v] of Object.entries(version.sis)) {
+    const d = own(draft.sis, code);
+    const b = opts.base ? own(opts.base.sis, code) : undefined;
+    if (!v.retiredAt || !d || !b) continue;
+    for (const field of DRAFT_SI_FIELDS) if (!sameValue(d.fields[field] ?? null, b.fields[field] ?? null)) resets.push({ entity: "INITIATIVE", key: code, field, before: d.fields[field] ?? null, after: b.fields[field] ?? null });
+    for (const table of TABLES) if (!sameValue(d.tables[table], b.tables[table])) resets.push({ entity: "INITIATIVE", key: code, field: table, before: clone(d.tables[table]), after: clone(b.tables[table]) });
+  }
+  for (const c of [...diff.changes, ...resets]) {
+    if (retiredThere(c) && !resets.includes(c)) {
+      if (!resets.some((r) => r.key === c.key && r.field === c.field && sameValue(r.after, c.after))) skipped.set(c.key, [...(skipped.get(c.key) ?? []), c.field]);
+      continue;
+    }
     const refused = validateChange(c);
     if (refused) problems.push(`${c.entity === "INITIATIVE" ? "" : `${c.entity === "AREA" ? "Area" : "Measure"} `}${c.key} ${c.field}: ${refused} Not restored.`);
     else changes.push(c);
   }
+  for (const [code, fields] of skipped) problems.push(`${code} is retired in version ${opts.number}: it comes back retired, with its ${fields.join(", ")} as last published, not as in version ${opts.number}.`);
   return { changes, problems };
 }
 

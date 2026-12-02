@@ -85,7 +85,7 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     expect(p).toMatchObject({ baseNumber: 1, nextNumber: 2, openChanges: 2, drift: [], errors: [] });
     expect(p.lines.map((l) => `${l.field}:${String(l.to)}`).sort()).toEqual(["quantTarget:25", "target:Reviewed 14"]);
     const r = await pub.publishDraft(admin, draftId, { hash: p.hash, choices: {}, note: "First publish" });
-    expect(r).toMatchObject({ ok: true, number: 2, changes: 2 });
+    expect(r.ok ? r : r.error).toMatchObject({ ok: true, number: 2, changes: 2 });
     expect((await db.initiative.findUniqueOrThrow({ where: { code: si1 } })).quantTarget).toBe("25");
     expect((await db.kpiDefinition.findUniqueOrThrow({ where: { metricKey: `${code}:ALPHA` } })).target).toBe("Reviewed 14");
     // The area's own headline target is untouched by the measure's change.
@@ -267,5 +267,66 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     const p = await publishNow();
     expect(p.warnings).toContain(`${si4} was added in the draft and retired before it was published; it is left out.`);
     expect(await db.initiative.findUnique({ where: { code: si4 } })).toBeNull();
+  });
+
+  const si5 = `${code}-SI-5`;
+  const retirementOf = async (c: string) => {
+    const r = await live(c);
+    return { retiredAt: r.retiredAt ? r.retiredAt.toISOString().slice(0, 10) : null, retiredReason: r.retiredReason };
+  };
+  const latestNumber = async () => (await db.planRelease.findFirstOrThrow({ where: { planVersionId: planId }, orderBy: { number: "desc" } })).number;
+
+  it("asks about an SI brought back live even when the draft moved its retirement day", async () => {
+    expect((await add("create", null, newSi(5), si5)).ok).toBe(true);
+    await publishNow();
+    expect((await add("retire", { retiredAt: null, retiredReason: null }, { retiredAt: "2026-11-24", retiredReason: "Merged" }, si5)).ok).toBe(true);
+    await publishNow();
+    await db.initiative.update({ where: { code: si5 }, data: { retiredAt: null, retiredReason: null } });
+    expect((await add("retire", { retiredAt: "2026-11-24", retiredReason: "Merged" }, { retiredAt: "2026-11-30", retiredReason: "Merged" }, si5)).ok).toBe(true);
+    const p = await preview();
+    expect(p.drift.map((d) => d.key)).toEqual([`${si5}:restored-live`]);
+    expect(await pub.publishDraft(admin, draftId, { hash: p.hash, choices: { [`${si5}:restored-live`]: "keep" } })).toMatchObject({ ok: true });
+    expect((await live(si5)).retiredAt).toBeNull();
+  });
+
+  it("asks when live changed a retirement's reason and the draft its day, once, and takes the draft's when told", async () => {
+    expect((await add("retire", { retiredAt: null, retiredReason: null }, { retiredAt: "2026-11-24", retiredReason: "Merged" }, si5)).ok).toBe(true);
+    await publishNow();
+    await db.initiative.update({ where: { code: si5 }, data: { retiredReason: "Changed live" } });
+    expect((await add("retire", { retiredAt: "2026-11-24", retiredReason: "Merged" }, { retiredAt: "2026-11-30", retiredReason: "Merged" }, si5)).ok).toBe(true);
+    const p = await preview();
+    expect(p.drift.map((d) => [d.key, d.live])).toEqual([[`${si5}:retirement`, "retired 2026-11-24 · Changed live"]]);
+    expect(await pub.publishDraft(admin, draftId, { hash: p.hash, choices: { [`${si5}:retirement`]: "take" } })).toMatchObject({ ok: true });
+    expect(await retirementOf(si5)).toEqual({ retiredAt: "2026-11-30", retiredReason: "Merged" });
+  });
+
+  it("restores a version that holds an SI retired without bringing back its old values, and publishes", async () => {
+    const k = await latestNumber();
+    // Since version k: brought back and renamed live, kept live at the next publish.
+    await db.initiative.update({ where: { code: si5 }, data: { retiredAt: null, retiredReason: null, name: "Renamed live 5" } });
+    expect((await add("baseline", "16", "17")).ok).toBe(true);
+    const p = await preview();
+    expect(p.drift.map((d) => d.key)).toEqual([`${si5}:restored-live`]);
+    expect(await pub.publishDraft(admin, draftId, { hash: p.hash, choices: { [`${si5}:restored-live`]: "keep" } })).toMatchObject({ ok: true });
+    const r = await pub.previewRestore(admin, draftId, k);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.preview.changes.filter((c) => c.key === si5).map((c) => c.field)).toEqual(["retire"]);
+    expect(r.preview.problems).toContain(`${si5} is retired in version ${k}: it comes back retired, with its name as last published, not as in version ${k}.`);
+    expect(await pub.restoreVersion(admin, draftId, k, r.preview.hash)).toMatchObject({ ok: true });
+    await publishNow();
+    const row = await live(si5);
+    expect([row.retiredAt?.toISOString().slice(0, 10), row.name]).toEqual(["2026-11-30", "Renamed live 5"]);
+  });
+
+  it("writes an objective the draft cleared, audited", async () => {
+    expect((await add("valueWhenComplete", null, "Value one")).ok).toBe(true);
+    await publishNow();
+    expect((await live(si1)).valueWhenComplete).toBe("Value one");
+    expect((await add("valueWhenComplete", "Value one", null)).ok).toBe(true);
+    const p = await publishNow();
+    expect(p.lines).toEqual([{ subject: si1, field: "valueWhenComplete", from: "Value one", to: null }]);
+    const row = await live(si1);
+    expect(row.valueWhenComplete).toBeNull();
+    expect(await db.auditLog.count({ where: { entity: "Initiative", entityId: row.id, before: { path: ["valueWhenComplete"], equals: "Value one" } } })).toBe(1);
   });
 });

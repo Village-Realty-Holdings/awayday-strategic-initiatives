@@ -389,6 +389,21 @@ describe("restoreChanges", () => {
     expect(diffSnapshots(restored, version, { retiredAt: "2026-12-05", retiredReason: "x" }).changes).toEqual([]);
   });
 
+  it("brings an SI back retired with its other values as last published, so the draft stays publishable", () => {
+    const version = base();
+    const old = version.sis["TEST-SI-003"].fields.name;
+    // Since version 4: brought back and renamed live (the base), then renamed again in the draft.
+    const published = structuredClone(version);
+    published.sis["TEST-SI-003"] = { ...published.sis["TEST-SI-003"], retiredAt: null, retiredReason: null, fields: { ...published.sis["TEST-SI-003"].fields, name: "Renamed live" } };
+    const { state: draft } = replay(published, [si("TEST-SI-003", "name", "Renamed live", "Renamed in draft")]);
+    const { changes, problems } = restoreChanges(draft, version, { number: 4, effectiveDate: "2026-12-05", base: published });
+    expect(changes.map((c) => `${c.key} ${c.field} ${JSON.stringify(c.after)}`)).toEqual(['TEST-SI-003 retire {"retiredAt":"2026-10-01","retiredReason":"Done"}', 'TEST-SI-003 name "Renamed live"']);
+    expect(problems).toEqual(["TEST-SI-003 is retired in version 4: it comes back retired, with its name as last published, not as in version 4."]);
+    expect(old).not.toBe("Renamed live");
+    // Without a base (no published values to go back to), the draft's values stay.
+    expect(restoreChanges(draft, version, { number: 4, effectiveDate: "2026-12-05" }).changes.map((c) => c.field)).toEqual(["retire"]);
+  });
+
   it("reports what a restore can't make instead of creating it", () => {
     const version = base();
     const draft = base();

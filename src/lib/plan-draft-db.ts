@@ -348,9 +348,23 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
 // --- Entry points: one transaction each, refusals as results ---------------------------
 
 const ATTEMPTS = 3;
+const SERIALIZABLE_ATTEMPTS = 8;
 const BUSY = "The draft is busy; try again.";
 
 /** Runs one draft write: read committed after the lock, retried on a deadlock, refusals as results. A publish passes a longer timeout. */
+/**
+ * A write conflict or deadlock: Prisma's P2034, or one Postgres reports at
+ * COMMIT, which the pg adapter raises with no code and kind
+ * "TransactionWriteConflict" on its cause.
+ */
+export function isWriteConflict(e: unknown): boolean {
+  if ((e as { code?: string } | null)?.code === "P2034") return true;
+  for (let c: unknown = e, depth = 0; c && typeof c === "object" && depth < 4; c = (c as { cause?: unknown }).cause, depth++) {
+    if ((c as { kind?: unknown }).kind === "TransactionWriteConflict") return true;
+  }
+  return false;
+}
+
 export async function run<T extends object>(work: (tx: Tx) => Promise<T>, timeout = 30_000, isolationLevel: "ReadCommitted" | "Serializable" = "ReadCommitted"): Promise<DraftResult<T>> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -360,8 +374,9 @@ export async function run<T extends object>(work: (tx: Tx) => Promise<T>, timeou
       if (e instanceof NothingToDo) return { ok: true, ...(e.value as T) };
       if (e instanceof DraftRefused) return { ok: false, error: e.message, status: e.status, ...(e.conflict ? { conflict: e.conflict } : {}) };
       // A write conflict or deadlock (rare: writers queue on the draft's row): try again on the new state, then give up politely.
-      if ((e as { code?: string }).code !== "P2034") throw e;
-      if (attempt >= ATTEMPTS) return { ok: false, error: BUSY, status: 409 };
+      if (!isWriteConflict(e)) throw e;
+      // A serializable publish also conflicts with unrelated serializable work (imports, applies) on shared tables: more tries before giving up.
+      if (attempt >= (isolationLevel === "Serializable" ? SERIALIZABLE_ATTEMPTS : ATTEMPTS)) return { ok: false, error: BUSY, status: 409 };
       await new Promise((resolve) => setTimeout(resolve, 25 * attempt + Math.floor(Math.random() * 25)));
     }
   }
