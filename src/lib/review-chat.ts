@@ -6,7 +6,7 @@ import { chargeAiCall } from "@/lib/ai-rate-limit";
 import { valueDiff } from "@/lib/assistant-diff";
 import { assistantDraft, loadStaged, stagedTarget, type AssistantDraft, type StagedCard } from "@/lib/assistant-draft";
 import { draftPrompt, DRAFT_TOOL_LABEL, DRAFT_TOOLS, runDraftTool } from "@/lib/assistant-draft-tools";
-import { HISTORY_RULE, historyMessages as replay, runAssistantTurn, withUserMessage, type AssistantEvent, type ToolOut } from "@/lib/assistant-core";
+import { doc, HISTORY_RULE, historyMessages as replay, runAssistantTurn, withUserMessage, type AssistantEvent, type ToolOut } from "@/lib/assistant-core";
 import { PERIOD_PATTERN, periodLabel } from "@/lib/review-model";
 import { REVIEW_BRIEF_GUIDE } from "@/lib/review-brief-guide";
 import { REVIEW_BRIEF_MAX_BYTES, type Diagnostic } from "@/lib/review-brief";
@@ -377,7 +377,7 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
     const end = charBoundary(v.markdown, Math.min(total, offset + CHAT_LIMITS.docChars));
     const note = end < total ? `\n[Truncated at ${end} of ${total} characters; call read_resource again with offset ${end} to read on.]` : offset > 0 ? `\n[Characters ${offset}–${end} of ${total}: the end.]` : "";
     return {
-      text: `<document name="${v.fileName.replace(/"/g, "'")}" resource="${v.source.title.replace(/"/g, "'")}" month="${v.periodId}">\n${v.markdown.slice(offset, end)}\n</document>${note}`,
+      text: `${doc(v.fileName, v.markdown.slice(offset, end), { resource: v.source.title, month: v.periodId })}${note}`,
       trace: `read_resource(${id} v${v.version}) ${offset}–${end} of ${total} chars${end < total ? ", more after" : ""}`,
     };
   }

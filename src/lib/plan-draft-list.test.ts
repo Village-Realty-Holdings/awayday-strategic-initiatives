@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ImportSnapshot } from "./charter-import-plan";
 import type { DraftAccess } from "./plan-draft-access";
-import type { DraftChange } from "./plan-draft";
+import { ROW_RULES, type DraftChange } from "./plan-draft";
 import type { Tx } from "./plan-draft-load";
-import { changeWhere, draftFreshness, filterQuery, fullValue, loadConfirm, namesAt, readFilters, rowActions, targetLabel } from "./plan-draft-list";
+import { changeWhere, draftFreshness, filterQuery, COLUMNS, fullValue, loadConfirm, namesAt, readFilters, rowActions, rowLines, targetLabel } from "./plan-draft-list";
 
 // The Changes list's filters, labels and row actions. Test fixtures only: neutral codes, not business data.
 const state = { version: 2, sis: { "T-1": { fields: { name: "New name", strategicArea: "ALPHA" } }, "T-2": { fields: { name: "Two", strategicArea: "BETA" } } }, areas: { ALPHA: { name: "Alpha" }, BETA: { name: "Beta" } }, kpis: {} } as unknown as ImportSnapshot;
@@ -38,6 +38,23 @@ describe("labels", () => {
     expect(names.at("c3", "T-1")).toBe("New name");
     expect(targetLabel({ id: "c1", entity: "INITIATIVE", targetKey: "T-1", field: "quantTarget" }, { state }, names)).toMatchObject({ pillar: "Alpha", subject: "T-1, Old name" });
     expect(targetLabel({ id: "x", entity: "KPI", targetKey: "T:BETA", field: "target" }, { state }, names)).toMatchObject({ pillar: "Beta", subject: "Measure T:BETA" });
+  });
+
+  it("shows a table's rows by column, in one order, so no two different rows read the same", () => {
+    expect(Object.entries(COLUMNS).map(([t, c]) => [t, Object.keys(c)])).toEqual(Object.entries(ROW_RULES).map(([t, c]) => [t, Object.keys(c)]));
+    expect(fullValue([{ risk: "A risk", owner: "Lee Lead" }], 8000, "risks")).toBe("Risk: A risk / Mitigation: — / Owner: Lee Lead");
+    expect(fullValue([{ owner: null, mitigation: "Lee Lead", risk: "A risk" }], 8000, "risks")).toBe("Risk: A risk / Mitigation: Lee Lead / Owner: —");
+    expect(rowLines("dependencies", [{ byWhen: "Q1", dueAt: null, owner: "IT", title: "Data" }])).toEqual(["Need: Data / From whom: IT / Due: — / By when: Q1"]);
+    expect(rowLines("milestones", [{ dueAt: "2027-01-31", title: "Go", owner: "" }])).toEqual(["Milestone: Go / Owner: — / Due: 2027-01-31"]);
+    // A line break in a cell is shown, not followed.
+    expect(rowLines("risks", [{ risk: "R1\nR2" }])).toEqual(["Risk: R1⏎R2 / Mitigation: — / Owner: —"]);
+    // Text that looks like the next column, a blank cell or a line break is quoted.
+    const lines = [{ risk: "A", mitigation: "B / Owner: C" }, { risk: "A", mitigation: "B", owner: "C" }, { risk: "A / Mitigation: B", owner: "C" }, { risk: "—" }, { risk: "R1⏎R2" }, { risk: "R1\nR2" }, { risk: '"—"' }].map((r) => rowLines("risks", [r])[0]);
+    expect(new Set(lines).size).toBe(lines.length);
+    expect(lines[0]).toBe('Risk: A / Mitigation: "B / Owner: C" / Owner: —');
+    expect(rowLines("risks", [{ risk: "x".repeat(20), owner: "O" }], 5)).toEqual(["Risk: xxxxx… [cut, 20 characters] / Mitigation: — / Owner: O"]);
+    expect(fullValue([], 8000, "risks")).toBe("(no rows)");
+    expect(fullValue("text", 8000, "name")).toBe("text");
   });
 
   it("shows a value in full, bounded", () => {

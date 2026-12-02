@@ -9,6 +9,9 @@ const m = vi.hoisted(() => ({
   streamTurn: vi.fn(),
   charge: vi.fn(async (): Promise<string | null> => null),
   user: null as unknown as { id: string; name: string; role: string },
+  // Runs once, inside a transaction, just before it writes: the other side of a race.
+  beforeAddWrites: null as null | (() => Promise<unknown>),
+  beforeStagedUpdate: null as null | (() => Promise<unknown>),
 }));
 
 // The app's client is built for Workers (WASM); tests use the Node client the CLI scripts use.
@@ -22,6 +25,22 @@ vi.mock("@/lib/prisma", async () => {
     prisma: client.$extends({
       query: {
         planVersion: { findFirst: ({ args, query }) => query(args.where && "active" in args.where ? ({ ...args, where: { code } } as typeof args) : args) },
+        planChange: {
+          createMany: async ({ args, query }) => {
+            const go = m.beforeAddWrites;
+            m.beforeAddWrites = null;
+            await go?.();
+            return query(args);
+          },
+        },
+        reviewChatStagedChange: {
+          updateMany: async ({ args, query }) => {
+            const go = m.beforeStagedUpdate;
+            m.beforeStagedUpdate = null;
+            await go?.();
+            return query(args);
+          },
+        },
         setting: { findUnique: async ({ args, query }) => (args.where.key === "plan.draft" ? ((m.flag === null ? null : { key: "plan.draft", value: m.flag }) as never) : query(args)) },
       },
     }),
@@ -131,6 +150,7 @@ describe.skipIf(!url)("the assistant and the plan draft on real Postgres", () =>
     m.flag = "on";
     m.ai = true;
     m.user = admin;
+    m.beforeAddWrites = m.beforeStagedUpdate = null;
     m.charge.mockReset().mockResolvedValue(null);
     m.streamTurn.mockReset();
     await db.planChange.deleteMany({ where: { draftId } });
@@ -161,6 +181,15 @@ describe.skipIf(!url)("the assistant and the plan draft on real Postgres", () =>
       expect(both.text).toMatch(/draft:[^]*baseline: "12"[^]*live:[^]*baseline: "10"/);
       expect(both.text).toContain('"risk":"A risk"');
       expect(await tools.runDraftTool(ctx(), "read_initiative", { code: "NOPE" })).toMatchObject({ error: true });
+    });
+
+    it("reads only the fields the draft holds, never an inherited property", async () => {
+      const fields = ["constructor", "__proto__", "toString", "status", "retire", "kind"];
+      const targets = [...fields.map((field) => ({ entity: "INITIATIVE", key: si(1), field })), { entity: "AREA", key: "ALPHA", field: "constructor" }, { entity: "KPI", key: `${code}:ALPHA`, field: "__proto__" }, { entity: "INITIATIVE", key: "__proto__", field: "name" }];
+      const out = await tools.runDraftTool(ctx(), "read_draft", { targets });
+      expect(out.error).toBeUndefined();
+      expect(out.text.match(/not in the draft/g)).toHaveLength(targets.length);
+      expect(out.text).not.toContain("expectedBefore");
     });
 
     it("pages the change list, bounded", async () => {
@@ -195,9 +224,92 @@ describe.skipIf(!url)("the assistant and the plan draft on real Postgres", () =>
       ]);
       expect(await open()).toEqual([]);
       const [log] = await audits("ReviewChatStagedChange");
-      expect(log).toMatchObject({ action: "CREATE", userId: admin.id, entityId: threadId, after: { via: "assistant", message: messageId, replaced: 0 } });
+      expect(log).toMatchObject({ action: "CREATE", userId: admin.id, entityId: threadId, after: { via: "assistant", message: messageId, replaced: [] } });
       expect((log.after as { staged: unknown[] }).staged).toHaveLength(3);
       expect(await audits("PlanChange")).toEqual([]);
+    });
+
+    const risk = (over: object = {}) => ({ risk: "A risk", mitigation: null, owner: "Lee Lead", ...over });
+    const setRisks = async (after: object[]) => {
+      const before = (await state()).sis[si(1)].tables.risks;
+      expect(await drafts.addDraftChanges(admin, draftId, [{ entity: "INITIATIVE", key: si(1), field: "risks", before, after, expectedBefore: before }], { source: "MANUAL" })).toMatchObject({ ok: true });
+    };
+    const diffLines = (t: string) => t.split("\n").filter((l) => /^ {4}[−+] /.test(l)).map((l) => l.replace(" [basis: user asked]", ""));
+
+    it("shows a value that moved to another column, on the card and to the model", async () => {
+      const out = await propose([item({ field: "risks", value: [{ risk: "A risk", mitigation: "Lee Lead" }] })]);
+      const [before, after] = ["Risk: A risk / Mitigation: — / Owner: Lee Lead", "Risk: A risk / Mitigation: Lee Lead / Owner: —"];
+      expect(diffLines(out.text)).toEqual([`    − ${before}`, `    + ${after}`]);
+      expect(await staged.loadStaged(admin, threadId)).toMatchObject({ rows: [{ before, after }] });
+      // And in what a refused add says the draft holds now.
+      await setRisks([risk({ owner: null, mitigation: "Kim Lead" })]);
+      expect(await staged.addStaged(admin, (await rows()).map((r) => r.id))).toMatchObject({ ok: false, conflicts: [{ current: "Risk: A risk / Mitigation: Kim Lead / Owner: —" }] });
+    });
+
+    it("says which row changed, and only that one, whatever order the stored keys are in", async () => {
+      await setRisks([1, 2, 3].map((n) => risk({ risk: `Risk ${n}` })));
+      const out = await propose([item({ field: "risks", value: [1, 2, 3].map((n) => ({ owner: n === 2 ? "Kim Lead" : "Lee Lead", risk: `Risk ${n}` })) })]);
+      expect(diffLines(out.text)).toEqual(["    − Risk: Risk 2 / Mitigation: — / Owner: Lee Lead", "    + Risk: Risk 2 / Mitigation: — / Owner: Kim Lead"]);
+      expect((await propose([item({ field: "risks", value: [3, 1, 2].map((n) => risk({ risk: `Risk ${n}` })) })])).text).toContain("same items, new order");
+    });
+
+    it("compares a long table whole, then cuts what it shows, saying so", async () => {
+      const long = (n: number, owner = "Lee Lead") => risk({ risk: `Risk ${n} ${"x".repeat(400)}`, owner });
+      const all = Array.from({ length: 40 }, (_, i) => long(i + 1));
+      await setRisks(all);
+      const out = await propose([item({ field: "risks", value: all.map((r, i) => (i === 29 ? long(30, "Kim Lead") : r)) })]);
+      expect(diffLines(out.text)).toEqual([expect.stringMatching(/− Risk: Risk 30 x+… \[cut, 408 characters\] .* Owner: Lee Lead$/), expect.stringMatching(/\+ Risk: Risk 30 x+… \[cut, 408 characters\] .* Owner: Kim Lead$/)]);
+      const every = await propose([item({ field: "risks", value: all.map((_, i) => long(i + 1, "Kim Lead")) })]);
+      expect(every.text).toMatch(/\[diff cut at 4000 of \d+ characters; the card shows it all\]/);
+      // And long text: a change after its first 4000 characters is one.
+      const text = (last: string) => `${"line\n".repeat(850)}${last}`;
+      await edit(admin, "valueWhenComplete", text("old end"));
+      expect(diffLines((await propose([item({ field: "valueWhenComplete", value: text("new end") })])).text)).toEqual(["    − old end", "    + new end"]);
+    });
+
+    it("shows a line break inside a cell as one cell, not two rows", async () => {
+      const out = await propose([item({ field: "risks", value: [{ risk: "R1\nR2" }] })]);
+      expect(diffLines(out.text).at(-1)).toBe("    + Risk: R1⏎R2 / Mitigation: — / Owner: —");
+      expect((await staged.loadStaged(admin, threadId))?.rows[0].after).toBe("Risk: R1⏎R2 / Mitigation: — / Owner: —");
+    });
+
+    it("refuses hidden characters in a value or a reason, saying which", async () => {
+      const out = await propose([item({ value: "1\u202e1" }), item({ field: "risks", value: [{ risk: "R\u200b" }] }), item({ reason: "It\u2066 moved." }), item({ field: "quantTarget", value: "25" })]);
+      expect(out.staged).toBe(1);
+      for (const c of ["U+202E", "U+200B", "in the reason, an invisible or text-direction character (U+2066)"]) expect(out.text).toContain(c);
+      expect((await rows()).map((r) => r.field)).toEqual(["quantTarget"]);
+    });
+
+    it("refuses a value too long for the card, a field given twice, and the chat's own brief as a basis", async () => {
+      const long = Array.from({ length: 20 }, () => ({ risk: "x".repeat(2000) }));
+      expect((await propose([item({ field: "risks", value: long })])).text).toContain("too long for the assistant");
+      expect(await rows()).toEqual([]);
+      const twice = await propose([item(), item({ value: "12" })]);
+      expect([twice.staged, twice.text.includes("the same field twice in one call")]).toEqual([1, true]);
+      expect((await rows()).map((r) => r.after)).toEqual(["11"]);
+      const source = await db.reviewSubmittedSource.create({ data: { title: "AI chat", kind: "chat", createdById: admin.id } });
+      const brief = await db.reviewSourceVersion.create({ data: { sourceId: source.id, version: 1, periodId: period, fileName: "chat.md", markdownFrom: "none", values: "x", contentHash: `${code}-chat`, via: "CHAT" } });
+      const own = await propose([item({ field: "quantTarget", value: "25", basis: brief.id })]);
+      expect([own.staged, own.text.includes("give a basis")]).toEqual([0, true]);
+    });
+
+    it("keeps at most 100 waiting in a conversation; a replacement takes its older one's place", async () => {
+      const put = (n: number) => db.reviewChatStagedChange.createMany({ data: Array.from({ length: n }, (_, i) => ({ threadId, entity: "INITIATIVE", targetKey: `${code}:X-${i}`, field: "baseline", after: "1", reason: "r", basis: "user asked" })) });
+      await put(99);
+      expect((await propose([item()])).staged).toBe(1);
+      const over = await propose([item({ field: "quantTarget", value: "25" })]);
+      expect([over.staged, over.text.includes("100 staged changes are waiting")]).toEqual([undefined, true]);
+      expect((await propose([item({ value: "12" })])).staged).toBe(1);
+      expect(await rows()).toHaveLength(100);
+    });
+
+    it("keeps one waiting change per field when turns stage at once, and audits the rows replaced by id", async () => {
+      const turns = await Promise.all(["a", "b", "c", "d"].map((value) => propose([item({ value })])));
+      expect(turns.map((t) => t.staged)).toEqual([1, 1, 1, 1]);
+      const [waiting, replaced] = [await rows(), await rows("stale")];
+      expect([waiting.length, replaced.length]).toEqual([1, 3]);
+      const logs = (await audits("ReviewChatStagedChange")).map((a) => (a.after as { replaced: string[] }).replaced);
+      expect(logs.flat().sort()).toEqual(replaced.map((r) => r.id).sort());
     });
 
     it("refuses, one by one, what it may not stage", async () => {
@@ -295,6 +407,29 @@ describe.skipIf(!url)("the assistant and the plan draft on real Postgres", () =>
       expect(await ids()).toEqual([b]);
     });
 
+    it("refuses a row rejected while it was being added, and one added while it was being rejected", async () => {
+      await propose([item(), item({ field: "quantTarget", value: "25" })]);
+      const [a, b] = await ids();
+      m.beforeAddWrites = async () => expect(await staged.rejectStaged(admin, [a])).toMatchObject({ ok: true, rejected: 1 });
+      expect(await staged.addStaged(admin, [a, b])).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("already decided") });
+      expect(await open()).toEqual([]);
+      expect([(await rows("rejected")).map((r) => r.id), (await rows("added")).length, await ids()]).toEqual([[a], 0, [b]]);
+      m.beforeStagedUpdate = async () => expect(await staged.addStaged(admin, [b])).toMatchObject({ ok: true, added: 1 });
+      expect(await staged.rejectStaged(admin, [b])).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("already decided") });
+      expect([(await open()).map((c) => c.field), (await rows("added")).map((r) => r.id), (await rows("rejected")).map((r) => r.id)]).toEqual([["quantTarget"], [b], [a]]);
+    });
+
+    it("decides one conversation's changes at a time", async () => {
+      await propose([item()]);
+      const [a] = await ids();
+      const second = await db.reviewChatThread.create({ data: { draftId, userId: admin.id } });
+      const b = (await db.reviewChatStagedChange.create({ data: { threadId: second.id, entity: "INITIATIVE", targetKey: `${code}:${si(1)}`, field: "quantTarget", before: "20", after: "25", reason: "r", basis: "user asked" } })).id;
+      for (const decide of [staged.addStaged, staged.rejectStaged]) expect(await decide(admin, [a, b])).toMatchObject({ ok: false, status: 400, error: "Decide one conversation's changes at a time." });
+      expect(await open()).toEqual([]);
+      expect(await db.reviewChatStagedChange.count({ where: { id: { in: [a, b] }, status: "open" } })).toBe(2);
+      await db.reviewChatThread.delete({ where: { id: second.id } });
+    });
+
     it("takes ids only: not another person's, unknown, decided or too many", async () => {
       await propose([item()]);
       const all = await ids();
@@ -351,9 +486,13 @@ describe.skipIf(!url)("the assistant and the plan draft on real Postgres", () =>
       await propose([item(), item({ field: "quantTarget", value: "25" })]);
       const [a, b] = await ids();
       await edit(editor, "baseline", "99");
+      const revision = async () => (await db.planDraft.findUniqueOrThrow({ where: { id: draftId } })).revision;
+      const was = await revision();
       const r = await actions.decideStagedAction([a, b], "add");
       expect(r).toMatchObject({ ok: false, status: 409, conflicts: [{ id: a, current: "99", by: editor.name, at: expect.any(String) }] });
       expect((await open()).map((c) => [c.source, c.after])).toEqual([["MANUAL", "99"]]);
+      // The draft didn't change, so nobody is told it did.
+      expect(await revision()).toBe(was);
       expect((await rows("stale")).map((x) => [x.id, x.decidedAt !== null])).toEqual([[a, true]]);
       expect((await audits("ReviewChatStagedChange")).at(-1)).toMatchObject({ action: "UPDATE", after: { via: "assistant", stale: [a] } });
       expect(await staged.addStaged(admin, [b])).toMatchObject({ ok: true, added: 1 });

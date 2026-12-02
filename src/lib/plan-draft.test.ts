@@ -15,6 +15,7 @@ import {
   planUndo,
   replay,
   restoreChanges,
+  retiredByUndo,
   sameValue,
   slotOf,
   snapshotFromRows,
@@ -299,6 +300,18 @@ describe("planUndo", () => {
     expect(planUndo([published], [published.id])).toEqual({ ok: false, reason: "published", id: published.id });
     expect(planUndo([undone], [undone.id])).toEqual({ ok: false, reason: "undone", id: undone.id });
     expect(planUndo([], ["nope"])).toEqual({ ok: false, reason: "not-found", id: "nope" });
+  });
+});
+
+describe("retiredByUndo", () => {
+  it("won't undo an SI's return while it has an edit not as last published", () => {
+    const back = si("TEST-SI-003", "unretire", { retiredAt: "2026-10-01", retiredReason: "Done" }, null);
+    const edit = (after: string) => si("TEST-SI-003", "baseline", "5", after, { id: "edit" });
+    const left = (changes: DraftChange[], id: string) => retiredByUndo({ base: base(), state: replay(base(), changes).state, changes }, [id]);
+    expect(left([back, edit("6")], back.id)).toBe("TEST-SI-003");
+    expect(left([back, edit("5")], back.id)).toBeNull();
+    expect(left([back], back.id)).toBeNull();
+    expect(left([back, edit("6")], "edit")).toBeNull();
   });
 });
 

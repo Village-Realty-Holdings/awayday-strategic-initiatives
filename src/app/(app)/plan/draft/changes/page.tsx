@@ -187,7 +187,7 @@ function ConfirmPanel({ confirm, hidden, cancel }: { confirm: Confirm; hidden: R
 function ChangeRow({ row, label, actions, hidden, f }: ChangeList["rows"][number] & { hidden: Record<string, string>; f: Filters }) {
   const state = stateOf(row);
   const short = [showValue(row.before), showValue(row.after)];
-  const full = [fullValue(row.before), fullValue(row.after)];
+  const full = [fullValue(row.before, 8000, row.field), fullValue(row.after, 8000, row.field)];
   const ask = (extra: string) => `/plan/draft/changes${filterQuery(f) ? `${filterQuery(f)}&` : "?"}${extra}`;
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-4" data-change={row.seq} data-state={state}>

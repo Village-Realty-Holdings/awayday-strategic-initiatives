@@ -6,7 +6,8 @@
   plan draft, and its permission checks). Built locally for Angel to test first;
   no push, PR or production step, no schema change (the tables are M1's), no new
   dependency. Builds on P6 (`stable/si-p6`). The model is mocked in every test:
-  no real API call was made. Not reviewed yet.
+  no real API call was made. Review round 1 found no write without the click; its
+  findings are fixed (below). Round 2 not run yet.
 - **With `plan.draft` or the AI features off, the assistant is as it was:** same
   tools, prompt, telemetry and panel. Pinned by tests.
 - **With both on, for admins** (unchanged: the assistant is admin-only; B-3
@@ -38,8 +39,21 @@
 - **Defaults taken:** admins may stage every field the draft holds (scope B1), not
   only charters; the chat stays the month's thread (a thread per draft is B-3); an
   assistant change needs no tick at publish; one stale row refuses the whole add.
-- **Pre-existing, left:** a Resource's own text can hold `</document>` inside
-  `read_resource`'s tags; step back has no retired-SI check (undo and redo do).
+- **Review round 1 fixes.** The card, a refused add and the tool's diff show a
+  table row with every column named, in one order (blank `—`, a line break `⏎`,
+  look-alike text quoted); values are compared whole and only then cut, saying so;
+  the Changes list's "Show in full" reads the same. The forged-trace strip repeats
+  until stable, sees line breaks and is linear. Add and Reject touch only rows
+  still open, so one row can't be both. Turns staging at once into one
+  conversation queue: one waiting row per field, at most 100. `read_draft` reads
+  the draft's fields only. A stale add no longer moves the draft's revision. A
+  label never loses its field; invisible and text-direction characters in an
+  assistant value or reason are refused. `read_resource` can't be closed by the
+  document's own text. Rows replaced are audited by id.
+- **Pre-existing, left:** step back has no retired-SI check (undo and redo do);
+  `read_review`'s `<review>` text isn't escaped as documents are; the charter
+  form's "It is now: …" and the Changes list's one-line summary still join a
+  row's cells without column names.
 
 ## Local, not pushed: P6, the plan draft for everyone (2026-12-02, branch `feat/plan-draft-everyone`)
 

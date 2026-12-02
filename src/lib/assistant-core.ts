@@ -40,34 +40,63 @@ export const HISTORY_RULE = "- Earlier turns' tool results are summarized as [to
 const TRACE_MAX = 20;
 const SUMMARY_MAX = 200;
 
-/** The start of a look-alike: "[tools:" in any case, with any emphasis, escapes, spaces or invisible characters around the parts. */
-const FORGED_START = /[*_`~\\]*[[［【][ \t*_`~\\­​-‏⁠﻿]*tools[ \t*_`~\\­​-‏⁠﻿]*[:：]/gi;
+/** The start of a look-alike: "[tools:" in any case, with any emphasis, escapes, spaces, line breaks or invisible characters between the parts. */
+const FORGED_START = /[[［【][\s\p{Cf}*_`~\\]*tools[\s\p{Cf}*_`~\\]*[:：]/giu;
+const STRIP_PASSES = 10;
 
-/**
- * Strips what looks like a replayed trace ("[tools: …]", whatever its case,
- * spacing or emphasis) from the model's own text, so a trace can't be forged.
- * Only the bracketed part goes: to its closing bracket, or to the end of the
- * line when it never closes there.
- */
-export function stripForgedTrace(text: string): string {
+/** One pass of stripForgedTrace, in time linear in the text. */
+function stripOnce(text: string): string {
   let out = "";
   let at = 0;
   for (const m of text.matchAll(FORGED_START)) {
     if (m.index < at) continue;
-    const open = m.index + m[0].search(/[[［【]/);
-    let depth = 0;
-    let end = open;
+    // Emphasis opened before the bracket goes with it. Looked for backwards from the bracket, so each character is read once.
+    let start = m.index;
+    while (start > at && "*_`~\\".includes(text[start - 1])) start--;
+    let depth = 1;
+    let end = m.index + m[0].length;
     while (end < text.length && text[end] !== "\n") {
       const c = text[end++];
       if ("[［【".includes(c)) depth++;
       else if ("]］】".includes(c) && --depth === 0) break;
     }
-    out += text.slice(at, m.index);
-    // Emphasis opened before the bracket closes after it.
-    at = end + (open > m.index ? (/^[*_`~]*/.exec(text.slice(end))?.[0].length ?? 0) : 0);
+    out += text.slice(at, start);
+    // And it closes after the bracket.
+    if (start < m.index) while (end < text.length && "*_`~".includes(text[end])) end++;
+    at = end;
   }
   return out + text.slice(at);
 }
+
+/**
+ * Strips what looks like a replayed trace ("[tools: …]", whatever its case,
+ * spacing or emphasis) from the model's own text, so a trace can't be forged.
+ * Only the bracketed part goes: to its closing bracket, or to the end of the
+ * line when it never closes there. Taking one out can join the text around it
+ * into another, so it repeats until nothing changes; text nested deeper than
+ * that loses its opening brackets instead.
+ */
+export function stripForgedTrace(text: string): string {
+  for (let pass = 0; pass < STRIP_PASSES; pass++) {
+    const next = stripOnce(text);
+    if (next === text) return text;
+    text = next;
+  }
+  return stripOnce(text) === text ? text : text.replace(/[[［【]/g, "");
+}
+
+// --- Untrusted text ------------------------------------------------------------------
+
+/**
+ * A tool result as untrusted data in a <document>: nothing in it can open or
+ * close one. `attrs` are further attributes (a month, say).
+ */
+export function doc(name: string, body: string, attrs: Record<string, string> = {}): string {
+  const attr = Object.entries({ name, ...attrs }).map(([k, v]) => ` ${k}="${v.replace(/["<>]/g, "'")}"`).join("");
+  return `<document${attr}>\n${body.replace(/<(?=[\s\p{Cf}]*(?:\/[\s\p{Cf}]*)?document)/giu, "‹")}\n</document>`;
+}
+
+// --- The tool trace ------------------------------------------------------------------
 
 /** The stored trace, if it is one (anything else is ignored). */
 export function traceOf(json: unknown): TraceEntry[] {

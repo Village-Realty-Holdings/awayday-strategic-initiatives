@@ -1,9 +1,10 @@
 import { getAiFeatures } from "@/lib/ai-features";
+import { cutTo } from "@/lib/assistant-diff";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { mayStage, mayUseAssistant, loadDraftAccess, type DraftAccess } from "@/lib/plan-draft-access";
 import { applyChange, checkStale, retiredEdit, SI_ACTIONS, validateChange, valueAt, type DraftChange, type Target } from "@/lib/plan-draft";
-import { activeDraft, addChangesIn, DraftRefused, lastSetBy, loadDraft, lock, run, type ActiveDraft, type LoadedDraft, type NewChange, type Tx } from "@/lib/plan-draft-db";
+import { activeDraft, addChangesIn, DraftRefused, lastSetBy, loadDraft, lock, NothingToDo, run, type ActiveDraft, type LoadedDraft, type NewChange, type Tx } from "@/lib/plan-draft-db";
 import { fieldLabel, fullValue, namesAt, targetLabel } from "@/lib/plan-draft-list";
 import type { Actor } from "@/lib/review-edits";
 
@@ -53,16 +54,35 @@ export async function assistantDraft(actor: Actor): Promise<AssistantDraft | nul
   }
 }
 
-/** Why this person's assistant may not change this, or null. Asked when it is staged and again when it is added. */
-export function stageRefusal(access: DraftAccess, state: LoadedDraft["state"], c: Target & { after: unknown }): string | null {
+// Characters that show as nothing, or turn the text around them (the C1 controls, every format and default-ignorable
+// character, the line and paragraph separators): with one, the card could show other text than it would add. An emoji's
+// variation selectors stay.
+const HIDDEN = /[\u0080-\u009f\u2028\u2029\p{Cf}]|(?![\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
+
+/** Why a value's text can't be shown as it is stored, or null. */
+export function hiddenText(v: unknown): string | null {
+  if (v && typeof v === "object") return Object.values(v).map(hiddenText).find((x) => x !== null) ?? null;
+  const at = typeof v === "string" ? HIDDEN.exec(v)?.[0] : undefined;
+  return at ? `an invisible or text-direction character (U+${at.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}) isn't allowed; leave it out.` : null;
+}
+
+/** Why this person's assistant may not change something, or null: asked when it is staged and again when it is added. The state is copied once, for all of a call's changes. */
+export function stageRefusal(access: DraftAccess, state: LoadedDraft["state"]): (c: Target & { after: unknown }) => string | null {
+  const trial = structuredClone(state);
+  return (c) => refusalOf(access, state, trial, c);
+}
+
+function refusalOf(access: DraftAccess, state: LoadedDraft["state"], trial: LoadedDraft["state"], c: Target & { after: unknown }): string | null {
   if ((SI_ACTIONS as readonly string[]).includes(c.field)) return "The assistant can't add, retire or bring back an initiative.";
   if (!mayStage(access, c)) return `You can't change ${c.key} ${c.field} in the plan draft.`;
   const invalid = validateChange({ ...c });
   if (invalid) return invalid;
+  const hidden = hiddenText(c.after);
+  if (hidden) return hidden;
   if (valueAt(state, c) === undefined) return `The draft has no ${c.entity === "INITIATIVE" ? "initiative" : c.entity === "AREA" ? "pillar" : "measure"} ${c.key}.`;
   const retired = retiredEdit(state, [c]);
   if (retired) return `${retired} is retired in the draft; bring it back there before editing its charter.`;
-  return applyChange(structuredClone(state), { ...c, before: null });
+  return applyChange(trial, { ...c, before: null });
 }
 
 // A staged row names its target within its plan ("PLAN:key", as a measure's key
@@ -78,11 +98,17 @@ export function stagedTarget(planCode: string, r: Pick<StagedRow, "entity" | "ta
   return { entity: r.entity, key: r.entity === "KPI" ? r.targetKey : r.targetKey.slice(prefix(planCode).length), field: r.field };
 }
 
-/** "Alpha › SI-001, Name › Target", as the Changes list names a target. */
-export function stagedLabel(loaded: Pick<LoadedDraft, "base" | "changes" | "state">, t: Target): string {
-  const l = targetLabel({ id: "", entity: t.entity, targetKey: t.key, field: t.field }, loaded, namesAt(loaded));
-  return [l.pillar, l.subject, fieldLabel(t.entity, t.field)].filter(Boolean).join(" › ").slice(0, 300);
+/** "Alpha › SI-001, Name › Target", as the Changes list names a target. Long names are cut, never the field. The names are worked out once, for all of a call's labels. */
+export function stagedLabel(loaded: Pick<LoadedDraft, "base" | "changes" | "state">): (t: Target) => string {
+  const names = namesAt(loaded);
+  const name = (s: string | null) => s && cutTo(s, LABEL_NAME, () => "…");
+  return (t) => {
+    const l = targetLabel({ id: "", entity: t.entity, targetKey: t.key, field: t.field }, loaded, names);
+    return [name(l.pillar), name(l.subject), fieldLabel(t.entity, t.field)].filter(Boolean).join(" › ");
+  };
 }
+
+const LABEL_NAME = 120;
 
 // --- The Staged changes card ------------------------------------------------------------
 
@@ -105,12 +131,13 @@ export async function loadStaged(actor: Actor, threadId: string): Promise<Staged
   }
   if (!loaded) return null;
   const rows = (await prisma.reviewChatStagedChange.findMany({ where: { threadId, status: "open", targetKey: { startsWith: prefix(draft.plan.code) }, thread: { userId: actor.id } }, orderBy: oldestFirst, take: STAGED_LIMITS.open, select: OPEN_SELECT })) as StagedRow[];
+  const label = stagedLabel(loaded);
   return {
     planCode: draft.plan.code,
     rows: rows.flatMap((r) => {
       const t = stagedTarget(draft.plan.code, r);
       // In full: what the person adds is what they were shown.
-      return t ? [{ id: r.id, label: stagedLabel(loaded, t), before: fullValue(r.before, STAGED_LIMITS.valueChars * 2), after: fullValue(r.after, STAGED_LIMITS.valueChars * 2), reason: r.reason, basis: r.basis ?? "", createdAt: r.createdAt.toISOString() }] : [];
+      return t ? [{ id: r.id, label: label(t), before: fullValue(r.before, STAGED_LIMITS.valueChars * 2, t.field), after: fullValue(r.after, STAGED_LIMITS.valueChars * 2, t.field), reason: r.reason, basis: r.basis ?? "", createdAt: r.createdAt.toISOString() }] : [];
     }),
   };
 }
@@ -127,6 +154,10 @@ const DECIDED = "Some of these were already decided. Look again.";
 
 const auditStaged = (tx: Tx, actor: Actor, threadId: string, after: object) =>
   tx.auditLog.create({ data: { userId: actor.id, action: "UPDATE", entity: "ReviewChatStagedChange", entityId: threadId, after: { via: "assistant", ...after } as Prisma.InputJsonValue } });
+
+/** Marks open rows stale and says which. */
+const markStale = async (tx: Tx, where: Prisma.ReviewChatStagedChangeWhereInput) =>
+  (await tx.reviewChatStagedChange.updateManyAndReturn({ where: { AND: [where, { status: "open" }] }, data: { status: "stale", decidedAt: new Date() }, select: { id: true } })).map((r) => r.id);
 
 /** The person's own open rows, all of one thread, or a refusal. */
 async function ownOpen(tx: Tx, actor: Actor, ids: string[]): Promise<{ rows: StagedRow[]; threadId: string }> {
@@ -157,32 +188,43 @@ export async function addStaged(actor: Actor, rawIds: unknown): Promise<DecideSt
     if (!loaded) throw new DraftRefused("Not found.", 404);
     const conflicts: StagedConflict[] = [];
     const changes: NewChange[] = [];
+    const refusal = stageRefusal(draft.access, loaded.state);
+    const label = stagedLabel(loaded);
     for (const r of rows) {
       const t = stagedTarget(draft.plan.code, r);
       if (!t) throw new DraftRefused("These changes were staged for another plan.");
-      const refused = stageRefusal(draft.access, loaded.state, { ...t, after: r.after });
-      if (refused) throw new DraftRefused(`${stagedLabel(loaded, t)}: ${refused}`, mayStage(draft.access, t) ? 409 : 403);
+      const refused = refusal({ ...t, after: r.after });
+      if (refused) throw new DraftRefused(`${label(t)}: ${refused}`, mayStage(draft.access, t) ? 409 : 403);
       const stale = checkStale(loaded.state, t, r.before);
       if (!stale.ok) {
         const set = await lastSetBy(tx, loaded.changes as DraftChange[], t);
-        conflicts.push({ id: r.id, label: stagedLabel(loaded, t), current: fullValue(stale.current, 2000), by: set?.by ?? null, at: set?.at.toISOString() ?? null });
+        conflicts.push({ id: r.id, label: label(t), current: fullValue(stale.current, 2000, t.field), by: set?.by ?? null, at: set?.at.toISOString() ?? null });
       }
       changes.push({ ...t, before: r.before ?? null, after: r.after ?? null, expectedBefore: r.before ?? null, assistantMessageId: r.messageId, note: `${r.reason} (Basis: ${r.basis ?? "none"})` });
     }
-    const decidedAt = new Date();
-    if (conflicts.length > 0) {
-      const stale = conflicts.map((c) => c.id);
-      await tx.reviewChatStagedChange.updateMany({ where: { id: { in: stale } }, data: { status: "stale", decidedAt } });
-      await auditStaged(tx, actor, threadId, { stale });
-      return { added: 0, planCode: draft.plan.code, conflicts };
-    }
+    // Rolled back, so the draft's revision (which other screens watch) doesn't move: nothing in the draft changed.
+    if (conflicts.length > 0) throw new NothingToDo({ added: 0, planCode: draft.plan.code, threadId, conflicts });
     const { ids: changeIds, batchId } = await addChangesIn(tx, actor, draft.draftId, changes, { source: "ASSISTANT", batch: true, via: { via: "assistant", thread: threadId } });
-    for (const [i, r] of rows.entries()) await tx.reviewChatStagedChange.update({ where: { id: r.id }, data: { status: "added", changeId: changeIds[i], decidedAt } });
+    const decidedAt = new Date();
+    for (const [i, r] of rows.entries()) {
+      // Only a row still open: one rejected or replaced since it was read refuses the add, and the draft with it.
+      const { count } = await tx.reviewChatStagedChange.updateMany({ where: { id: r.id, status: "open" }, data: { status: "added", changeId: changeIds[i], decidedAt } });
+      if (count !== 1) throw new DraftRefused(DECIDED);
+    }
     await auditStaged(tx, actor, threadId, { added: ids, batch: batchId });
-    return { added: rows.length, planCode: draft.plan.code, conflicts };
+    return { added: rows.length, planCode: draft.plan.code, threadId, conflicts };
   });
   if (!result.ok) return { ok: false, error: result.error, status: result.status };
-  if (result.conflicts.length > 0) return { ok: false, error: "Someone changed this in the draft since it was staged. Nothing was added.", status: 409, conflicts: result.conflicts };
+  if (result.conflicts.length > 0) {
+    const { threadId, conflicts } = result;
+    const marked = await run(async (tx) => {
+      const stale = await markStale(tx, { id: { in: conflicts.map((c) => c.id) } });
+      if (stale.length > 0) await auditStaged(tx, actor, threadId, { stale });
+      return {};
+    });
+    if (!marked.ok) return { ok: false, error: marked.error, status: marked.status };
+    return { ok: false, error: "Someone changed this in the draft since it was staged. Nothing was added.", status: 409, conflicts };
+  }
   return { ok: true, added: result.added, rejected: 0, planCode: result.planCode };
 }
 
@@ -206,15 +248,12 @@ export async function rejectStaged(actor: Actor, rawIds: unknown): Promise<Decid
 
 /** Keeps what the assistant staged, replacing the thread's open rows for the same fields. In the caller's transaction. */
 export async function stageIn(tx: Tx, actor: Actor, at: { threadId: string; messageId: string; planCode: string }, staged: readonly (Target & { before: unknown; after: unknown; reason: string; basis: string })[]): Promise<{ replaced: number }> {
-  // Only the person's own thread.
-  const own = await tx.reviewChatThread.findFirst({ where: { id: at.threadId, userId: actor.id }, select: { id: true } });
-  if (!own) throw new DraftRefused("Not found.", 404);
+  // Only the person's own thread; updated so that turns staging into it at once queue here, and each counts and replaces what the one before kept.
+  const { count: own } = await tx.reviewChatThread.updateMany({ where: { id: at.threadId, userId: actor.id }, data: { updatedAt: new Date() } });
+  if (own !== 1) throw new DraftRefused("Not found.", 404);
   const before = await tx.reviewChatStagedChange.count({ where: { threadId: at.threadId, messageId: at.messageId } });
   if (before + staged.length > STAGED_LIMITS.perTurn) throw new DraftRefused(`At most ${STAGED_LIMITS.perTurn} changes can be staged in one turn (${before} so far). Nothing was staged by this call.`, 400);
-  const { count: replaced } = await tx.reviewChatStagedChange.updateMany({
-    where: { threadId: at.threadId, status: "open", OR: staged.map((s) => ({ entity: s.entity, targetKey: stagedKey(at.planCode, s), field: s.field })) },
-    data: { status: "stale", decidedAt: new Date() },
-  });
+  const replaced = await markStale(tx, { threadId: at.threadId, OR: staged.map((s) => ({ entity: s.entity, targetKey: stagedKey(at.planCode, s), field: s.field })) });
   const open = await tx.reviewChatStagedChange.count({ where: { threadId: at.threadId, status: "open", targetKey: { startsWith: prefix(at.planCode) } } });
   if (open + staged.length > STAGED_LIMITS.open) throw new DraftRefused(`${open} staged changes are waiting; the user must add or reject some first (at most ${STAGED_LIMITS.open}). Nothing was staged by this call.`, 400);
   await tx.reviewChatStagedChange.createMany({
@@ -223,5 +262,5 @@ export async function stageIn(tx: Tx, actor: Actor, at: { threadId: string; mess
   await tx.auditLog.create({
     data: { userId: actor.id, action: "CREATE", entity: "ReviewChatStagedChange", entityId: at.threadId, after: { via: "assistant", message: at.messageId, staged: staged.map((s) => ({ entity: s.entity, key: s.key, field: s.field })), replaced } },
   });
-  return { replaced };
+  return { replaced: replaced.length };
 }

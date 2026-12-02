@@ -122,7 +122,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
 }
 /** A record's own entry: never an inherited property such as `__proto__` or `constructor`. */
 const own = <T>(record: Record<string, T>, key: string): T | undefined => (Object.hasOwn(record, key) ? record[key] : undefined);
-const isTable = (field: string): field is Table => (TABLES as readonly string[]).includes(field);
+export const isTable = (field: string): field is Table => (TABLES as readonly string[]).includes(field);
 const clone = <T>(v: T): T => structuredClone(v);
 const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 

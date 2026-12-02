@@ -1,8 +1,9 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { TABLES, type ImportSnapshot } from "@/lib/charter-import-plan";
+import { TABLES, type ImportSnapshot, type Table } from "@/lib/charter-import-plan";
+import { cutTo } from "@/lib/assistant-diff";
 import { FIELD_LABEL } from "@/lib/deck-charters";
 import { mayChange, mayUndo, type DraftAccess } from "@/lib/plan-draft-access";
-import { planStepBack, planUndo, openChanges, retiredByUndo, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
+import { isTable, planStepBack, planUndo, openChanges, retiredByUndo, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
 import { loadDraft, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
 // ---------------------------------------------------------------------------
@@ -94,8 +95,30 @@ const LABEL: Record<string, string> = { create: "New SI", retire: "Retire", unre
 export const fieldLabel = (entity: string, field: string) => (entity === "INITIATIVE" ? (LABEL[field] ?? FIELD_LABEL[field] ?? field) : (FIELD_LABEL[field] ?? field));
 export const stateOf = (r: { releaseId: string | null; undoneAt: Date | null }): "active" | "undone" | "published" => (r.releaseId ? "published" : r.undoneAt ? "undone" : "active");
 
-/** A value in full, as plain text (rows one per line), cut at `max`. */
-export function fullValue(value: unknown, max = 8000): string {
+/** Each table's columns, in the order and by the names a row is shown with, whatever order its keys are stored in. */
+export const COLUMNS: Record<Table, Record<string, string>> = {
+  risks: { risk: "Risk", mitigation: "Mitigation", owner: "Owner" },
+  dependencies: { title: "Need", owner: "From whom", dueAt: "Due", byWhen: "By when" },
+  milestones: { title: "Milestone", owner: "Owner", dueAt: "Due" },
+};
+
+/** One cell: blank as "—", a line break as "⏎". One that could pass for either, or for the gap between columns, is quoted. */
+function cell(v: unknown, max: number): string {
+  const s = v === null || v === undefined ? "" : String(v);
+  if (s.trim() === "") return "—";
+  const text = /^["—]|⏎|(^|\s)\/(\s|$)/.test(s) ? JSON.stringify(s) : s.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, "⏎");
+  return cutTo(text, max, (n) => `… [cut, ${n} characters]`);
+}
+
+/** A table's rows, one line each with every column named: two rows read the same only when they are the same. `cellMax` cuts long cells, saying so. */
+export function rowLines(table: Table, value: unknown, cellMax = Infinity): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((row: Record<string, unknown> | null) => Object.entries(COLUMNS[table]).map(([c, label]) => `${label}: ${cell(row?.[c], cellMax)}`).join(" / "));
+}
+
+/** A value in full, as plain text (rows one per line), cut at `max`. Given a table's field, each row names its columns. */
+export function fullValue(value: unknown, max = 8000, field?: string): string {
+  if (field !== undefined && isTable(field) && Array.isArray(value) && value.length > 0) return fullValue(rowLines(field, value).join("\n"), max);
   const line = (v: unknown): string => (v === null || v === undefined || v === "" ? "—" : v === Object(v) && !Array.isArray(v) ? Object.values(v as object).filter((x) => x !== null && x !== "").map(line).join(" · ") : String(v));
   const text = Array.isArray(value) ? (value.length ? value.map(line).join("\n") : "(no rows)") : value && typeof value === "object" ? Object.entries(value).map(([k, v]) => `${k}: ${v && typeof v === "object" ? JSON.stringify(v) : line(v)}`).join("\n") : value === null || value === undefined || value === "" ? "(blank)" : String(value);
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
