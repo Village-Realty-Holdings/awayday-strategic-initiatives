@@ -19,7 +19,7 @@ import { streamTurn, type AiContext } from "@/lib/ai";
 // message carries a cache breakpoint each round, next to the system prompt's.
 // ---------------------------------------------------------------------------
 
-/** What a tool returns: the text for the model, and a one-line summary for the trace. */
+/** What a tool returns: the text for the model, and a one-line metadata summary for the trace (never document or user text). */
 export type ToolOut = { text: string; error?: boolean; suggestions?: number; trace?: string };
 export type TraceEntry = { tool: string; summary: string; error?: boolean };
 
@@ -53,10 +53,13 @@ export function traceLine(trace: readonly TraceEntry[]): string {
   return trace.length ? `[tools: ${trace.map((t) => `${t.tool} → ${t.error ? "error: " : ""}${t.summary}`).join("; ")}]` : "";
 }
 
-/** A one-line summary of a tool's result, when the tool gives none. */
+/**
+ * The trace entry when the tool gives none: metadata only. A tool's result
+ * can carry document or user text, and the trace is replayed as the
+ * assistant's own words, so no result text is ever copied into it.
+ */
 export function defaultSummary(out: ToolOut): string {
-  const first = out.text.replace(/\s+/g, " ").trim();
-  return first.length > SUMMARY_MAX ? `${first.slice(0, SUMMARY_MAX - 1)}…` : first;
+  return `${out.error ? "failed" : "done"}, ${out.text.length} chars`;
 }
 
 /**
@@ -132,7 +135,8 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
       if (round > 0) {
         const refused = await o.chargeCall();
         if (refused) {
-          said = `${said}\n\n(${refused} I stopped here.)`.trim();
+          // The previous round's text was a preamble to its tool calls, not an answer: save the refusal alone.
+          said = `(${refused} I stopped here.)`;
           o.emit({ type: "text", text: `\n\n(${refused} I stopped here.)` });
           break;
         }

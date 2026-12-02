@@ -139,7 +139,7 @@ describe("runChatTurn", () => {
     expect(m.prisma.reviewChatMessage.create).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "user", text: "What is revenue?" }) });
     expect(m.prisma.reviewChatMessage.update).toHaveBeenCalledWith({
       where: { id: "m1" },
-      data: { text: "Revenue is 10.", toolTrace: [{ tool: "read_resource", summary: "read_resource(v1 p.pdf) 0–10 of 10 chars" }], inputTokens: 30, outputTokens: 7 },
+      data: { text: "Revenue is 10.", toolTrace: [{ tool: "read_resource", summary: "read_resource(v1 v1) 0–10 of 10 chars" }], inputTokens: 30, outputTokens: 7 },
     });
     // The second round was charged to the rate limit (the route charged the first).
     expect(m.charge).toHaveBeenCalledTimes(1);
@@ -176,8 +176,19 @@ describe("runChatTurn", () => {
     const events: ChatEvent[] = [];
     await runChatTurn(admin, "2026-10", { text: "What is revenue?", attachments: [] }, (e) => events.push(e));
     expect(m.streamTurn).toHaveBeenCalledTimes(1);
-    expect(m.prisma.reviewChatMessage.update.mock.calls[0][0].data.text).toContain("Too many AI requests");
+    expect(m.prisma.reviewChatMessage.update.mock.calls[0][0].data.text).toBe("(Too many AI requests. Try again in 5 minutes. I stopped here.)");
     expect(events.at(-1)).toEqual({ type: "done", messageId: "m1" });
+  });
+
+  it("saves the refusal alone, not the preamble, when the rate limit refuses after a preamble", async () => {
+    m.prisma.reviewSourceVersion.findUnique.mockResolvedValue({ fileName: "p.pdf", periodId: "2026-10", markdown: "Revenue 10", version: 1, source: { title: "Pack", kind: "pdf" } });
+    m.streamTurn.mockImplementationOnce(async ({ onText }: { onText: (s: string) => void }) => {
+      onText("Let me read the pack.");
+      return { stop_reason: "tool_use", usage: {}, content: [{ type: "text", text: "Let me read the pack." }, { type: "tool_use", id: "tu1", name: "read_resource", input: { versionId: "v1" } }] };
+    });
+    m.charge.mockResolvedValueOnce("Too many AI requests. Try again in 5 minutes.");
+    await runChatTurn(admin, "2026-10", { text: "What is revenue?", attachments: [] }, () => {});
+    expect(m.prisma.reviewChatMessage.update.mock.calls[0][0].data.text).toBe("(Too many AI requests. Try again in 5 minutes. I stopped here.)");
   });
 
   it("refuses attachments that are not Resources", async () => {

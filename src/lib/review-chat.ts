@@ -357,24 +357,25 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
     const note = end < total ? `\n[Truncated at ${end} of ${total} characters; call read_resource again with offset ${end} to read on.]` : offset > 0 ? `\n[Characters ${offset}–${end} of ${total}: the end.]` : "";
     return {
       text: `<document name="${v.fileName.replace(/"/g, "'")}" resource="${v.source.title.replace(/"/g, "'")}" month="${v.periodId}">\n${v.markdown.slice(offset, end)}\n</document>${note}`,
-      trace: `read_resource(${id} ${v.fileName.slice(0, 60)}) ${offset}–${end} of ${total} chars${end < total ? ", more after" : ""}`,
+      trace: `read_resource(${id} v${v.version}) ${offset}–${end} of ${total} chars${end < total ? ", more after" : ""}`,
     };
   }
   if (name === "read_review") {
     const p = str(input.period, 7);
     if (!p || !PERIOD_PATTERN.test(p) || !(await prisma.reviewPeriod.findUnique({ where: { id: p }, select: { id: true } }))) return { text: "Unknown month.", error: true };
-    return { text: `<review month="${p}">\n${cut(reviewMarkdown(await loadReviewDoc(p)), CHAT_LIMITS.reviewChars)}\n</review>` };
+    return { text: `<review month="${p}">\n${cut(reviewMarkdown(await loadReviewDoc(p)), CHAT_LIMITS.reviewChars)}\n</review>`, trace: `read_review(${p})` };
   }
   if (name === "list_fields") {
     const { rows } = await loadFieldReview(ctx.period);
-    const filter = input.filter;
+    const filter = typeof input.filter === "string" && ["proposals", "contested", "empty", "reopened"].includes(input.filter) ? input.filter : "all";
     const proposals = new Set(priorityProposals(rows).map((p) => p.field));
     const reopened = new Set(reopenedFields(rows).map((r) => r.key));
     const pick = rows.filter((r) =>
       filter === "proposals" ? proposals.has(r.key) : filter === "contested" ? r.contested : filter === "empty" ? !r.current && !r.decision : filter === "reopened" ? reopened.has(r.key) : true,
     );
-    if (pick.length === 0) return { text: "No fields match." };
-    return { text: [...pick.slice(0, CHAT_LIMITS.fieldRows).map(fieldLine), pick.length > CHAT_LIMITS.fieldRows ? `… ${pick.length - CHAT_LIMITS.fieldRows} more` : ""].filter(Boolean).join("\n") };
+    const trace = `list_fields(${filter}) ${pick.length} field${pick.length === 1 ? "" : "s"}`;
+    if (pick.length === 0) return { text: "No fields match.", trace };
+    return { text: [...pick.slice(0, CHAT_LIMITS.fieldRows).map(fieldLine), pick.length > CHAT_LIMITS.fieldRows ? `… ${pick.length - CHAT_LIMITS.fieldRows} more` : ""].filter(Boolean).join("\n"), trace };
   }
   if (name === "suggest_changes") return suggestChanges(ctx, input);
   if (name === "suggest_from_resources") return suggestFromResources(ctx, input);
