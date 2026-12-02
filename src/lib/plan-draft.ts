@@ -433,10 +433,13 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
       if (!a.retiredAt) changes.push({ entity: "INITIATIVE", key: code, field: "retire", before, after: { ...retire } });
       continue;
     }
-    // A retirement recorded without a reason gets the restore's, so the change can be published.
+    // Retired on the same day in both: the draft's reason stands, if it has one.
+    // A retirement without a reason gets the version's, or else the restore's,
+    // so the change can be published.
     const after = retirementOf(b);
     if (after.retiredAt && !after.retiredReason?.trim()) after.retiredReason = retire.retiredReason;
-    if (!sameValue(retirementOf(a), retirementOf(b)) && !sameValue(before, after)) changes.push({ entity: "INITIATIVE", key: code, field: after.retiredAt ? "retire" : "unretire", before, after });
+    const keepDraft = before.retiredAt !== null && before.retiredAt === after.retiredAt && !!before.retiredReason?.trim();
+    if (!keepDraft && !sameValue(before, after)) changes.push({ entity: "INITIATIVE", key: code, field: after.retiredAt ? "retire" : "unretire", before, after });
     for (const field of DRAFT_SI_FIELDS) {
       const x = a.fields[field] ?? null;
       const y = b.fields[field] ?? null;
@@ -476,7 +479,16 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
  */
 export function restoreChanges(draft: ImportSnapshot, version: ImportSnapshot, opts: { number: number; effectiveDate: string }): { changes: ChangeInput[]; problems: string[] } {
   if (version.version !== 2) return { changes: [], problems: [`Version ${opts.number} has no published snapshot (snapshot version ${String(version.version)}), so it can't be restored.`] };
-  return diffSnapshots(draft, version, { retiredAt: opts.effectiveDate, retiredReason: `Restored to version ${opts.number}.` });
+  const diff = diffSnapshots(draft, version, { retiredAt: opts.effectiveDate, retiredReason: `Restored to version ${opts.number}.` });
+  // A value the draft would refuse (an old one longer than the export allows, say) is reported, not restored.
+  const changes: ChangeInput[] = [];
+  const problems = [...diff.problems];
+  for (const c of diff.changes) {
+    const refused = validateChange(c);
+    if (refused) problems.push(`${c.entity === "INITIATIVE" ? "" : `${c.entity === "AREA" ? "Area" : "Measure"} `}${c.key} ${c.field}: ${refused} Not restored.`);
+    else changes.push(c);
+  }
+  return { changes, problems };
 }
 
 // --- Snapshots ----------------------------------------------------------------------

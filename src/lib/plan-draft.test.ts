@@ -398,6 +398,40 @@ describe("restoreChanges", () => {
     expect(problems).toEqual(["TEST-SI-002 is in the version but not in the draft; a restore can't create it.", "Area BETA is not in the draft; the draft doesn't create or delete it."]);
   });
 
+  it("keeps the draft's reason when both retire on the same day", () => {
+    const draft = base();
+    draft.sis["TEST-SI-003"].retiredReason = "Merged into TEST-SI-001";
+    expect(restoreChanges(draft, base(), { number: 1, effectiveDate: "2026-12-05" }).changes).toEqual([]);
+    // A different day is restored, with the version's reason.
+    draft.sis["TEST-SI-003"].retiredAt = "2026-11-24";
+    expect(restoreChanges(draft, base(), { number: 1, effectiveDate: "2026-12-05" }).changes).toEqual([
+      { entity: "INITIATIVE", key: "TEST-SI-003", field: "retire", before: { retiredAt: "2026-11-24", retiredReason: "Merged into TEST-SI-001" }, after: { retiredAt: "2026-10-01", retiredReason: "Done" } },
+    ]);
+  });
+
+  it("fills a same-day draft retirement that has no reason", () => {
+    const draft = base();
+    draft.sis["TEST-SI-003"].retiredReason = "  ";
+    expect(restoreChanges(draft, base(), { number: 1, effectiveDate: "2026-12-05" }).changes).toEqual([
+      { entity: "INITIATIVE", key: "TEST-SI-003", field: "retire", before: { retiredAt: "2026-10-01", retiredReason: "  " }, after: { retiredAt: "2026-10-01", retiredReason: "Done" } },
+    ]);
+    const version = base();
+    version.sis["TEST-SI-003"].retiredReason = null;
+    draft.sis["TEST-SI-003"].retiredReason = null;
+    expect(restoreChanges(draft, version, { number: 1, effectiveDate: "2026-12-05" }).changes).toEqual([
+      { entity: "INITIATIVE", key: "TEST-SI-003", field: "retire", before: { retiredAt: "2026-10-01", retiredReason: null }, after: { retiredAt: "2026-10-01", retiredReason: "Restored to version 1." } },
+    ]);
+  });
+
+  it("reports a version value the draft would refuse instead of restoring it", () => {
+    const version = base();
+    version.sis["TEST-SI-001"].fields.quantTarget = "x".repeat(600);
+    version.areas.BETA.owner = "";
+    const { changes, problems } = restoreChanges(base(), version, { number: 1, effectiveDate: "2026-12-05" });
+    expect(changes).toEqual([]);
+    expect(problems).toEqual(["TEST-SI-001 quantTarget: quantTarget is longer than 500 characters. Not restored.", "Area BETA owner: owner can't be empty. Not restored."]);
+  });
+
   it("gives a retirement recorded without a reason the restore's reason, so it can be published", () => {
     const version = base();
     version.sis["TEST-SI-002"] = { ...version.sis["TEST-SI-002"], retiredAt: "2026-09-01", retiredReason: null };
@@ -405,8 +439,10 @@ describe("restoreChanges", () => {
     expect(problems).toEqual([]);
     expect(changes).toEqual([{ entity: "INITIATIVE", key: "TEST-SI-002", field: "retire", before: { retiredAt: null, retiredReason: null }, after: { retiredAt: "2026-09-01", retiredReason: "Restored to version 2." } }]);
     expect(validateChange(changes[0])).toBeNull();
-    // A draft SI already retired the same way gives no change.
-    expect(restoreChanges(version, version, { number: 2, effectiveDate: "2026-12-05" }).changes).toEqual([]);
+    // A draft SI retired the same day without a reason gets one too (the export requires it).
+    expect(restoreChanges(version, version, { number: 2, effectiveDate: "2026-12-05" }).changes).toEqual([
+      { entity: "INITIATIVE", key: "TEST-SI-002", field: "retire", before: { retiredAt: "2026-09-01", retiredReason: null }, after: { retiredAt: "2026-09-01", retiredReason: "Restored to version 2." } },
+    ]);
   });
 
   it("refuses a version 1 snapshot, which would bring back every retired SI", () => {

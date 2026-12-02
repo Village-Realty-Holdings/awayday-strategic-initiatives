@@ -463,8 +463,99 @@ model PlanVersion {
   initiatives    Initiative[]
   strategicAreas StrategicArea[]
   importRuns     ImportRun[]
+  draft          PlanDraft?
+  releases       PlanRelease[]
 
   @@index([active])
+}
+
+// ---- The plan draft (design approved 2026-12-02; src/lib/plan-draft.ts) ----
+// One shared, unpublished working copy per plan: an ordered list of changes
+// over the plan's latest published version. Nothing here is live until an
+// admin publishes, which writes the live rows through the charter importer.
+// Values are plain text or structured rows, never HTML.
+
+model PlanDraft {
+  id              String             @id @default(cuid())
+  planVersionId   String             @unique
+  planVersion     PlanVersion        @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  // The published version the draft builds on: the newest one.
+  baseReleaseId   String?
+  baseRelease     PlanRelease?       @relation("DraftBase", fields: [baseReleaseId], references: [id], onDelete: Restrict)
+  // Bumped by every write; updating it is the draft's write lock.
+  revision        Int                @default(0)
+  nextSeq         Int                @default(1)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  changes         PlanChange[]
+  deckExtractions DeckExtraction[]
+  chatThreads     ReviewChatThread[]
+}
+
+// One change in the draft, in order. Never deleted: an undo marks it undone.
+model PlanChange {
+  id                    String       @id @default(cuid())
+  draftId               String
+  draft                 PlanDraft    @relation(fields: [draftId], references: [id], onDelete: Restrict)
+  seq                   Int
+  // Changes made together (an accept-all, a restore, a redone batch) undo together.
+  batchId               String?
+  entity                String // INITIATIVE | AREA | KPI
+  targetKey             String // SI code, area code or measure key; codes never change
+  field                 String
+  before                Json?
+  after                 Json?
+  source                String // DECK | MANUAL | RESTORE | ASSISTANT
+  deckExtractionId      String?
+  deckItemKey           String?
+  deckSlide             Int?
+  restoredFromReleaseId String?
+  restoredFrom          PlanRelease? @relation("ChangeRestoredFrom", fields: [restoredFromReleaseId], references: [id], onDelete: Restrict)
+  // Accepted from an AI-inferred deck proposal (the evidence is on the deck item).
+  aiInferred            Boolean      @default(false)
+  // The assistant message that staged it, for source ASSISTANT.
+  assistantMessageId    String?
+  note                  String?      @db.Text
+  createdById           String?
+  createdBy             String?
+  createdAt             DateTime     @default(now())
+  undoneAt              DateTime?
+  undoneById            String?
+  undoneBy              String?
+  undoBatchId           String?
+  // The published version that made it live; null while only in the draft.
+  releaseId             String?
+  release               PlanRelease? @relation("ChangeRelease", fields: [releaseId], references: [id], onDelete: Restrict)
+
+  @@unique([draftId, seq])
+  @@index([draftId, entity, targetKey, field])
+  @@index([releaseId])
+}
+
+// A published version of a plan: the full published state of the draft's
+// fields (a version 2 snapshot) and the changes it made live.
+model PlanRelease {
+  id                    String       @id @default(cuid())
+  planVersionId         String
+  planVersion           PlanVersion  @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  number                Int
+  kind                  String // BASELINE | PUBLISH | RESTORE
+  snapshot              Json
+  snapshotHash          String
+  throughSeq            Int?
+  // The ImportRun that wrote it; null for the baseline.
+  importRunId           String?      @unique
+  restoredFromReleaseId String?
+  note                  String?      @db.Text
+  counts                Json?
+  publishedById         String?
+  publishedBy           String?
+  publishedAt           DateTime     @default(now())
+  changes               PlanChange[] @relation("ChangeRelease")
+  restoredChanges       PlanChange[] @relation("ChangeRestoredFrom")
+  baseOf                PlanDraft[]  @relation("DraftBase")
+
+  @@unique([planVersionId, number])
 }
 
 model StrategicArea {
@@ -994,6 +1085,13 @@ model DeckExtraction {
   appliedBy   String?
   appliedAt   DateTime?
   importRunId String?
+  // The plan draft its proposals go into (status IN_DRAFT).
+  draftId     String?
+  draft       PlanDraft?           @relation(fields: [draftId], references: [id], onDelete: Restrict)
+  // The last AI fill run: when, by whom, and its counts, model and tokens.
+  aiRunAt     DateTime?
+  aiRunBy     String?
+  aiSummary   Json?
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt
   items       DeckExtractionItem[]
@@ -1019,6 +1117,12 @@ model DeckExtractionItem {
   decision     String? // APPROVE | REJECT
   decidedBy    String?
   decidedAt    DateTime?
+  // The draft change an accepted proposal became.
+  changeId     String?
+  // PARSER, or AI for a value the AI fallback inferred.
+  origin       String         @default("PARSER")
+  // For AI: { slide, quote, model, at }. Plain text only.
+  evidence     Json?
 
   @@unique([extractionId, key])
 }
@@ -1358,17 +1462,45 @@ model OauthClientAssertion {
 // version that states it (a "chat" resource), and changes the review only when
 // the admin accepts it, through the same checks as a Resource.
 model ReviewChatThread {
-  id          String                 @id @default(cuid())
-  periodId    String
-  period      ReviewPeriod           @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  id          String                   @id @default(cuid())
+  // A month's thread has a period; a plan-draft thread has a draft instead.
+  periodId    String?
+  period      ReviewPeriod?            @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  // Exactly one of periodId / draftId is set (check constraint ReviewChatThread_one_context in the migration).
+  draftId     String?
+  draft       PlanDraft?               @relation(fields: [draftId], references: [id], onDelete: Restrict)
   userId      String
-  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt   DateTime               @default(now())
-  updatedAt   DateTime               @updatedAt
+  user        User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime                 @default(now())
+  updatedAt   DateTime                 @updatedAt
   messages    ReviewChatMessage[]
   suggestions ReviewChatSuggestion[]
+  staged      ReviewChatStagedChange[]
 
   @@unique([periodId, userId])
+  @@unique([draftId, userId])
+}
+
+// A plan-draft change the assistant proposed and the user hasn't added yet.
+// "Add to draft" turns it into a PlanChange (source ASSISTANT).
+model ReviewChatStagedChange {
+  id        String           @id @default(cuid())
+  threadId  String
+  thread    ReviewChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  messageId String?
+  entity    String
+  targetKey String
+  field     String
+  before    Json?
+  after     Json?
+  reason    String           @db.Text
+  basis     String?
+  status    String           @default("open") // open | added | rejected | stale
+  changeId  String?
+  decidedAt DateTime?
+  createdAt DateTime         @default(now())
+
+  @@index([threadId, status])
 }
 
 model ReviewChatMessage {
@@ -1379,6 +1511,8 @@ model ReviewChatMessage {
   text         String           @db.Text
   // What the message attached: [{ kind: "version" | "review", id, title }]. Ids only, no content.
   attachments  Json?
+  // The tool calls behind an assistant message, replayed with it: name, ids read, one-line result.
+  toolTrace    Json?
   inputTokens  Int?
   outputTokens Int?
   createdAt    DateTime         @default(now())

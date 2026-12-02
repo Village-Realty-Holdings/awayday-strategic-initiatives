@@ -1,6 +1,32 @@
 # Status
 
-## In review: plan draft core, PR P1 (2026-12-02, branch `feat/plan-draft-core`)
+## In review: plan draft database layer, PR P2 (2026-12-02, branch `feat/plan-draft-db`)
+
+- **One additive migration,** `20261211120000_plan_draft`: new tables
+  `PlanDraft`, `PlanChange`, `PlanRelease`, `ReviewChatStagedChange`; new
+  nullable or defaulted columns on `DeckExtraction`, `DeckExtractionItem`,
+  `ReviewChatMessage` and `ReviewChatThread` (whose `periodId` becomes
+  nullable, so a chat can belong to the draft; a check requires exactly one of
+  month or draft). New references have foreign keys. Nothing is dropped or
+  renamed.
+  **No data step** in P2; the baseline version and the FY27 draft come in P3.
+- **`src/lib/plan-draft-db.ts`:** load a draft, add changes, undo, step back
+  and redo, each in one transaction that takes the draft's row lock first, so
+  writers queue and none is failed for having waited (checked with 8 writers
+  at once on real Postgres: `plan-draft-db.pg.test.ts`, which runs only when
+  `PLAN_DRAFT_TEST_DATABASE_URL` names a disposable database). Stale edits get
+  409 with the current value and who set it; each write is audited in the same
+  transaction. **Dark:** nothing calls it, writes need the `plan.draft`
+  setting "on", and only admins may write until P6.
+- **From P1's review:** a restore keeps the draft's retirement reason when
+  both retire on the same day, and reports version values the draft would
+  refuse instead of restoring them. Measure vs area KPI decided for P4: the
+  measure's own name and target win for the measure.
+- **Rollout:** Neon backup branch → `prisma migrate status` (only this
+  migration pending) → `prisma migrate deploy` → merge (Workers Builds
+  deploys) → signed-out live checks.
+
+## Merged: plan draft core, PR P1 (#42, `ae8761d`, 2026-12-02)
 
 - **Design approved by Angel (2026-12-02):** the deck review becomes one
   shared **plan draft** per plan, an ordered list of changes that an admin
@@ -14,8 +40,6 @@
   names the FY27 budget and stretch; HTML→Markdown keeps a tag with no closing
   ">" as escaped text instead of dropping the rest. The attachments route
   already required app access on master, so it is unchanged.
-- **Next:** P2, the additive migration (`PlanDraft`, `PlanChange`,
-  `PlanRelease`) and the draft's database layer, dark.
 
 ## Released: SI review work live in production (2026-12-01, PR #39, `master` `f89fc40`)
 
