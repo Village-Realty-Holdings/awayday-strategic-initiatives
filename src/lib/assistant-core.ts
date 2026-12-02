@@ -38,6 +38,8 @@ export type StoredMessage = { role: string; text: string; toolTrace?: unknown };
 export const HISTORY_RULE = "- Earlier turns' tool results are summarized as [tools: …] lines; don't retract a claim only because its full result isn't shown. Don't narrate tool calls: answer once, after reading.";
 
 const TRACE_MAX = 20;
+/** A line in the model's own text that looks like a replayed trace; stripped before saving, so a trace can't be forged. */
+const FORGED_TRACE = /^[ \t]*\[tools:[^\n]*$/gm;
 const SUMMARY_MAX = 200;
 
 /** The stored trace, if it is one (anything else is ignored). */
@@ -126,13 +128,19 @@ export type TurnResult = { said: string; trace: TraceEntry[]; tokens: { input: n
 /** Runs one turn: model rounds and tools until the model stops, the rounds run out, the rate limit refuses, or an error. */
 export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
   const messages = [...o.messages];
-  const trace: TraceEntry[] = [];
+  let trace: TraceEntry[] = [];
+  // `said` is the answer to save: the last round's text, or nothing while a tool round runs (its text was a preamble).
   let said = "";
+  // The current round's streamed text, kept outside the loop so a stop or error mid-stream saves it, not an earlier preamble.
+  let roundText = "";
   let tokens = { input: 0, output: 0 };
   let suggestions = 0;
   try {
     for (let round = 0; round < o.rounds; round++) {
+      roundText = "";
       if (round > 0) {
+        // Stopped during the tools: don't charge a call that won't be made.
+        if (o.signal?.aborted) throw new Error("aborted");
         const refused = await o.chargeCall();
         if (refused) {
           // The previous round's text was a preamble to its tool calls, not an answer: save the refusal alone.
@@ -141,7 +149,6 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
           break;
         }
       }
-      let roundText = "";
       const msg = await streamTurn({
         system: o.system,
         messages: withCacheBreakpoint(messages),
@@ -154,12 +161,16 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
           o.emit({ type: "text", text: delta });
         },
       });
-      tokens = { input: tokens.input + (msg.usage?.input_tokens ?? 0), output: tokens.output + (msg.usage?.output_tokens ?? 0) };
+      // Input counts cached tokens too: with the conversation cached, nearly all input is a cache read or write.
+      const u = msg.usage;
+      tokens = { input: tokens.input + (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0), output: tokens.output + (u?.output_tokens ?? 0) };
       messages.push({ role: "assistant", content: msg.content });
       // Only the last round's text is the answer; an earlier round's is a preamble to its tool calls.
       said = roundText;
       if (msg.stop_reason !== "tool_use") break;
       if (roundText) o.emit({ type: "step" });
+      said = "";
+      roundText = "";
       const results: Anthropic.ToolResultBlockParam[] = [];
       for (const block of msg.content) {
         if (block.type !== "tool_use") continue;
@@ -169,7 +180,7 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
           suggestions += out.suggestions;
           o.emit({ type: "suggestions", count: out.suggestions });
         }
-        if (trace.length < TRACE_MAX) trace.push({ tool: block.name, summary: (out.trace ?? defaultSummary(out)).slice(0, SUMMARY_MAX), ...(out.error ? { error: true } : {}) });
+        trace.push({ tool: block.name, summary: (out.trace ?? defaultSummary(out)).slice(0, SUMMARY_MAX), ...(out.error ? { error: true } : {}) });
         results.push({ type: "tool_result", tool_use_id: block.id, content: out.text, is_error: out.error ?? false });
       }
       messages.push({ role: "user", content: results });
@@ -180,8 +191,11 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
     }
   } catch (e) {
     const stopped = o.signal?.aborted;
-    said += stopped ? "\n\n(Stopped.)" : "";
+    // The current round's partial text (empty if the stop came during tools), never an earlier round's preamble.
+    said = roundText + (stopped ? "\n\n(Stopped.)" : "");
     if (!stopped) o.emit({ type: "error", error: e instanceof Error && /budget/i.test(e.message) ? e.message : "Claude could not answer. Try again in a moment." });
   }
-  return { said: said.trim(), trace, tokens, suggestions };
+  // Keep the last tools used (the suggestions come last), and strip trace look-alikes from the model's text.
+  trace = trace.slice(-TRACE_MAX);
+  return { said: said.replace(FORGED_TRACE, "").trim(), trace, tokens, suggestions };
 }

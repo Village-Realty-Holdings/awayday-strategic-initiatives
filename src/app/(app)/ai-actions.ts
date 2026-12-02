@@ -9,6 +9,7 @@ import { STATUS_META } from "@/lib/initiatives";
 import { getEbitdaBuild } from "@/lib/strategy-reference-data";
 import type { EbitdaBuild } from "@/lib/strategy-reference";
 import { rateLimit } from "@/lib/rate-limit";
+import { AI_CALLS_PER_HOUR } from "@/lib/ai-rate-limit";
 import { askRole } from "@/lib/ask-help";
 import { ASK_LIMITS, askSystem, askUserTurn, buildAskContext } from "@/lib/ask";
 
@@ -33,10 +34,9 @@ function fail(e: unknown): AiResult {
 // Every action below checks getAiFeatures() first: the buttons are hidden when
 // AI is off or has no key, and the server refuses as well.
 
-// Per-user cap so a logged-in user can't run up Anthropic cost.
-const AI_MAX_PER_HOUR = 40;
+// Per-user cap so a logged-in user can't run up Anthropic cost (the shared limit in ai-rate-limit.ts).
 async function aiThrottle(userId: string): Promise<AiResult | null> {
-  const rl = await rateLimit(`ai:${userId}`, AI_MAX_PER_HOUR, 60 * 60 * 1000);
+  const rl = await rateLimit(`ai:${userId}`, AI_CALLS_PER_HOUR, 60 * 60 * 1000);
   if (rl.allowed) return null;
   return { ok: false, error: `AI usage limit reached. Try again in about ${Math.ceil(rl.retryAfterSec / 60)} minutes.` };
 }

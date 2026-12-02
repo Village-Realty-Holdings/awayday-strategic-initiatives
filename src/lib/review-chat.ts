@@ -109,6 +109,27 @@ const short = (s: string | null | undefined, n = 120) => {
   return t ? (t.length > n ? `${t.slice(0, n - 1)}…` : t) : "—";
 };
 
+/**
+ * A suggestion's before → after. A multi-line value (a section's so-whats,
+ * one "[TONE] headline — body" per line) is diffed per line, so a changed
+ * tone or item is shown even when the first lines are long and the same.
+ */
+export function valueDiff(before: string | null | undefined, after: string | null | undefined): string {
+  const lines = (s: string | null | undefined) => (s ?? "").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const b = lines(before);
+  const a = lines(after);
+  if (b.length <= 1 && a.length <= 1) return `${short(before)} → ${short(after)}`;
+  const removed = b.filter((l) => !a.includes(l));
+  const added = a.filter((l) => !b.includes(l));
+  if (!removed.length && !added.length) return "same items, new order";
+  return [...removed.map((l) => `\n    − ${short(l, 200)}`), ...added.map((l) => `\n    + ${short(l, 200)}`)].join("");
+}
+
+/** An index that doesn't split a surrogate pair (a lone half is invalid in the API's JSON). */
+function charBoundary(s: string, i: number): number {
+  return i > 0 && i < s.length && /[\uD800-\uDBFF]/.test(s[i - 1]) ? i - 1 : i;
+}
+
 async function resourcesText(period: string): Promise<string> {
   const rows = await prisma.reviewSubmittedSource.findMany({
     where: { kind: { not: CHAT_KIND } },
@@ -298,7 +319,7 @@ async function suggestChanges(ctx: Ctx, input: Record<string, unknown>): Promise
     return rows.length;
   });
   await audit(ctx.actor.id, "CREATE", "ReviewChatSuggestion", ctx.threadId, { after: { period: ctx.period, suggestions: created, via: "suggest_changes" } });
-  const diff = changed.map((r) => `- ${r.key} (${r.group} › ${r.label}): ${short(r.current)} → ${short(r.candidates[0].display)}`).join("\n");
+  const diff = changed.map((r) => `- ${r.key} (${r.group} › ${r.label}): ${valueDiff(r.current, r.candidates[0].display)}`).join("\n");
   return { text: `${created} suggestion${created === 1 ? "" : "s"} shown on the review:\n${diff}`, suggestions: created, trace: `${created} suggested: ${changed.map((r) => r.key).join(", ").slice(0, 150)}` };
 }
 
@@ -335,7 +356,7 @@ async function suggestFromResources(ctx: Ctx, input: Record<string, unknown>): P
     });
     await audit(ctx.actor.id, "CREATE", "ReviewChatSuggestion", ctx.threadId, { after: { period: ctx.period, suggestions: out.length, via: "suggest_from_resources" } });
   }
-  const diff = out.map((o) => `- ${o.row.key} (${o.row.group} › ${o.row.label}): ${short(o.row.decision?.value ?? o.row.current)} → ${short(o.display)} [${o.title}]`).join("\n");
+  const diff = out.map((o) => `- ${o.row.key} (${o.row.group} › ${o.row.label}) [${o.title}]: ${valueDiff(o.row.decision?.value ?? o.row.current, o.display)}`).join("\n");
   return {
     text: `${out.length} suggestion${out.length === 1 ? "" : "s"} shown on the review.${diff ? `\n${diff}` : ""}${refused.length ? `\nNot offered by that version (check list_fields): ${refused.join(", ")}.` : ""}`,
     suggestions: out.length,
@@ -351,9 +372,10 @@ export async function runTool(ctx: Ctx, name: string, input: Record<string, unkn
     if (!v || v.source.kind === CHAT_KIND) return { text: "Unknown resource version.", error: true };
     if (!v.markdown) return { text: `${v.source.title} v${v.version} has no Markdown (the app could not read the file).`, error: true };
     const total = v.markdown.length;
-    const offset = Number.isInteger(input.offset) && (input.offset as number) > 0 ? (input.offset as number) : 0;
+    const asked = typeof input.offset === "string" && /^\d+$/.test(input.offset.trim()) ? Number(input.offset) : input.offset;
+    const offset = Number.isInteger(asked) && (asked as number) > 0 ? (asked as number) : 0;
     if (offset >= total) return { text: `${v.source.title} v${v.version} has ${total} characters; offset ${offset} is past the end.`, error: true };
-    const end = Math.min(total, offset + CHAT_LIMITS.docChars);
+    const end = charBoundary(v.markdown, Math.min(total, offset + CHAT_LIMITS.docChars));
     const note = end < total ? `\n[Truncated at ${end} of ${total} characters; call read_resource again with offset ${end} to read on.]` : offset > 0 ? `\n[Characters ${offset}–${end} of ${total}: the end.]` : "";
     return {
       text: `<document name="${v.fileName.replace(/"/g, "'")}" resource="${v.source.title.replace(/"/g, "'")}" month="${v.periodId}">\n${v.markdown.slice(offset, end)}\n</document>${note}`,

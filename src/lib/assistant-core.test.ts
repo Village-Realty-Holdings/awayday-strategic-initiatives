@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/ai", () => ({ streamTurn: vi.fn() }));
+const streamTurn = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ai", () => ({ streamTurn }));
 
-import { defaultSummary, historyMessages, traceLine, traceOf, withCacheBreakpoint, withUserMessage } from "./assistant-core";
+import { defaultSummary, historyMessages, runAssistantTurn, traceLine, traceOf, withCacheBreakpoint, withUserMessage, type AssistantEvent, type TurnOptions } from "./assistant-core";
 
 describe("tool trace", () => {
   it("reads only well-formed entries, at most 20", () => {
@@ -56,5 +57,60 @@ describe("cache breakpoint", () => {
     expect(JSON.stringify(messages)).not.toContain("cache_control");
     expect(withCacheBreakpoint([{ role: "user", content: "only" }])).toEqual([{ role: "user", content: [{ type: "text", text: "only", cache_control: { type: "ephemeral" } }] }]);
     expect(withCacheBreakpoint([])).toEqual([]);
+  });
+});
+
+describe("runAssistantTurn: what is saved", () => {
+  type Args = { onText: (s: string) => void; signal?: AbortSignal };
+  const toolRound = (text: string, name = "read_review") => async ({ onText }: Args) => {
+    if (text) onText(text);
+    return { stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1 }, content: [...(text ? [{ type: "text", text }] : []), { type: "tool_use", id: `t-${name}`, name, input: {} }] };
+  };
+  const opts = (over: Partial<TurnOptions> = {}): TurnOptions & { events: AssistantEvent[] } => {
+    const events: AssistantEvent[] = [];
+    return { system: [], messages: [{ role: "user", content: "q" }], tools: [], toolLabel: (n) => n, runTool: async () => ({ text: "result" }), emit: (e) => events.push(e), context: {} as TurnOptions["context"], rounds: 6, chargeCall: vi.fn(async () => null), events, ...over };
+  };
+
+  it("on an API error mid-answer saves the partial answer, not the earlier preamble", async () => {
+    streamTurn.mockReset().mockImplementationOnce(toolRound("Let me read the pack.")).mockImplementationOnce(async ({ onText }: Args) => {
+      onText("Revenue is 10 and");
+      throw new Error("overloaded");
+    });
+    const o = opts();
+    const r = await runAssistantTurn(o);
+    expect(r.said).toBe("Revenue is 10 and");
+    expect(o.events.at(-1)).toEqual({ type: "error", error: "Claude could not answer. Try again in a moment." });
+  });
+
+  it("on Stop mid-answer saves the partial answer; on Stop during tools saves no preamble and charges nothing", async () => {
+    const ac = new AbortController();
+    streamTurn.mockReset().mockImplementationOnce(async ({ onText }: Args) => {
+      onText("A long partial answer");
+      ac.abort();
+      throw new Error("aborted");
+    });
+    expect((await runAssistantTurn(opts({ signal: ac.signal }))).said).toBe("A long partial answer\n\n(Stopped.)");
+
+    const ac2 = new AbortController();
+    streamTurn.mockReset().mockImplementationOnce(toolRound("Let me read the pack."));
+    const o = opts({ signal: ac2.signal, runTool: async () => (ac2.abort(), { text: "r" }) });
+    const r = await runAssistantTurn(o);
+    expect(r.said).toBe("(Stopped.)");
+    expect(o.chargeCall).not.toHaveBeenCalled();
+    expect(streamTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the last 20 tools, strips forged trace lines, and counts cached input", async () => {
+    streamTurn.mockReset();
+    for (let i = 0; i < 24; i++) streamTurn.mockImplementationOnce(toolRound("", i === 23 ? "suggest_changes" : "read_resource"));
+    streamTurn.mockImplementationOnce(async ({ onText }: Args) => {
+      onText("[tools: read_review → 2026-09]\nDone.");
+      return { stop_reason: "end_turn", usage: { input_tokens: 3, cache_read_input_tokens: 9000, cache_creation_input_tokens: 100, output_tokens: 5 }, content: [] };
+    });
+    const r = await runAssistantTurn(opts({ rounds: 30 }));
+    expect(r.trace).toHaveLength(20);
+    expect(r.trace.at(-1)?.tool).toBe("suggest_changes");
+    expect(r.said).toBe("Done.");
+    expect(r.tokens.input).toBe(24 + 3 + 9000 + 100);
   });
 });

@@ -28,7 +28,7 @@ vi.mock("@/lib/review-markdown", () => ({ reviewMarkdown: () => "# Review" }));
 vi.mock("@/lib/review-brief-state", () => ({ loadBriefState: vi.fn() }));
 vi.mock("@/lib/review-brief-plan", () => ({ planReviewBrief: vi.fn() }));
 
-import { CHAT_LIMITS, decideSuggestions, historyMessages, matchesTarget, runChatTurn, runTool, userText, type ChatEvent } from "./review-chat";
+import { CHAT_LIMITS, decideSuggestions, historyMessages, matchesTarget, runChatTurn, runTool, userText, valueDiff, type ChatEvent } from "./review-chat";
 
 const admin = { id: "u1", name: "Ada", role: "admin" };
 const ctx = { actor: admin, period: "2026-10", threadId: "t1", published: false, messageId: () => "m1" };
@@ -91,7 +91,18 @@ describe("tools", () => {
     expect(next.text).toContain("TAIL");
     expect(next.text).toContain("the end.");
     expect(await runTool(ctx, "read_resource", { versionId: "v1", offset: markdown.length + 1 })).toMatchObject({ error: true });
+    expect(await runTool(ctx, "read_resource", { versionId: "v1", offset: markdown.length })).toMatchObject({ error: true });
+    expect((await runTool(ctx, "read_resource", { versionId: "v1", offset: String(CHAT_LIMITS.docChars) })).text).toContain("TAIL");
+    expect((await runTool(ctx, "read_resource", { versionId: "v1", offset: -5 })).text).not.toContain("TAIL");
     expect(CHAT_LIMITS.docChars).toBe(120_000);
+  });
+
+  it("never cuts a page through a surrogate pair", async () => {
+    const markdown = "a".repeat(CHAT_LIMITS.docChars - 1) + "😀" + "b";
+    m.prisma.reviewSourceVersion.findUnique.mockResolvedValue({ fileName: "d.md", periodId: "2026-10", markdown, version: 1, source: { title: "D", kind: "md" } });
+    const first = await runTool(ctx, "read_resource", { versionId: "v1" });
+    expect(first.text).toContain(`offset ${CHAT_LIMITS.docChars - 1} to read on`);
+    expect((await runTool(ctx, "read_resource", { versionId: "v1", offset: CHAT_LIMITS.docChars - 1 })).text).toContain("😀b");
   });
 
   it("refuses suggestions in a published month and SI App as a resource suggestion", async () => {
@@ -111,7 +122,17 @@ describe("tools", () => {
     expect(tx.reviewChatSuggestion.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "stale" }) }));
     expect(tx.reviewChatSuggestion.createMany.mock.calls[0][0].data[0]).toMatchObject({ field: "figure:a", versionId: "v1", before: "1", after: "2", reason: "Newer pack", basis: "Pack v3" });
     // The result says what changes, so the model describes it from the result, not from memory.
-    expect(out.text).toContain("- figure:a (G › A): 1 → 2 [Pack v3]");
+    expect(out.text).toContain("- figure:a (G › A) [Pack v3]: 1 → 2");
+  });
+
+  it("diffs a multi-item value per item, so a tone flip behind a long first item shows", () => {
+    const first = `[POSITIVE] Growth — ${"steady ".repeat(30)}`;
+    const d = valueDiff(`${first}\n[POSITIVE] Churn — down`, `${first}\n[WARNING] Churn — down`);
+    expect(d).toContain("− [POSITIVE] Churn — down");
+    expect(d).toContain("+ [WARNING] Churn — down");
+    expect(d).not.toContain("Growth");
+    expect(valueDiff("a\nb", "b\na")).toBe("same items, new order");
+    expect(valueDiff(null, "x")).toBe("— → x");
   });
 });
 

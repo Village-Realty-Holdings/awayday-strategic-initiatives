@@ -125,8 +125,10 @@ export async function readSourceValues(actor: Actor, versionId: unknown): Promis
   const state = await loadBriefState(text);
   let result = lint(text, state);
   // One repair round, if the rate limit allows it: the same document, the brief and what the linter said.
-  if (result.errors.length && !(await chargeAiCall(actor.id))) {
+  if (result.errors.length) {
     try {
+      // A refused or failed charge skips the repair; the first attempt's result stands.
+      if (await chargeAiCall(actor.id)) throw new Error("rate limited");
       const repaired = briefFromReply(
         await callModel(system, `${user}\n\n<brief>\n${text}\n</brief>\n\nThe brief above has these lint errors. Return the whole corrected brief; drop what cannot be fixed.\n${describe(result.errors)}`, actor),
       );
