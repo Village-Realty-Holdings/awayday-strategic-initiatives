@@ -2,6 +2,7 @@ import { cache } from "react";
 import { PUBLICATION_APPROVED } from "@/lib/kpi";
 import { prisma } from "@/lib/prisma";
 import { CHART_POINTS_PREFIX, chartPointsFor } from "@/lib/review-chart-points";
+import { applyTypedCells, parseTableCells, tableCellsKey } from "@/lib/review-table-cells";
 import {
   applyReviewedComparisons,
   buildBrandChurn,
@@ -15,6 +16,7 @@ import {
   PILLAR_EXPECTATIONS,
   scopesIn,
   scopeLabel,
+  unlistedReportRows,
   BASE_BUSINESS_LINES,
   TREND_CHART_SPECS,
   type BrandChurn,
@@ -80,6 +82,8 @@ export type ReportSection = {
   groups: { id: string; label: string; rows: ReportTableRow[] }[];
   /** Base Business keeps the report's P&L line order; other populations use families. */
   kind: "base-business" | "operating";
+  /** Rows Edit Mode can fill that the table doesn't list yet. */
+  unlisted?: ReportTableRow[];
 };
 
 export type ReviewedReport = {
@@ -107,7 +111,7 @@ export type ReviewedReport = {
  * observations, and the chart families' history.
  */
 export const getReviewedReport = cache(async (period: string): Promise<ReviewedReport> => {
-  const [defs, history, pillarStatuses, activeMappings, reviewedComparisons, chartPointRows] = await Promise.all([
+  const [defs, history, pillarStatuses, activeMappings, reviewedComparisons, chartPointRows, tableCellRow] = await Promise.all([
     prisma.kpiDefinition.findMany({
       where: { metricKey: { startsWith: REVIEWED_METRIC_PREFIX } },
       orderBy: { name: "asc" },
@@ -185,6 +189,8 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
     }),
     // Chart points typed in on this review or an earlier one; one row per review month.
     prisma.setting.findMany({ where: { key: { startsWith: CHART_POINTS_PREFIX } }, select: { key: true, value: true } }),
+    // Cells of the Financials tables typed in on this month's review.
+    prisma.setting.findUnique({ where: { key: tableCellsKey(period) }, select: { value: true } }),
   ]);
 
   const metrics: ReportMetric[] = defs.map((def) => ({
@@ -207,14 +213,22 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
   // One section per population actually present. Base Business is a P&L; every
   // other reviewed population is a set of operating metric families. They are
   // never merged into a single table or metric identity.
+  const tableCells = parseTableCells(tableCellRow?.value);
   const sections: ReportSection[] = scopesIn(periodRows)
     .map((scope): ReportSection | null => {
-      const rows = buildReportRows(metrics, periodRows.filter((row) => row.reportingScope === scope.reportingScope && (row.entityScope ?? "") === scope.entityScope && (row.entityId ?? null) === null));
-      if (rows.length === 0) return null;
-      if (scope.reportingScope === "BASE_BUSINESS") {
-        return { id: "base-business", scopeLabel: scopeLabel(scope), rows: orderByCatalogue(rows, BASE_BUSINESS_LINES), groups: [], kind: "base-business" as const };
-      }
-      return { id: `reported-${scope.reportingScope.toLowerCase()}-${scope.entityScope.toLowerCase()}`, scopeLabel: scopeLabel(scope), rows, groups: groupReportRows(rows), kind: "operating" as const };
+      const base = scope.reportingScope === "BASE_BUSINESS";
+      const id = base ? "base-business" : `reported-${scope.reportingScope.toLowerCase()}-${scope.entityScope.toLowerCase()}`;
+      const own = periodRows.filter((row) => row.reportingScope === scope.reportingScope && (row.entityScope ?? "") === scope.entityScope && (row.entityId ?? null) === null);
+      const loaded = buildReportRows(metrics, own);
+      if (loaded.length === 0) return null;
+      const typed = tableCells[id] ?? {};
+      const extra = unlistedReportRows(metrics, own, loaded);
+      const rows = [...loaded, ...extra.filter((row) => typed[row.metricKey])]
+        .map((row) => applyTypedCells(row, typed[row.metricKey]))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const unlisted = extra.filter((row) => !typed[row.metricKey]);
+      if (base) return { id, scopeLabel: scopeLabel(scope), rows: orderByCatalogue(rows, BASE_BUSINESS_LINES), groups: [], kind: "base-business" as const, unlisted };
+      return { id, scopeLabel: scopeLabel(scope), rows, groups: groupReportRows(rows), kind: "operating" as const, unlisted };
     })
     .filter((section): section is ReportSection => section !== null);
 

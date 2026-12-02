@@ -147,6 +147,8 @@ export type ComparisonCell = {
   value: number | null;
   /** The comparison value the delta was measured against, for a tooltip. */
   against?: number | null;
+  /** Set when a person typed this cell on the review; `loaded` is what it stands in for. */
+  typed?: { by: string; tone: "POSITIVE" | "WARNING" | "NEGATIVE" | null; loaded: string | null };
 };
 
 const EMPTY_CELL: ComparisonCell = { display: null, value: null };
@@ -236,6 +238,33 @@ export function buildReportRows(metrics: readonly ReportMetric[], rows: readonly
     });
   }
   return built.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/**
+ * Definitions this population has a value for that the table doesn't list,
+ * because it is on neither a monthly nor a YTD basis (a trailing figure). They
+ * become a row only when someone types one of its cells.
+ */
+export function unlistedReportRows(metrics: readonly ReportMetric[], rows: readonly ReportObservation[], listed: readonly ReportTableRow[]): ReportTableRow[] {
+  const keys = new Set(listed.map((row) => row.metricKey));
+  const ids = new Set(rows.map((row) => row.kpiId));
+  return metrics
+    .filter((metric) => ids.has(metric.id) && !keys.has(metric.metricKey))
+    .map((metric) => ({
+      id: metric.metricKey,
+      metricKey: metric.metricKey,
+      label: metric.name,
+      kind: metricKind(metric),
+      monthActual: EMPTY_CELL,
+      monthVsBudget: EMPTY_CELL,
+      monthVsPriorYear: EMPTY_CELL,
+      ytdActual: EMPTY_CELL,
+      ytdVsBudget: EMPTY_CELL,
+      ytdVsPriorYear: EMPTY_CELL,
+      target: metric.target,
+      higherIsBetter: metric.higherIsBetter,
+      directionKey: directionKeyFor(metric),
+    }));
 }
 
 // ---------------------------------------------------------------------------

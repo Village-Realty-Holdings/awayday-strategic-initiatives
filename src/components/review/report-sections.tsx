@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import type { ExecCard, ReportTableRow } from "@/lib/review-report";
+import type { ComparisonCell, ExecCard, ReportTableRow } from "@/lib/review-report";
+import { TABLE_CELLS } from "@/lib/review-table-cells";
 import type { ReportSection } from "@/lib/review-report-data";
 import { deltaTone, resolveDirection, type StatusTone } from "@/lib/kpi-status";
 
@@ -33,6 +34,7 @@ function Cell({
   delta,
   directionSource,
   higherIsBetter,
+  typed,
 }: {
   value: string | null;
   against?: number | null;
@@ -41,7 +43,17 @@ function Cell({
   directionSource?: string;
   /** Direction declared by an approved mapping; preferred over the name. */
   higherIsBetter?: boolean | null;
+  /** Typed in on the review: shown as written, in the colour the person gave it. */
+  typed?: ComparisonCell["typed"];
 }) {
+  if (typed && value !== null) {
+    return (
+      <span className={`tabular ${typed.tone ? REVIEWED_TONE_CLASS[typed.tone] : ""}`} title={`Entered by ${typed.by}${typed.loaded ? `; loaded ${typed.loaded}` : ""}`} data-tone={typed.tone?.toLowerCase()}>
+        {value}
+        <span aria-hidden className="text-ink-faint">†</span>
+      </span>
+    );
+  }
   if (value === null) return <span className="text-ink-faint">—</span>;
   // A delta is only coloured once its direction is known; a plain actual never
   // is. Nothing is inferred from the sign of a number alone.
@@ -92,6 +104,8 @@ export function ComparisonTable({
       ])
     : (rows ?? []).map((row) => ({ kind: "row" as const, row }));
 
+  const hand = [...new Set(entries.flatMap((entry) => (entry.kind === "row" ? TABLE_CELLS.flatMap((cell) => entry.row[cell].typed?.by ?? []) : [])))].sort();
+
   return (
     <div>
       <div className="overflow-x-auto rounded-lg border border-border">
@@ -136,11 +150,12 @@ export function ComparisonTable({
                     {entry.row.label}
                   </th>
                   <td className="px-3 py-1.5 text-right">
-                    <Cell value={entry.row.monthActual.display} />
+                    <Cell value={entry.row.monthActual.display} typed={entry.row.monthActual.typed} />
                   </td>
                   <td className="px-3 py-1.5 text-right">
                     <Cell
                       value={entry.row.monthVsBudget.display}
+                      typed={entry.row.monthVsBudget.typed}
                       against={entry.row.monthVsBudget.against}
                       delta={entry.row.monthVsBudget.value}
                       directionSource={entry.row.directionKey}
@@ -150,6 +165,7 @@ export function ComparisonTable({
                   <td className="px-3 py-1.5 text-right">
                     <Cell
                       value={entry.row.monthVsPriorYear.display}
+                      typed={entry.row.monthVsPriorYear.typed}
                       against={entry.row.monthVsPriorYear.against}
                       delta={entry.row.monthVsPriorYear.value}
                       directionSource={entry.row.directionKey}
@@ -157,11 +173,12 @@ export function ComparisonTable({
                     />
                   </td>
                   <td className="border-l border-border px-3 py-1.5 text-right">
-                    <Cell value={entry.row.ytdActual.display} />
+                    <Cell value={entry.row.ytdActual.display} typed={entry.row.ytdActual.typed} />
                   </td>
                   <td className="px-3 py-1.5 text-right">
                     <Cell
                       value={entry.row.ytdVsBudget.display}
+                      typed={entry.row.ytdVsBudget.typed}
                       against={entry.row.ytdVsBudget.against}
                       delta={entry.row.ytdVsBudget.value}
                       directionSource={entry.row.directionKey}
@@ -171,6 +188,7 @@ export function ComparisonTable({
                   <td className="px-3 py-1.5 text-right">
                     <Cell
                       value={entry.row.ytdVsPriorYear.display}
+                      typed={entry.row.ytdVsPriorYear.typed}
                       against={entry.row.ytdVsPriorYear.against}
                       delta={entry.row.ytdVsPriorYear.value}
                       directionSource={entry.row.directionKey}
@@ -185,7 +203,7 @@ export function ComparisonTable({
       </div>
       <p className="mt-2 text-note text-ink-faint">
         “vs” columns are the difference between the reported actual and the reported comparison value; they are not separate observations. “—” means the
-        value is not loaded for this population. Green and red appear only where the metric&apos;s direction is known; otherwise the comparison stays neutral.
+        value is not loaded for this population. Green and red appear only where the metric&apos;s direction is known; otherwise the comparison stays neutral.{hand.length > 0 && ` † entered by hand on the review by ${hand.join(", ")}, as written; the loaded figures are unchanged.`}
       </p>
     </div>
   );

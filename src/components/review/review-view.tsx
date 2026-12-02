@@ -10,7 +10,7 @@ import { AsksByLeaderToggle } from "./asks-by-leader";
 import { DataTable } from "./data-table";
 import type { ReviewDraft } from "@/lib/plan-draft-edits";
 import { DraftNotice } from "@/components/draft-notice";
-import { AreaEditor, type AreaDraft, ChartPointsEditor, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor } from "./edit-dialogs";
+import { AreaEditor, type AreaDraft, ChartPointsEditor, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor, TableCellsEditor } from "./edit-dialogs";
 import { Editable, EditModeBar, EditModeProvider, EditModeToggle, EditOnly } from "./edit-mode";
 import { ChatToggle, ReviewChatRoot } from "./review-chat";
 import { PeriodSwitcher } from "./period-switcher";
@@ -837,10 +837,12 @@ export function ReviewView({
         <SectionTitle>{period.monthName} financials</SectionTitle>
         {[...report.sections]
           .sort((x, y) => Number(y.kind === "base-business") - Number(x.kind === "base-business"))
-          .map((section) => (
+          .map((section) => {
+            const title = section.kind === "base-business" ? "Base Business P&L" : "Operating, unit economics and other reviewed KPIs";
+            const card = (
             <PopulationCard
               key={section.id}
-              title={section.kind === "base-business" ? "Base Business P&L" : "Operating, unit economics and other reviewed KPIs"}
+              title={title}
               scopeLabel={section.scopeLabel}
               description={
                 section.kind === "base-business"
@@ -850,7 +852,15 @@ export function ReviewView({
             >
               <ReportSectionTable section={section} monthName={period.monthName} />
             </PopulationCard>
-          ))}
+            );
+            return canEdit ? (
+              <Editable key={section.id} label={title} periodLocked wide editor={<TableCellsEditor section={section} title={title} periodId={period.id} periodLabel={period.label} />}>
+                {card}
+              </Editable>
+            ) : (
+              card
+            );
+          })}
         {report.sections.length === 0 && (
           <p className="mt-4 rounded-lg border border-dashed border-border px-4 py-3 text-xs text-ink-muted">
             No user-reviewed report tables are loaded for {period.label}.

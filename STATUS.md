@@ -13,7 +13,11 @@
   never a KpiObservation, so tables, scorecards, headlines and statuses don't read them, and the
   loaded figure stays stored and shows again when the typed one is cleared. A published month, and a
   month before a published one, is locked. Typed points are marked on the chart (†, with who).
-  They are not recorded as a Manual resource or in Ask. **For engineering review:** it changes
+  They are not recorded as a Manual resource or in Ask.
+- **The Financials tables can be edited by hand** the same way (`review.tableCells.<month>`): the
+  text is shown as typed, with the colour the person picked, for that month only. A typed actual
+  hides the comparisons calculated from the loaded one. Budgets and prior years are never worked
+  back from a typed percentage. **For engineering review:** it changes
   what a KPI chart shows.
 - No schema or auth change; KPI values and calculations are unchanged. Not deployed.
 

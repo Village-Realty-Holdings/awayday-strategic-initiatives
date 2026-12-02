@@ -13,6 +13,7 @@ import {
   setChartPoints,
   setPillarMeasure,
   setSoWhats,
+  setTableCells,
   updateReviewDetails,
   type EditResult,
   type PillarMeasureInput,
@@ -140,6 +141,18 @@ export async function editChartPoints(fd: FormData): Promise<EditResult> {
     points = null;
   }
   return setChartPoints(session.user, { periodId: str(fd, "periodId") ?? "", chartId: str(fd, "chartId") ?? "", points });
+}
+
+/** Cells of a Financials table, typed in by hand (see setTableCells). */
+export async function editTableCells(fd: FormData): Promise<EditResult> {
+  const session = await requireAppEditor();
+  let cells: unknown = null;
+  try {
+    cells = JSON.parse(str(fd, "cells") ?? "null");
+  } catch {
+    cells = null;
+  }
+  return setTableCells(session.user, { periodId: str(fd, "periodId") ?? "", sectionId: str(fd, "sectionId") ?? "", cells });
 }
 
 function measureInput(fd: FormData): PillarMeasureInput {

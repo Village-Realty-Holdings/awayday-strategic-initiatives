@@ -9,10 +9,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { editChartPoints, editMeasureValue, editPlanHeader, editReviewDetails, editSiUpdate, editSoWhats, editStrategicArea, type EditResult } from "@/app/(app)/review-edit-actions";
+import { editChartPoints, editMeasureValue, editPlanHeader, editReviewDetails, editSiUpdate, editSoWhats, editStrategicArea, editTableCells, type EditResult } from "@/app/(app)/review-edit-actions";
 import type { InitiativeStatus } from "@/generated/prisma/client";
 import { fmtLong, PILLAR_STATUSES, type MeasureOrigin, type PillarStatus, type ReviewMeasure, type ReviewSi, type SoWhat } from "@/lib/review-model";
 import type { TrendChart } from "@/lib/review-report";
+import type { ReportSection } from "@/lib/review-report-data";
+import { isActualCell, TABLE_CELLS, type TableCell } from "@/lib/review-table-cells";
 import { useCloseEditor, useEditMode } from "./edit-mode";
 import { type EditorSoWhat, SoWhatEditor } from "./so-what-editor";
 import { SiStatusPicker } from "./status";
@@ -464,6 +466,79 @@ export function ChartPointsEditor({ chart, periodId, periodLabel }: { chart: Tre
           </tbody>
         </table>
       </div>
+    </EditForm>
+  );
+}
+
+const CELL_LABEL: Record<TableCell, string> = {
+  monthActual: "Month actual",
+  monthVsBudget: "Month vs budget",
+  monthVsPriorYear: "Month vs prior year",
+  ytdActual: "YTD actual",
+  ytdVsBudget: "YTD vs budget",
+  ytdVsPriorYear: "YTD vs prior year",
+};
+
+/** A Financials table's cells, one line at a time. Only the cells that were changed are sent. */
+export function TableCellsEditor({ section, title, periodId, periodLabel }: { section: ReportSection; title: string; periodId: string; periodLabel: string }) {
+  const lines = [...section.rows, ...(section.unlisted ?? [])];
+  const cells = lines.flatMap((row) =>
+    TABLE_CELLS.map((cell) => {
+      const { display, typed } = row[cell];
+      return { name: `${row.metricKey} ${cell}`, metric: row.metricKey, cell, shown: display ?? "", tone: typed?.tone ?? "", was: typed ? { text: display ?? "", tone: typed.tone } : null };
+    }),
+  );
+  return (
+    <EditForm
+      title={`Edit ${title}`}
+      description={`${periodLabel} only. Changes what this table shows; the loaded figures, and the cards and statuses that use them, don't change.`}
+      action={(fd) => {
+        const changed = cells.flatMap(({ name, metric, cell, shown, tone, was }) => {
+          const text = String(fd.get(name) ?? "").trim();
+          const toneNow = String(fd.get(`${name} tone`) ?? "");
+          return text === shown && toneNow === tone ? [] : [{ metric, cell, text, tone: toneNow || null, was }];
+        });
+        const out = new FormData();
+        out.set("periodId", periodId);
+        out.set("sectionId", section.id);
+        out.set("cells", JSON.stringify(changed));
+        return editTableCells(out);
+      }}
+      hidden={{}}
+    >
+      <p className="text-note text-ink-muted">
+        Open a line to change it. Text shows as typed, e.g. +5.7% or −$1.8M. Clear a cell you typed to go back to the loaded one. A typed actual hides the
+        comparisons calculated from the loaded one.
+      </p>
+      {lines.map((row) => (
+        <details key={row.metricKey} className="rounded-lg border border-border px-3 py-2">
+          <summary className="cursor-pointer text-sm font-medium text-ink">
+            {row.label}
+            {TABLE_CELLS.some((cell) => row[cell].typed) && <span className="ml-2 text-note font-normal text-ink-faint">entered by hand</span>}
+          </summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {TABLE_CELLS.map((cell) => {
+              const { display, typed } = row[cell];
+              const name = `${row.metricKey} ${cell}`;
+              return (
+                <div key={cell} className="flex flex-col gap-1.5">
+                  <Field label={CELL_LABEL[cell]} hint={typed ? `Entered by hand${typed.loaded ? `; loaded ${typed.loaded}` : ""}` : undefined}>
+                    <Input name={name} defaultValue={display ?? ""} maxLength={40} autoComplete="off" />
+                  </Field>
+                  {!isActualCell(cell) && (
+                    <NativeSelect name={`${name} tone`} aria-label={`${row.label}, ${CELL_LABEL[cell]}, colour when typed`} defaultValue={typed?.tone ?? ""}>
+                      <option value="">No colour</option>
+                      <option value="POSITIVE">Better (green)</option>
+                      <option value="WARNING">Watch (amber)</option>
+                      <option value="NEGATIVE">Worse (red)</option>
+                    </NativeSelect>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </details>
+      ))}
     </EditForm>
   );
 }

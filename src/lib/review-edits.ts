@@ -15,7 +15,8 @@ import { appNow } from "@/lib/clock";
 import { recordManualInput, type ManualParts } from "@/lib/review-manual-input";
 import { CHART_POINTS_PREFIX, chartPointsFor, chartPointsKey, parseChartPoints } from "@/lib/review-chart-points";
 import { parseNumber, TREND_CHART_SPECS } from "@/lib/review-report";
-import { chartMonths } from "@/lib/review-report-data";
+import { chartMonths, getReviewedReport } from "@/lib/review-report-data";
+import { isActualCell, isCellTone, isTableCell, parseTableCells, tableCellsKey, type CellTone, type StoredCell } from "@/lib/review-table-cells";
 import { z } from "zod";
 
 // ---------------------------------------------------------------------------
@@ -378,7 +379,7 @@ export async function setChartPoints(actor: Actor, input: { periodId: string; ch
   if (changes.length === 0) return { ok: true, message: "Nothing changed." };
 
   const key = chartPointsKey(id);
-  const now = appNow().toISOString();
+  const now = new Date().toISOString();
   let saved: { ok: true; before: unknown; after: unknown; changed: boolean } | { ok: false; error: string };
   try {
     saved = await prisma.$transaction(
@@ -415,6 +416,82 @@ export async function setChartPoints(actor: Actor, input: { periodId: string; ch
   if (!saved.ok) return saved;
   if (!saved.changed) return { ok: true, message: "Nothing changed." };
   await audit(actor.id, "UPDATE", "Setting", key, { before: { chart: spec.id, points: saved.before }, after: { chart: spec.id, points: saved.after } });
+  revalidateReview();
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Financials table cells
+// ---------------------------------------------------------------------------
+
+/** One changed cell. Blank text takes the typed cell off; `was` is the typed text and tone the form showed. */
+const tableCellInput = z
+  .array(z.object({ metric: z.string(), cell: z.string(), text: z.string().max(40), tone: z.string().nullable(), was: z.object({ text: z.string(), tone: z.string().nullable() }).nullable() }))
+  .max(600);
+
+const TABLE_CHANGED: { ok: false; error: string } = { ok: false, error: "Someone else changed this table. Reload the page and try again." };
+const BAD_TABLE: { ok: false; error: string } = { ok: false, error: "That table can't be edited." };
+
+/**
+ * Cells of a Financials table, typed in by hand for this review month. They
+ * change what the table shows and nothing else: the loaded figures, and the
+ * cards, scorecards and statuses that read them, stay as they are.
+ */
+export async function setTableCells(actor: Actor, input: { periodId: string; sectionId: string; cells: unknown }): Promise<EditResult> {
+  if (!canEdit(actor.role)) return FORBIDDEN;
+  const id = input.periodId;
+  if (!validPeriod(id)) return UNKNOWN_MONTH;
+  const review = await prisma.reviewPeriod.findUnique({ where: { id }, select: { status: true } });
+  if (review?.status === "PUBLISHED") return LOCKED;
+  const early = notStarted(actor, id, review !== null);
+  if (early) return early;
+
+  const parsed = tableCellInput.safeParse(input.cells);
+  if (!parsed.success) return BAD_TABLE;
+  if (parsed.data.length === 0) return { ok: true, message: "Nothing changed." };
+  const section = (await getReviewedReport(id)).sections.find((s) => s.id === input.sectionId);
+  if (!section) return BAD_TABLE;
+  const metrics = new Set([...section.rows, ...(section.unlisted ?? [])].map((row) => row.metricKey));
+
+  const key = tableCellsKey(id);
+  const now = new Date().toISOString();
+  let saved: { ok: true; before: unknown; after: unknown; changed: boolean } | { ok: false; error: string };
+  try {
+    saved = await prisma.$transaction(
+      async (tx) => {
+        const row = await tx.setting.findUnique({ where: { key }, select: { value: true } });
+        const own = parseTableCells(row?.value);
+        const rows = (own[section.id] ??= {});
+        const before: Record<string, unknown> = {};
+        const after: Record<string, unknown> = {};
+        for (const c of parsed.data) {
+          if (!metrics.has(c.metric) || !isTableCell(c.cell)) return BAD_TABLE;
+          const text = c.text.trim();
+          const tone: CellTone | null = !isActualCell(c.cell) && isCellTone(c.tone) ? c.tone : null;
+          const cells = (rows[c.metric] ??= {});
+          const current: StoredCell | undefined = cells[c.cell];
+          if ((current?.text ?? null) !== (c.was?.text ?? null) || (current?.tone ?? null) !== (c.was?.tone ?? null)) return TABLE_CHANGED;
+          if (text ? current?.text === text && current.tone === tone : !current) continue;
+          if (text) cells[c.cell] = { text, tone, by: actor.name, at: now };
+          else delete cells[c.cell];
+          if (Object.keys(cells).length === 0) delete rows[c.metric];
+          before[`${c.metric} ${c.cell}`] = current ? { text: current.text, tone: current.tone } : null;
+          after[`${c.metric} ${c.cell}`] = text ? { text, tone } : null;
+        }
+        if (Object.keys(after).length === 0) return { ok: true, before, after, changed: false };
+        const value = JSON.stringify(own);
+        await tx.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+        return { ok: true, before, after, changed: true };
+      },
+      { isolationLevel: "Serializable" },
+    );
+  } catch (e) {
+    if ((e as { code?: string }).code === "P2034") return TABLE_CHANGED;
+    throw e;
+  }
+  if (!saved.ok) return saved;
+  if (!saved.changed) return { ok: true, message: "Nothing changed." };
+  await audit(actor.id, "UPDATE", "Setting", key, { before: { table: section.id, cells: saved.before }, after: { table: section.id, cells: saved.after } });
   revalidateReview();
   return { ok: true };
 }
