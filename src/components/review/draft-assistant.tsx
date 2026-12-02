@@ -34,12 +34,15 @@ const quick = (si: string | undefined): { label: string; text: string }[] => [
   ...(si ? [{ label: "Tighten the wording", text: `Read the draft's charter of ${si} and suggest tighter wording for its objective and metric. Ask me before you stage it.` }] : []),
 ];
 
+const EMPTY = { text: "", attachments: [] };
+
 function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClose: () => void }) {
   const router = useRouter();
   const [data, setData] = useState<DraftChatData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  // The message being written, one value: a failed send gives back its text and attachments together or not at all.
+  const [box, setBox] = useState<{ text: string; attachments: ChatAttachment[] }>(EMPTY);
+  const { text, attachments } = box;
   const [picker, setPicker] = useState(false);
   const [notice, setNotice] = useState<StagedNotice | null>(null);
   const [deciding, startDeciding] = useTransition();
@@ -85,14 +88,11 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
 
   async function send(message: string) {
     if (!message.trim() || pending || !data) return;
-    const typed = text;
-    const sent = attachments;
-    setText("");
-    setAttachments([]);
-    if (await sendTurn(message, sent)) return;
+    const written = box;
+    setBox(EMPTY);
+    if (await sendTurn(message, written.attachments)) return;
     // It failed: what was in the box comes back, unless something else is there by now.
-    setText((now) => now || typed);
-    setAttachments((now) => (now.length > 0 ? now : sent));
+    setBox((now) => (now.text || now.attachments.length > 0 ? now : written));
   }
 
   function decide(ids: string[], decision: "add" | "reject") {
@@ -106,8 +106,7 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
   }
 
   function attach(a: ChatAttachment) {
-    setAttachments((list) => (list.some((x) => x.id === a.id) || list.length >= 8 ? list : [...list, a]));
-    setText((t) => t.replace(/@$/, ""));
+    setBox(({ text: t, attachments: list }) => ({ text: t.replace(/@$/, ""), attachments: list.some((x) => x.id === a.id) || list.length >= 8 ? list : [...list, a] }));
     setPicker(false);
   }
 
@@ -179,7 +178,7 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
             {attachments.map((a) => (
               <li key={a.id} className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 text-micro text-ink">
                 {a.title}
-                <button type="button" aria-label={`Remove ${a.title}`} onClick={() => setAttachments((l) => l.filter((x) => x.id !== a.id))} className="text-ink-muted hover:text-ink">
+                <button type="button" aria-label={`Remove ${a.title}`} onClick={() => setBox((now) => ({ ...now, attachments: now.attachments.filter((x) => x.id !== a.id) }))} className="text-ink-muted hover:text-ink">
                   <X size={10} aria-hidden />
                 </button>
               </li>
@@ -189,7 +188,10 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
         {picker && data?.options && <Picker options={data.options} onPick={attach} onClose={() => setPicker(false)} />}
         <Textarea
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const typed = e.target.value;
+            setBox((now) => ({ ...now, text: typed }));
+          }}
           onKeyDown={onKey}
           rows={3}
           maxLength={8000}

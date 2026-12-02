@@ -1,7 +1,7 @@
 # Deployment
 
 > **Proposed (2026-12-02, P7).** Every fact here comes from `wrangler.jsonc`,
-> `package.json` and the [README](README.md#deploying). Deploying, migrations and
+> `package.json`, the [README](README.md#deploying), the migrations and the code. Deploying, migrations and
 > production settings are **engineering's** (AGENTS.md §1, §3). What the repository
 > can't show is marked **to be confirmed by engineering**.
 
@@ -44,13 +44,19 @@ table is in the [README](README.md#environments).
 
 ## Roll back
 
-- **Code:** redeploy the previous version or revert the PR on `master`. Migrations are
-  additive by practice, so code can usually go back without the schema going back. Check
-  the migration.
+- **Code:** redeploy the previous version or revert the PR on `master`. Not every
+  migration is additive: `20261103180000`, `20261205120000` and `20261206120000` drop
+  columns (the first also retypes columns and drops enums). For this chain, only
+  `20261211120000_plan_draft` was checked as additive (new tables, nullable or defaulted
+  columns, one `NOT NULL` dropped, constraints and indexes on them). Taking code back
+  past a migration that isn't additive needs **engineering's check**.
 - **Schema:** each release runbook in `docs/` gives its own rollback. There is no general
   one.
-- **The plan draft:** set `plan.draft` to anything but `on`; a published version is
-  undone by restoring the one before and publishing again
+- **The plan draft, in this order:** (1) while `plan.draft` is **still on**, undo a
+  published version by restoring the one before and publishing again; (2) then set
+  `plan.draft` to anything but `on`. The other way round fails: with the setting off,
+  restore and publish answer "The plan draft is switched off." Live edits made after
+  it is off are drift for the next publish
   ([RUNBOOK.md](RUNBOOK.md#the-plan-draft)).
 - **Data:** restoring Neon to a point in time is **to be confirmed by engineering**.
 

@@ -61,7 +61,7 @@ checks again where it writes.
 | Assistants | `assistant-core.ts` (turn loop), `review-chat.ts` (the month's), `assistant-draft*.ts` (the draft's) |
 | AI guards | `ai.ts`, `ai-features.ts`, `ai-budget.ts`, `ai-rate-limit.ts`, `ai-telemetry.ts` |
 | MCP | `mcp.ts`, `mcp-auth.ts`, `mcp-tool.ts`, `mcp-*-tools.ts`, `mcp-oauth.ts` |
-| Auth | `auth.ts`, `session.ts`, `sso.ts`, `roles.ts`, `apps.ts`, `mfa-policy.ts`, `proxy.ts` |
+| Auth | `auth.ts`, `session.ts`, `sso.ts`, `roles.ts`, `apps.ts`, `mfa-policy.ts`; `src/proxy.ts` |
 | Audit | `audit.ts`; transactional writes add their audit row in the same transaction |
 
 Pure logic and database code are kept apart where there is much of it (`*-plan.ts` or
@@ -108,9 +108,11 @@ restore of a version ─────────── RESTORE ─┘         �
   forms and MCP write live and the deck review applies live, as before.
 - **Write path:** lock the draft (its `revision`), read it, check rights, value and
   staleness, write the changes and audit rows, commit.
-- **Publish path:** serializable; recheck the preview's hash; run the importer with the
-  base version as its prior; snapshot; mark the changes; move the base.
-- **Publish and restore are for admins.** Everyone with app access reads the draft.
+- **Publish path:** serializable; lock the draft; check the person is an admin by their
+  own row; recheck the preview's hash; run the importer with the base version as its
+  prior; snapshot; mark the changes; move the base.
+- **Publish and restore are for admins**, and refused while the setting is off. Everyone
+  with app access reads the draft, a first Microsoft sign-in included ([Auth](#auth-as-it-exists)).
 
 ## AI features and their guards
 
@@ -127,7 +129,11 @@ restore of a version ─────────── RESTORE ─┘         �
   (Admin › Strategy reference).
 - **Limits:** 40 model calls per person per hour (a turn's later rounds count); a
   monthly budget (Admin › AI telemetry; then `AI_MONTHLY_BUDGET_USD`; then a default)
-  that stops calls when spent, with alerts at 80% and 100%.
+  checked before each call, which is refused once the month's recorded spend reaches it.
+  **No cap** when the value in force is `off`, `none`, `0` or can't be read as an amount.
+  A check that fails (the database, say) **allows** the call. Email alerts at 80% and
+  100%, once each a month, only to recipients set in Admin › AI telemetry or
+  `AI_BUDGET_ALERT_TO`; with none, no alert is sent (`ai-budget.ts`).
 - **Telemetry** (`AiInvocation`) keeps metadata only, no prompt or answer text.
 - **Documents are data.** Text given to the model is escaped inside `<document>` tags;
   tool results name ids and counts in the trace, never content. Output is shown as
@@ -149,23 +155,49 @@ This section describes; it changes nothing. Engineering owns all of it (AGENTS.m
 
 - **Better Auth**, built once per request (STATUS, incident 2026-11-16): email and
   password with TOTP, magic links, and Microsoft Entra SSO that stays off unless all
-  three `MICROSOFT_*` values are set. Accounts are invited; there is no sign-up.
-- **`proxy.ts`** sends a request without a session cookie to `/login`. The signed-in
-  layout and each page, action and route then check the session (`requireSession`,
-  `requireEditor`, `requireAdmin`, `requireApp`).
-- **Roles:** `admin`, `editor`, `user`; plus `appAccess` per person. Plan draft rights
-  are read from the person's own row at each write.
+  three `MICROSOFT_*` values are set. Password sign-up is off (`disableSignUp`): admins
+  create those accounts. **Where Entra is set up (one tenant), a first Microsoft sign-in by
+  someone without an account creates one**: role `user`, `appAccess` `initiatives`. With
+  `plan.draft` on, they can read the unpublished draft, since everyone with app access
+  can (ADR 0008, design decision 3). See [to be confirmed](#to-be-confirmed-by-engineering).
+- **`src/proxy.ts`** sends a request without a session cookie to `/login`, except for
+  paths starting `/login`, `/api/auth`, `/api/mcp`, `/oauth/`, `/.well-known/`,
+  `/_next/static`, `/_next/image` or `/favicon.ico`, and paths with an image, font or
+  `.map` extension. The signed-in layout and each page, action and route then check the
+  session (`requireSession`, `requireEditor`, `requireAdmin`, `requireApp`); the MCP
+  endpoint checks its own token.
+- **Roles:** `admin`, `editor`, `user`; plus `appAccess` per person. The session is kept
+  in a cookie for up to 60 seconds, so its role can be that old; `appAccess` is read from
+  the database.
+- **Plan draft rights are read from the person's own row** inside each transaction that
+  writes the draft, publishes or restores (`loadDraftAccess`). The admin pages and
+  actions also check the session's role first. Storing an uploaded deck and discarding
+  one go by the session's role alone; comparing a deck with the draft checks the row.
 - **MCP** uses OAuth 2.1 with the app as its own authorization server, signed in through
   Entra ([ADR 0001](docs/adr/0001-mcp-oauth-with-entra.md)). Role, ban, app access and
   consent are read on each call.
 
 ## Security and data boundaries
 
-- Production data stays in Neon and R2. Previews use staging bindings only
-  (`wrangler.jsonc`). Local development uses a local database.
-- Attachments are served only through `/api/attachments/<id>`: session checked, always
-  a download, audited.
-- Security headers, including the CSP, are set for every route in `next.config.ts`.
+- **Stored in** Neon (Postgres) and R2 (files), reached through Cloudflare.
+- **Sent to outside services:**
+  - **Anthropic:** the text an AI feature works on (the plan and draft, slide text,
+    Resource and review text, the person's question or message), only while AI features
+    are on.
+  - **Resend:** the emails the app sends: invitations, sign-in links and budget alerts.
+  - **Microsoft Entra:** sign-in, where it is set up.
+  - **A person's own Claude**, connected over MCP, gets what that person may read.
+- **Staging holds a copy of production data:** Neon `staging` was branched from
+  `production` on 2026-11-09 ([README](README.md#environments)). Previews use staging
+  bindings only (`wrangler.jsonc`), so they read that copy. Local development uses a
+  local database.
+- **File routes**, each session checked, always a download, `nosniff`, audited:
+  `/api/attachments/<id>` (initiative files; app access), `/api/review-sources/<id>`
+  (review source files; editors and admins) and `/api/decks/<id>` (charter decks;
+  admins). Every path under `/api/review-sources/` and `/api/decks/` gets a sandbox CSP
+  instead of the app's (`next.config.ts`).
+- The other routes get the app's security headers, its CSP included, from
+  `next.config.ts`.
 - `DEV_AUTH_AS` and `ENABLE_DEV_TESTING` do nothing in a production build.
 
 ## Glossary
@@ -194,6 +226,9 @@ This section describes; it changes nothing. Engineering owns all of it (AGENTS.m
 
 ## To be confirmed by engineering
 
+- **Whether a person created by a first Microsoft sign-in should read the unpublished
+  draft.** Today they would, once `plan.draft` is on: they get app access with the
+  account. Engineering review (AGENTS.md §1).
 - **Owners** and contacts for the Worker, Neon, R2, Resend, Entra and the Anthropic
   key. The repository doesn't name them.
 - **Backups** and point-in-time recovery for Neon, and any for R2.

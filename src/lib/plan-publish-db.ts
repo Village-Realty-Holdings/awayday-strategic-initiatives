@@ -3,6 +3,7 @@ import { applyCharterPlan, loadCharterState } from "@/lib/charter-import-db";
 import { planCharterImport, readyToApply, readSnapshot, type Flag, type ImportPlan, type ImportSnapshot } from "@/lib/charter-import-plan";
 import { baselineCounts, loadPlanRows } from "@/lib/plan-baseline";
 import { openChanges, restoreChanges, slotOf, snapshotFromRows, snapshotHash, stableJson, type ChangeInput } from "@/lib/plan-draft";
+import { loadDraftAccess } from "@/lib/plan-draft-access";
 import { addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, planDraftEnabled, run, type LoadedDraft, type Tx } from "@/lib/plan-draft-db";
 import { classifyFlags, draftToExport, exportHash, PUBLISH_SOURCE, previewHash, previewLines, publishWarnings, reconcileLive, type LiveDrift, type PreviewLine, type Reconciled } from "@/lib/plan-publish";
 import { prisma } from "@/lib/prisma";
@@ -11,7 +12,7 @@ import { createHash } from "node:crypto";
 
 // ---------------------------------------------------------------------------
 // Publish and restore (design §7; PR P4). Admins only, with the `plan.draft`
-// setting on.
+// setting on: the session's role is a first gate, the person's own row decides.
 //
 // Publish: the draft becomes the next published version. In one serializable
 // transaction (the importer's rule: a live edit committed while it runs fails
@@ -55,6 +56,11 @@ async function guardAdmin(db: Tx, actor: Actor) {
   if (actor.role !== "admin") throw new DraftRefused(ADMINS, 403);
 }
 
+/** From the person's own row, in this transaction (a write's, after the draft's lock): a session's role may be out of date. */
+async function mustBeAdmin(tx: Tx, actor: Actor, loaded: LoadedDraft) {
+  if (!(await loadDraftAccess(tx, actor, loaded.draft.planVersionId)).admin) throw new DraftRefused(ADMINS, 403);
+}
+
 type Prepared = {
   loaded: LoadedDraft;
   plan: { id: string; code: string; title: string };
@@ -70,10 +76,11 @@ type Prepared = {
   data: Extract<ReturnType<typeof draftToExport>, { ok: true }>["data"] | null;
 };
 
-/** Works out what a publish would write, with the admin's drift choices. Reads only. */
-async function prepare(tx: Tx, draftId: string, choices: Readonly<Record<string, DriftChoice>>): Promise<Prepared> {
+/** Works out what a publish would write, with the admin's drift choices. Reads only; refuses anyone who isn't an admin now. */
+async function prepare(tx: Tx, actor: Actor, draftId: string, choices: Readonly<Record<string, DriftChoice>>): Promise<Prepared> {
   const loaded = await loadDraft(tx, draftId);
   if (!loaded) throw new DraftRefused("Not found.", 404);
+  await mustBeAdmin(tx, actor, loaded);
   const { active, ...plan } = await tx.planVersion.findUniqueOrThrow({ where: { id: loaded.draft.planVersionId }, select: { id: true, code: true, title: true, active: true } });
   const base = await tx.planRelease.findUniqueOrThrow({ where: { id: loaded.draft.baseReleaseId }, select: { number: true } });
   const last = await tx.planRelease.findFirst({ where: { planVersionId: plan.id }, orderBy: { number: "desc" }, select: { number: true } });
@@ -158,7 +165,7 @@ export async function previewPublish(actor: Actor, draftId: string): Promise<{ o
     const preview = await prisma.$transaction(
       async (tx) => {
         await guardAdmin(tx, actor);
-        return toPreview(tx, await prepare(tx, draftId, {}));
+        return toPreview(tx, await prepare(tx, actor, draftId, {}));
       },
       { isolationLevel: "RepeatableRead", timeout: 60_000 },
     );
@@ -183,7 +190,7 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
   return run(async (tx) => {
     await guardAdmin(tx, actor);
     await lock(tx, draftId);
-    const p = await prepare(tx, draftId, input.choices);
+    const p = await prepare(tx, actor, draftId, input.choices);
     if (p.hash !== input.hash) throw new DraftRefused("The draft or the live plan changed since the preview; review it again.", 409);
     if (p.errors.length) throw new DraftRefused(`Can't publish: ${p.errors.slice(0, 5).join(" ")}`, 409);
     const undecided = driftKeys(p).filter((key) => !input.choices[key]);
@@ -248,9 +255,11 @@ export const MAX_VERSION = 1_000_000;
 const today = () => new Date().toISOString().slice(0, 10);
 const restoreHash = (changes: readonly ChangeInput[]) => createHash("sha256").update(stableJson(changes)).digest("hex");
 
-async function restorePlan(tx: Tx, draftId: string, number: number): Promise<{ release: { id: string }; loaded: LoadedDraft; preview: RestorePreview }> {
+/** What a restore would add. Reads only; refuses anyone who isn't an admin now. */
+async function restorePlan(tx: Tx, actor: Actor, draftId: string, number: number): Promise<{ release: { id: string }; loaded: LoadedDraft; preview: RestorePreview }> {
   const loaded = await loadDraft(tx, draftId);
   if (!loaded) throw new DraftRefused("Not found.", 404);
+  await mustBeAdmin(tx, actor, loaded);
   const release = Number.isInteger(number) && number > 0 && number <= MAX_VERSION ? await tx.planRelease.findUnique({ where: { planVersionId_number: { planVersionId: loaded.draft.planVersionId, number } }, select: { id: true, snapshot: true } }) : null;
   const snapshot: ImportSnapshot | null = release ? readSnapshot(release.snapshot) : null;
   if (!release || !snapshot) throw new DraftRefused("There is no such version.", 404);
@@ -265,7 +274,7 @@ export async function previewRestore(actor: Actor, draftId: string, number: numb
     const preview = await prisma.$transaction(
       async (tx) => {
         await guardAdmin(tx, actor);
-        return (await restorePlan(tx, draftId, number)).preview;
+        return (await restorePlan(tx, actor, draftId, number)).preview;
       },
       { isolationLevel: "RepeatableRead", timeout: 30_000 },
     );
@@ -281,7 +290,7 @@ export async function restoreVersion(actor: Actor, draftId: string, number: numb
   return run(async (tx) => {
     await guardAdmin(tx, actor);
     await lock(tx, draftId);
-    const { release, preview } = await restorePlan(tx, draftId, number);
+    const { release, preview } = await restorePlan(tx, actor, draftId, number);
     if (preview.hash !== hash) throw new DraftRefused("The draft changed since the preview; review the restore again.", 409);
     if (preview.changes.length === 0) throw new DraftRefused(`The draft already matches version ${number}; nothing to restore.`, 400);
     if (preview.changes.length > MAX_CHANGES_PER_CALL) throw new DraftRefused(preview.problems.at(-1)!, 400);

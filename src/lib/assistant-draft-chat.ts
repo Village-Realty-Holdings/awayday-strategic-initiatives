@@ -149,6 +149,7 @@ export async function runDraftChatTurn(actor: Actor, input: { text: unknown; att
   const t = await thread(actor.id, draft.draftId);
   const started = await startTurn(t.id, text, attachments);
   if (!started.ok) return emit({ type: "error", error: started.error });
+  emit({ type: "started" });
   const { earlier, replyId } = started;
   const ctx = { actor, threadId: t.id, messageId: () => replyId };
   let result: Awaited<ReturnType<typeof runAssistantTurn>> = { said: "", trace: [], tokens: { input: 0, output: 0 }, suggestions: 0, staged: 0 };

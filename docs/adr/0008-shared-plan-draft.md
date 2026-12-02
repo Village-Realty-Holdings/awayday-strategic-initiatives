@@ -45,7 +45,8 @@
 - **Rights per change** (`plan-draft-access.ts`), from the person's own row and not
   the session: admins, any draft field; editors, SI charter fields and tables, and
   pillar name, goal and owner; an SI's lead **by its linked account** (`ownerUserId`,
-  never a name), that SI's charter. Everyone with app access may read the draft.
+  never a name), that SI's charter. Everyone with app access may read the draft, which
+  includes an account made by a first Microsoft sign-in (engineering to confirm).
 - **Not in the draft:** SI status, monthly updates, measure readings, KPI
   observations, reviews. They keep saving live.
 
@@ -53,7 +54,8 @@
 
 - Version 1 is a `BASELINE` `PlanRelease`: a snapshot of the plan's live managed
   fields. It is written once per plan by an engineering script, not by a migration.
-- **Only admins publish.** A publish runs the draft through the **charter importer**
+- **Only admins publish or restore**, by their own row as for any draft write, checked
+  inside the transaction after the session's role. A publish runs the draft through the **charter importer**
   (ADR 0004), so the same checks, flags, audit rows and `ImportRun` apply (kind
   `draft-publish`). It writes version n+1, marks the changes with it, and moves the
   draft's base onto it.
@@ -155,12 +157,13 @@
 - **AI cost grows with access.** Each call counts to the person's hourly limit and the
   month's budget. Two sends by one person at the same instant can both be charged.
 - **Stopping a turn** depends on the client's abort reaching the Worker, which may
-  need a compatibility flag that isn't set (RUNBOOK, "To be confirmed").
+  need a compatibility flag that isn't set (RUNBOOK, "Stopping a turn").
 - **The audit log and the changes hold plan text.** Reasons and notes are read by
   everyone with the app.
-- **Rolling back:** set `plan.draft` to anything but `on`. The migration is additive,
-  so it stays. A published version is undone by restoring the one before and
-  publishing again.
+- **Rolling back:** while `plan.draft` is still on, undo a published version by
+  restoring the one before and publishing again; then set it to anything but `on`
+  (off, restore and publish are refused). Live edits made after that are drift for the
+  next publish. The migration is additive, so it stays.
 
 ## Needs engineering review (AGENTS.md §1)
 

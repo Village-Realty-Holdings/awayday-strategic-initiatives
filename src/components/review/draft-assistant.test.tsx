@@ -78,13 +78,26 @@ describe("a message typed in the draft assistant", () => {
     expect(text()).toBe("Tighten SI-1");
   });
 
+  const pack = { kind: "version", id: "v1", title: "Pack" };
+  const attach = (a: object) => {
+    (render().find((e) => e.props["aria-label"] === "Attach a resource or review")!.props.onClick as () => void)();
+    (render().find((e) => e.props.onPick)!.props.onPick as (a: object) => void)(a);
+  };
+  const chip = (title = "Pack") => render().some((e) => e.props["aria-label"] === `Remove ${title}`);
+  /** A send that is still running; `fail` ends it. */
+  const running = () => {
+    let fail = () => {};
+    m.turn.mockReturnValue(new Promise((r) => (fail = () => r(false))));
+    return async () => {
+      fail();
+      await new Promise((r) => setTimeout(r));
+    };
+  };
+
   it("brings its attachments back too", async () => {
     m.turn.mockResolvedValue(false);
     type("Compare @");
-    (render().find((e) => e.props["aria-label"] === "Attach a resource or review")!.props.onClick as () => void)();
-    const pack = { kind: "version", id: "v1", title: "Pack" };
-    (render().find((e) => e.props.onPick)!.props.onPick as (a: object) => void)(pack);
-    const chip = () => render().some((e) => e.props["aria-label"] === "Remove Pack");
+    attach(pack);
     expect(chip()).toBe(true);
     await press(" Send");
     expect(m.turn).toHaveBeenCalledWith("Compare ", [pack]);
@@ -94,15 +107,24 @@ describe("a message typed in the draft assistant", () => {
     expect([chip(), text()]).toEqual([false, ""]);
   });
 
-  it("doesn't replace what was typed meanwhile", async () => {
-    let fail = () => {};
-    m.turn.mockReturnValue(new Promise((r) => (fail = () => r(false))));
+  it("doesn't replace what was typed meanwhile, nor attach its own attachments to it", async () => {
+    const fail = running();
     type("Tighten SI-1");
+    attach(pack);
     await press(" Send");
-    expect(text()).toBe("");
+    expect([chip(), text()]).toEqual([false, ""]);
     type("Another question");
-    fail();
-    await new Promise((r) => setTimeout(r));
-    expect(text()).toBe("Another question");
+    await fail();
+    expect([chip(), text()]).toEqual([false, "Another question"]);
+  });
+
+  it("doesn't put its text with what was attached meanwhile", async () => {
+    const fail = running();
+    type("Tighten SI-1");
+    attach(pack);
+    await press(" Send");
+    attach({ kind: "version", id: "v2", title: "Other" });
+    await fail();
+    expect([chip(), chip("Other"), text()]).toEqual([false, true, ""]);
   });
 });

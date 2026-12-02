@@ -10,8 +10,8 @@ import { filterQuery, readFilters } from "@/lib/plan-draft-list";
 import { prisma } from "@/lib/prisma";
 
 // Publish and restore (design §7; PR P4). Admins only: requireSession refuses
-// anyone else, and the service checks the role and the `plan.draft` setting
-// again inside its transaction.
+// anyone else by their session's role, and the service checks the person's own
+// row and the `plan.draft` setting again inside its transaction.
 
 async function admin() {
   const session = await requireSession({ role: "admin" });

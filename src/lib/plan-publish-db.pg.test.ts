@@ -120,6 +120,61 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     expect(await pub.publishDraft({ ...admin, role: "editor" }, draftId, { hash: (await preview()).hash, choices: {} })).toMatchObject({ ok: false, status: 403 });
   });
 
+  it("goes by the person's own row: a session that still says admin can't publish, restore or preview either", async () => {
+    const people = [
+      { id: `${code}-editor`, name: "Eli Editor", role: "editor", appAccess: ["initiatives"] },
+      { id: `${code}-user`, name: "Una User", role: "user", appAccess: ["initiatives"] },
+      { id: `${code}-out`, name: "Noa None", role: "editor", appAccess: [] },
+    ];
+    await db.user.createMany({ data: people.map((p) => ({ ...p, email: `${p.id}@example.test` })) });
+    const p = await preview();
+    expect(p.errors).toEqual([]);
+    const restore = await pub.previewRestore(admin, draftId, 1);
+    if (!restore.ok) throw new Error(restore.error);
+    const before = [await db.planRelease.count({ where: { planVersionId: planId } }), await db.planChange.count({ where: { draftId } })];
+    // The last has no row at all (deleted since they signed in).
+    for (const { id, name } of [...people, { id: `${code}-gone`, name: "Gia Gone" }]) {
+      const stale = { id, name, role: "admin" };
+      const refused = { ok: false, status: 403, error: "Only admins can publish or restore the plan." };
+      expect(await pub.previewPublish(stale, draftId)).toEqual(refused);
+      expect(await pub.publishDraft(stale, draftId, { hash: p.hash, choices: {} })).toEqual(refused);
+      expect(await pub.previewRestore(stale, draftId, 1)).toEqual(refused);
+      expect(await pub.restoreVersion(stale, draftId, 1, restore.preview.hash)).toEqual(refused);
+    }
+    expect([await db.planRelease.count({ where: { planVersionId: planId } }), await db.planChange.count({ where: { draftId } })]).toEqual(before);
+    expect((await live(si1)).quantTarget).toBe("25");
+    // The same preview is still good for an admin (the next test publishes).
+    expect((await preview()).hash).toBe(p.hash);
+  });
+
+  it("refuses a restore by an admin demoted while it waits for the draft's lock", async () => {
+    const late = { id: `${code}-late`, name: "Lou Late", role: "admin" };
+    await db.user.create({ data: { ...late, appAccess: ["initiatives"], email: `${late.id}@example.test` } });
+    const restore = await pub.previewRestore(late, draftId, 1);
+    if (!restore.ok) throw new Error(restore.error);
+    const before = await db.planChange.count({ where: { draftId } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: () => void;
+    const holding = new Promise<void>((r) => (held = r));
+    const writer = db.$transaction(
+      async (tx) => {
+        await tx.planDraft.update({ where: { id: draftId }, data: { revision: { increment: 1 } } });
+        held();
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    await holding;
+    const restoring = pub.restoreVersion(late, draftId, 1, restore.preview.hash);
+    await new Promise((r) => setTimeout(r, 300));
+    await db.user.update({ where: { id: late.id }, data: { role: "editor" } });
+    release();
+    await writer;
+    expect(await restoring).toEqual({ ok: false, status: 403, error: "Only admins can publish or restore the plan." });
+    expect(await db.planChange.count({ where: { draftId } })).toBe(before);
+  });
+
   it("lets a writer and a publish race: both succeed, and the write lands in the version or stays open", async () => {
     const p = await preview();
     const [published, written] = await Promise.all([pub.publishDraft(admin, draftId, { hash: p.hash, choices: {} }), add("name", "Si 1", "Renamed 1")]);

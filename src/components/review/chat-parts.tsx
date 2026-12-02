@@ -108,7 +108,7 @@ export type Pending = { text: string; tools: { label: string; step?: true }[] } 
 /** A load of the thread; one that fails on the way (no answer, a server error) comes back as a refusal, so the panel says so. */
 export const loaded = <T extends { ok: boolean }>(load: Promise<T>): Promise<T | { ok: false; error: string }> => load.catch(() => ({ ok: false, error: "The conversation could not be loaded. Close the panel and open it again." }));
 
-/** One assistant turn at a time against a streaming route: sending, the reply as it comes, and Stop. `onDone` reloads the thread; it is told whether the turn suggested anything. Closing the panel stops the turn. `send` says whether it went through: false when it was refused or ended in an error (a stopped turn did go through). */
+/** One assistant turn at a time against a streaming route: sending, the reply as it comes, and Stop. `onDone` reloads the thread; it is told whether the turn suggested anything. Closing the panel stops the turn. `send` says whether the message went through: false when it was refused, or the turn ended in an error before the message was saved in the thread (a stopped turn did go through). Only the draft's route says it was saved ("started"). */
 export function useTurn(url: string, onDone: (suggested: boolean) => Promise<void>) {
   const [pending, setPending] = useState<Pending>(null);
   const [local, setLocal] = useState<ChatMessageView[]>([]);
@@ -128,8 +128,9 @@ export function useTurn(url: string, onDone: (suggested: boolean) => Promise<voi
       abort.current = ctrl;
       let suggested = false;
       let ok = true;
+      let started = false;
       const failed = (error: string) => {
-        ok = false;
+        ok = started;
         setTurnError(error);
       };
       try {
@@ -151,7 +152,8 @@ export function useTurn(url: string, onDone: (suggested: boolean) => Promise<voi
               buffer = buffer.slice(at + 2);
               if (!line.startsWith("data: ")) continue;
               const e = JSON.parse(line.slice(6)) as AssistantEvent;
-              if (e.type === "text") setPending((p) => (p ? { ...p, text: p.text + e.text } : p));
+              if (e.type === "started") started = true;
+              else if (e.type === "text") setPending((p) => (p ? { ...p, text: p.text + e.text } : p));
               else if (e.type === "tool") setPending((p) => (p ? { ...p, tools: [...p.tools, { label: e.label }] } : p));
               // A preamble before tool calls becomes a step line; only the final answer stays as text.
               else if (e.type === "step") setPending((p) => (p ? { ...p, tools: p.text.trim() ? [...p.tools, { label: plain(p.text).trim().replace(/\s+/g, " ").slice(0, 140), step: true }] : p.tools, text: "" } : p));

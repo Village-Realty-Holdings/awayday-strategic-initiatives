@@ -24,6 +24,8 @@ export type ToolOut = { text: string; error?: boolean; suggestions?: number; sta
 export type TraceEntry = { tool: string; summary: string; error?: boolean };
 
 export type AssistantEvent =
+  /** The person's message is saved in the thread: an error after this is not a reason to send it again as new. */
+  | { type: "started" }
   | { type: "text"; text: string }
   | { type: "step" }
   | { type: "tool"; name: string; label: string }

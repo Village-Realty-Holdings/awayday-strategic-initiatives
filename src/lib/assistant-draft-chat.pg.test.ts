@@ -464,8 +464,12 @@ describe.skipIf(!url)("the plan draft's assistant for everyone on real Postgres"
       m.streamTurn.mockImplementation(answer());
       const { prisma } = await import("@/lib/prisma");
       const spy = vi.spyOn(prisma.reviewChatStagedChange, "findMany").mockRejectedValueOnce(new Error("down") as never);
-      await expect(turn(editor)).rejects.toThrow("down");
+      const events: AssistantEvent[] = [];
+      await expect(chat.runDraftChatTurn(editor, { text: "Hi.", attachments: [] }, (e) => events.push(e))).rejects.toThrow("down");
       spy.mockRestore();
+      // The panel is told the message is in the thread already, so it doesn't offer it to be sent again.
+      expect(events).toEqual([{ type: "started" }]);
+      expect(await db.reviewChatMessage.count({ where: { threadId: (await threadOf(editor))!, role: "user", text: "Hi." } })).toBe(1);
       expect((await turn(editor)).at(-1)?.type).toBe("done");
     });
 
