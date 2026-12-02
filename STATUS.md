@@ -1,6 +1,24 @@
 # Status
 
-## In review: assistant core and live-review fixes, PR B-1 (2026-12-02, branch `feat/assistant-core`)
+## Local, not pushed: plan draft version 1 and Versions tab, PR P3 (2026-12-02, branch `feat/plan-baseline`)
+
+- **Built locally for Angel to test first;** no push, PR or production step.
+- **`src/lib/plan-baseline.ts` + `prisma/backfill-plan-draft.ts`:** the data
+  step that creates version 1 (BASELINE: a snapshot of the live FY27 managed
+  fields, no live row changed) and the empty FY27 draft built on it. Dry run
+  by default; `--apply` needs the dry run's hash, so a live change since then
+  refuses; audited; undo record before the commit; `--revert` only while the
+  draft is untouched. Dry run on a copy of the local data: 31 SIs, 10
+  pillars, 8 measures. **Not run on production** (engineering, after a backup).
+- **Versions tab** at `/plan/draft/versions` (read-only, everyone with app
+  access, hidden while `plan.draft` is off): published versions with a
+  read-only view of each, and the earlier charter imports as history that
+  can't be restored. Compare and Restore come with P4.
+- `charter-import-db.ts` shares its SI select and row mapping
+  (`SI_SELECT`, `currentSi`) so the snapshot reads SIs exactly as the
+  importer does.
+
+## Merged: assistant core and live-review fixes, PR B-1 (#45, `45b0ec6`, 2026-12-02)
 
 - **Refactor:** the review assistant's turn loop, history replay and tool
   trace move to `src/lib/assistant-core.ts`; `review-chat.ts` keeps the month

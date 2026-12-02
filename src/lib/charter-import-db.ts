@@ -27,6 +27,51 @@ export function isReviewBriefRun(summary: unknown): boolean {
 export class Refused extends Error {}
 
 export type ExportFile = { data: CharterExport; hash: string; file: string };
+
+/** The Initiative columns a charter import compares and writes (also read for a plan's published snapshot, plan-baseline.ts). */
+export const SI_SELECT = {
+  id: true, code: true, name: true, sourceKey: true, sourceManaged: true, retiredAt: true, retiredReason: true,
+  teamLead: true, secondaryLead: true, valueWhenComplete: true, quantMetric: true, quantTarget: true,
+  baseline: true, ebitdaValue: true, investmentCost: true, status: true,
+  planVersion: { select: { code: true } },
+  strategicArea: { select: { code: true } },
+  riskLog: { orderBy: { order: "asc" }, select: { risk: true, mitigation: true, owner: true } },
+  actionItems: { where: { kind: "DEPENDENCY" }, orderBy: { order: "asc" }, select: { title: true, owner: true, dueAt: true, byWhen: true } },
+  milestones: { orderBy: { order: "asc" }, select: { title: true, owner: true, dueAt: true } },
+} as const satisfies Prisma.InitiativeSelect;
+
+export type SiRow = Prisma.InitiativeGetPayload<{ select: typeof SI_SELECT }>;
+
+/** One stored SI as the importer compares it: managed fields, normalised tables. */
+export function currentSi(r: SiRow): CurrentSi {
+  return {
+    code: r.code,
+    name: r.name,
+    planCode: r.planVersion?.code ?? null,
+    sourceKey: r.sourceKey,
+    sourceManaged: r.sourceManaged,
+    retiredAt: r.retiredAt,
+    fields: {
+      name: r.name,
+      strategicArea: r.strategicArea?.code ?? null,
+      teamLead: r.teamLead,
+      secondaryLead: r.secondaryLead,
+      valueWhenComplete: r.valueWhenComplete,
+      quantMetric: r.quantMetric,
+      quantTarget: r.quantTarget,
+      baseline: r.baseline,
+      ebitdaValue: r.ebitdaValue,
+      investmentCost: r.investmentCost,
+      status: r.status,
+    },
+    tables: {
+      risks: r.riskLog.map((x) => ({ risk: x.risk, mitigation: blank(x.mitigation), owner: blank(x.owner) })),
+      dependencies: r.actionItems.map((x) => ({ title: x.title, owner: blank(x.owner), dueAt: iso(x.dueAt), byWhen: x.byWhen })),
+      milestones: r.milestones.map((x) => ({ title: x.title, owner: blank(x.owner), dueAt: iso(x.dueAt) })),
+    },
+  };
+}
+
 export type CharterState = Awaited<ReturnType<typeof loadCharterState>>;
 
 /**
@@ -67,44 +112,10 @@ export async function loadCharterState(tx: Tx, data: CharterExport, opts: { base
   const codes = [...data.initiatives.map((i) => i.code), ...data.retired.map((r) => r.code)];
   const rows = await tx.initiative.findMany({
     where: { OR: [{ code: { in: codes } }, ...(plan ? [{ planVersionId: plan.id, sourceManaged: true }] : [])] },
-    select: {
-      id: true, code: true, name: true, sourceKey: true, sourceManaged: true, retiredAt: true,
-      teamLead: true, secondaryLead: true, valueWhenComplete: true, quantMetric: true, quantTarget: true,
-      baseline: true, ebitdaValue: true, investmentCost: true, status: true,
-      planVersion: { select: { code: true } },
-      strategicArea: { select: { code: true } },
-      riskLog: { orderBy: { order: "asc" }, select: { risk: true, mitigation: true, owner: true } },
-      actionItems: { where: { kind: "DEPENDENCY" }, orderBy: { order: "asc" }, select: { title: true, owner: true, dueAt: true, byWhen: true } },
-      milestones: { orderBy: { order: "asc" }, select: { title: true, owner: true, dueAt: true } },
-    },
+    select: SI_SELECT,
   });
   const ids = new Map(rows.map((r) => [r.code, r.id]));
-  const sis: CurrentSi[] = rows.map((r) => ({
-    code: r.code,
-    name: r.name,
-    planCode: r.planVersion?.code ?? null,
-    sourceKey: r.sourceKey,
-    sourceManaged: r.sourceManaged,
-    retiredAt: r.retiredAt,
-    fields: {
-      name: r.name,
-      strategicArea: r.strategicArea?.code ?? null,
-      teamLead: r.teamLead,
-      secondaryLead: r.secondaryLead,
-      valueWhenComplete: r.valueWhenComplete,
-      quantMetric: r.quantMetric,
-      quantTarget: r.quantTarget,
-      baseline: r.baseline,
-      ebitdaValue: r.ebitdaValue,
-      investmentCost: r.investmentCost,
-      status: r.status,
-    },
-    tables: {
-      risks: r.riskLog.map((x) => ({ risk: x.risk, mitigation: blank(x.mitigation), owner: blank(x.owner) })),
-      dependencies: r.actionItems.map((x) => ({ title: x.title, owner: blank(x.owner), dueAt: iso(x.dueAt), byWhen: x.byWhen })),
-      milestones: r.milestones.map((x) => ({ title: x.title, owner: blank(x.owner), dueAt: iso(x.dueAt) })),
-    },
-  }));
+  const sis: CurrentSi[] = rows.map(currentSi);
 
   const areaRows = plan
     ? await tx.strategicArea.findMany({ where: { planVersionId: plan.id }, select: { id: true, code: true, kind: true, name: true, goal: true, kpiName: true, kpiTarget: true, owner: true, order: true } })
