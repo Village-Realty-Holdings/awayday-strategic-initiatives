@@ -129,7 +129,7 @@ export async function loadDraft(db: Tx, draftId: string): Promise<LoadedDraft | 
 }
 
 /** Takes the draft's write lock (bumps its revision) and returns the next free seq. 404 when there is no such draft. */
-async function lock(tx: Tx, draftId: string): Promise<{ revision: number; nextSeq: number }> {
+export async function lock(tx: Tx, draftId: string): Promise<{ revision: number; nextSeq: number }> {
   try {
     return await tx.planDraft.update({ where: { id: draftId }, data: { revision: { increment: 1 } }, select: { revision: true, nextSeq: true } });
   } catch (e) {
@@ -350,10 +350,11 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
 const ATTEMPTS = 3;
 const BUSY = "The draft is busy; try again.";
 
-async function run<T extends object>(work: (tx: Tx) => Promise<T>): Promise<DraftResult<T>> {
+/** Runs one draft write: read committed after the lock, retried on a deadlock, refusals as results. A publish passes a longer timeout. */
+export async function run<T extends object>(work: (tx: Tx) => Promise<T>, timeout = 30_000): Promise<DraftResult<T>> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const value = await prisma.$transaction(work, { isolationLevel: "ReadCommitted", timeout: 30_000 });
+      const value = await prisma.$transaction(work, { isolationLevel: "ReadCommitted", timeout });
       return { ok: true, ...value };
     } catch (e) {
       if (e instanceof NothingToDo) return { ok: true, ...(e.value as T) };

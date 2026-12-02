@@ -48,13 +48,12 @@ export async function loadBaselineState(tx: Tx, planCode: string): Promise<Basel
   // One query at a time: a transaction runs on one connection.
   const releases = await tx.planRelease.findMany({ where: { planVersionId: plan.id }, orderBy: { number: "asc" }, select: { id: true, number: true, kind: true } });
   const draft = await tx.planDraft.findUnique({ where: { planVersionId: plan.id }, select: { id: true, baseReleaseId: true } });
-  // The SIs the importer manages: the ones a published version holds.
-  const siRows = await tx.initiative.findMany({ where: { planVersionId: plan.id, sourceManaged: true }, orderBy: { code: "asc" }, select: SI_SELECT });
-  const areaRows = await tx.strategicArea.findMany({ where: { planVersionId: plan.id }, orderBy: { code: "asc" }, select: { code: true, kind: true, name: true, goal: true, kpiName: true, kpiTarget: true, owner: true, order: true } });
+  const rows = await loadPlanRows(tx, plan);
   const runs = await tx.importRun.findMany({ where: { planVersionId: plan.id, status: "CONFIRMED" }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, sourceFileName: true, sourceRevision: true, createdAt: true, summary: true } });
-  const kpiRows = await tx.kpiDefinition.findMany({ where: { metricKey: { in: areaRows.map((a) => `${plan.code}:${a.code}`) } }, orderBy: { metricKey: "asc" }, select: { metricKey: true, name: true, target: true } });
   const run = runs.find((r) => !isReviewBriefRun(r.summary)) ?? null;
-  // The newest 5000 audit rows since that import (newest first, then put in order); a reverted row doesn't name its set.
+  // The newest 5000 audit rows since that import (newest first, then put in
+  // order). An import's own rows (they carry its importRun) aren't corrections;
+  // a set's revert (a row marked reverted, or a set named "… revert") takes it off.
   const audits = run
     ? await tx.auditLog.findMany({
         where: { createdAt: { gt: run.createdAt }, entity: { in: ["Initiative", "StrategicArea", "KpiDefinition", "KpiMeasureMapping"] } },
@@ -67,24 +66,44 @@ export async function loadBaselineState(tx: Tx, planCode: string): Promise<Basel
   for (const a of audits.reverse()) {
     const after = a.after && typeof a.after === "object" && !Array.isArray(a.after) ? (a.after as Record<string, unknown>) : null;
     const source = after?.source;
-    if (after?.reverted === true || typeof source !== "string") continue;
+    if (typeof source !== "string" || after?.importRun !== undefined) continue;
     const name = source.replace(/\s+/g, " ").trim();
-    if (/^[\w .:-]{1,100}$/.test(name) && !correctionsSince.includes(name)) correctionsSince.push(name);
+    if (!/^[\w .:-]{1,100}$/.test(name)) continue;
+    const reverted = after?.reverted === true ? name : /^(.+?) revert(ed)?$/i.exec(name)?.[1];
+    if (reverted !== undefined) {
+      const at = correctionsSince.findIndex((n) => n === reverted || n.startsWith(`${reverted} `));
+      if (at >= 0) correctionsSince.splice(at, 1);
+      continue;
+    }
+    if (!correctionsSince.includes(name)) correctionsSince.push(name);
   }
   return {
     plan,
     releases,
     draft,
-    rows: {
-      sis: siRows.map((r) => {
-        const si = currentSi(r);
-        return { code: si.code, sourceKey: si.sourceKey, retiredAt: r.retiredAt, retiredReason: r.retiredReason, fields: si.fields, tables: si.tables };
-      }),
-      areas: areaRows.map(({ code, ...fields }) => ({ code, fields })),
-      kpis: kpiRows.map(({ metricKey, ...fields }) => ({ metricKey, fields })),
-    },
+    rows,
     latestCharterRun: run ? { id: run.id, sourceFileName: run.sourceFileName, sourceRevision: run.sourceRevision, createdAt: run.createdAt } : null,
     correctionsSince,
+  };
+}
+
+/**
+ * A plan's live managed rows, as a published version snapshots them: the SIs
+ * the importer manages (source-managed, retired ones too), every pillar, and
+ * each pillar's measure (`<plan>:<pillar>`). Used for version 1 and after each
+ * publish (plan-publish-db.ts).
+ */
+export async function loadPlanRows(tx: Tx, plan: { id: string; code: string }): Promise<SnapshotRows> {
+  const siRows = await tx.initiative.findMany({ where: { planVersionId: plan.id, sourceManaged: true }, orderBy: { code: "asc" }, select: SI_SELECT });
+  const areaRows = await tx.strategicArea.findMany({ where: { planVersionId: plan.id }, orderBy: { code: "asc" }, select: { code: true, kind: true, name: true, goal: true, kpiName: true, kpiTarget: true, owner: true, order: true } });
+  const kpiRows = await tx.kpiDefinition.findMany({ where: { metricKey: { in: areaRows.map((a) => `${plan.code}:${a.code}`) } }, orderBy: { metricKey: "asc" }, select: { metricKey: true, name: true, target: true } });
+  return {
+    sis: siRows.map((r) => {
+      const si = currentSi(r);
+      return { code: si.code, sourceKey: si.sourceKey, retiredAt: r.retiredAt, retiredReason: r.retiredReason, fields: si.fields, tables: si.tables };
+    }),
+    areas: areaRows.map(({ code, ...fields }) => ({ code, fields })),
+    kpis: kpiRows.map(({ metricKey, ...fields }) => ({ metricKey, fields })),
   };
 }
 
@@ -135,7 +154,7 @@ export function describeBaseline(plan: BaselinePlan): string {
     `  rows: ${c.risks} risks, ${c.dependencies} dependencies, ${c.milestones} milestones`,
     `  note: ${plan.note}`,
     `  snapshot hash: ${plan.hash}`,
-    `To write it, run again with: --apply --expect ${plan.hash.slice(0, EXPECT_LENGTH)} --snapshot <new file>`,
+    `To write it, run again with: --apply --expect ${plan.hash.slice(0, EXPECT_LENGTH)} --snapshot .plan-draft-baseline-<plan>.json (a new file)`,
   ].join("\n");
 }
 

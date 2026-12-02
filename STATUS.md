@@ -1,5 +1,37 @@
 # Status
 
+## Local, not pushed: publish and restore the plan draft, PR P4 (2026-12-02, branch `feat/plan-publish`)
+
+- **Built locally for Angel to test first;** no push, PR or production step.
+  Builds on `stable/si-p3`.
+- **Publish** (`src/lib/plan-publish.ts` pure, `plan-publish-db.ts`; admins,
+  `plan.draft` on): the draft state becomes a charter export
+  (`draftToExport`, checked against the export's own rules) and goes live
+  through the charter importer with the base version as its prior. A live
+  value changed outside the draft since then is a **drift** flag the admin
+  decides (keep live / take draft); the draft's own lead changes,
+  retirements and bring-backs are accepted, as permission-checked. One read
+  committed transaction that takes the draft lock first: recheck the
+  preview hash (open changes + live's draft fields, not SI status), apply,
+  snapshot live as version n+1 (kind PUBLISH, or RESTORE after a restore),
+  mark the changes published, move the draft on. Audited per write and per
+  version. Real-Postgres tests: end to end, drift, stale preview, a publish
+  racing a writer, restore.
+- **Restore:** version k's values come back into the draft as one RESTORE
+  batch (SIs added since are retired, never deleted); the next publish
+  makes them live.
+- **Importer, two narrow additions:** a per-area measure override so a
+  measure's own name and target win over the area's (design §10, decided
+  2026-12-02; the CLI and deck paths pass none and keep today's
+  derivation), and row comparison that ignores key order (stored JSON
+  reorders keys, which flagged unchanged tables as edited).
+- **UI:** `/plan/draft/publish` (what goes live, drift choices, note,
+  confirm) and `/plan/draft/versions/<n>/restore`; Publish and Restore
+  links on the Versions tab for admins.
+- On a copy of the local data: an unchanged draft previews with no errors,
+  no drift and nothing to write; publish, restore and publish again gave a
+  RESTORE version whose snapshot hashes exactly like version 1.
+
 ## Local, not pushed: plan draft version 1 and Versions tab, PR P3 (2026-12-02, branch `feat/plan-baseline`)
 
 - **Built locally for Angel to test first;** no push, PR or production step.

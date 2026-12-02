@@ -184,6 +184,35 @@ describe("planCharterImport", () => {
     expect(plan.kpis[0].write).toEqual({});
   });
 
+  it("takes a measure's own values from a per-area override, and leaves an area with a null override without a measure", () => {
+    const prior = charterExport();
+    const state = input(prior, prior);
+    state.kpis = [{ metricKey: "TEST:ALPHA", fields: { name: "Alpha KPI", target: "Reviewed goal line" } }];
+    state.prior = { source: "snapshot", snapshot: { ...snapshotFromExport(prior), kpis: { "TEST:ALPHA": { name: "Alpha KPI", target: "Reviewed goal line" } } } };
+    // The area's own headline target differs from the measure's reviewed one: with the override, the measure is unchanged.
+    const kept = planCharterImport({ ...state, kpiOverride: { "TEST:ALPHA": { name: "Alpha KPI", target: "Reviewed goal line" }, "TEST:BETA": null } });
+    expect(kept.kpis).toEqual([expect.objectContaining({ metricKey: "TEST:ALPHA", kind: "unchanged" })]);
+    expect(kept.flags).toEqual([]);
+    const moved = planCharterImport({ ...state, kpiOverride: { "TEST:ALPHA": { name: "Alpha KPI", target: "New goal line" }, "TEST:BETA": null } });
+    expect(moved.kpis[0]).toMatchObject({ kind: "update", write: { target: "New goal line" } });
+    // Without an override the area's kpiName/kpiTarget derive the measure, as before.
+    expect(planCharterImport(state).kpis[0].changes).toEqual([{ field: "target", from: "Reviewed goal line", to: "10% budget" }]);
+  });
+
+  it("compares rows whatever order their keys are stored in", () => {
+    const prior = charterExport();
+    const state = input(prior, prior);
+    const snap = snapshotFromExport(prior);
+    // Stored JSON gives keys back in its own order.
+    const reorder = <T extends object>(rows: T[]) => rows.map((r) => Object.fromEntries(Object.entries(r).reverse()) as T);
+    for (const si of Object.values(snap.sis)) si.tables = { risks: reorder(si.tables.risks), dependencies: reorder(si.tables.dependencies), milestones: reorder(si.tables.milestones) };
+    // An app edit to the rows, with the deck's rows as they were last time: the app edit stands, unflagged.
+    state.sis[0].tables = { ...state.sis[0].tables, risks: [{ risk: "Edited in the app", mitigation: null, owner: null }] };
+    const plan = planCharterImport({ ...state, prior: { source: "snapshot", snapshot: snap } });
+    expect(plan.flags).toEqual([]);
+    expect(plan.initiatives.every((i) => i.kind === "unchanged")).toBe(true);
+  });
+
   it("replaces only charter tables whose rows changed, and flags tables edited in the app", () => {
     const prior = charterExport();
     const next = charterExport({

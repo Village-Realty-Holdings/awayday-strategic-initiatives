@@ -170,6 +170,14 @@ export type PlanInput = {
    * untouched instead of stopping the import.
    */
   keepUnlisted?: readonly string[];
+  /**
+   * Per-area measure values from a plan-draft publish (design §10, decided
+   * 2026-12-02): keyed by the measure key, they win over the area's
+   * kpiName/kpiTarget for the measure; null means the area has no measure, so
+   * none is created or changed. An area without a key keeps today's
+   * derivation (the CLI and deck imports pass none).
+   */
+  kpiOverride?: Readonly<Record<string, Values<KpiField> | null>>;
 };
 
 // --- The plan ---------------------------------------------------------------
@@ -220,9 +228,11 @@ const norm = (v: unknown): unknown => (typeof v === "string" ? (v.trim() === "" 
 export function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(normDeep(a)) === JSON.stringify(normDeep(b));
 }
+// Keys are compared in sorted order: a row read back from stored JSON (a
+// snapshot) has its keys in another order than one built in code.
 function normDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(normDeep);
-  if (v && typeof v === "object" && !(v instanceof Date)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, normDeep(x)]));
+  if (v && typeof v === "object" && !(v instanceof Date)) return Object.fromEntries(Object.keys(v).sort().map((k) => [k, normDeep((v as Record<string, unknown>)[k])]));
   return norm(v);
 }
 const isBlank = (v: unknown) => norm(v) === null;
@@ -322,11 +332,15 @@ export function planCharterImport(input: PlanInput): ImportPlan {
   }
 
   const storedKpis = new Map(input.kpis.map((k) => [k.metricKey, k]));
+  const overrideOf = (metricKey: string) => (input.kpiOverride && Object.hasOwn(input.kpiOverride, metricKey) ? input.kpiOverride[metricKey] : undefined);
   const kpis: KpiPlan[] = data.areas
-    .filter((area) => area.kpiName?.trim())
+    .filter((area) => {
+      const override = overrideOf(areaKpiKey(planCode, area.code));
+      return override === undefined ? !!area.kpiName?.trim() : override !== null;
+    })
     .map((area) => {
       const metricKey = areaKpiKey(planCode, area.code);
-      const incoming: Values<KpiField> = { name: area.kpiName, target: area.kpiTarget ?? null };
+      const incoming: Values<KpiField> = overrideOf(metricKey) ?? { name: area.kpiName, target: area.kpiTarget ?? null };
       const current = storedKpis.get(metricKey);
       if (!current) {
         snapshot.kpis[metricKey] = incoming;

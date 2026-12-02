@@ -10,8 +10,8 @@ import { describeBaseline, loadBaselineState, planBaseline, readBaselineRecord, 
 // changed; the draft stays dark until the `plan.draft` setting is "on".
 //
 //   npx tsx prisma/backfill-plan-draft.ts                                        # dry run (FY27)
-//   npx tsx prisma/backfill-plan-draft.ts --apply --expect <hash> --snapshot plan-baseline.json
-//   npx tsx prisma/backfill-plan-draft.ts --revert --snapshot plan-baseline.json
+//   npx tsx prisma/backfill-plan-draft.ts --apply --expect <hash> --snapshot .plan-draft-baseline-fy27.json
+//   npx tsx prisma/backfill-plan-draft.ts --revert --snapshot .plan-draft-baseline-fy27.json
 //   (--plan <code> picks another plan; FY27 by default)
 //
 // Safety (see prisma/script-snapshot.ts): dry run by default; --apply needs the

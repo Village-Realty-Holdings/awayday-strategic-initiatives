@@ -48,13 +48,31 @@ describe.skipIf(!url)("plan baseline backfill on real Postgres", () => {
     await db.$disconnect();
   });
 
+  it("names the correction sets audited since the last charter import, not the import itself or a reverted set", async () => {
+    const run = await db.importRun.create({ data: { planVersionId: planId, sourceFileName: "refresh.pdf", status: "CONFIRMED", createdAt: new Date(Date.now() - 60_000) } });
+    const row = (after: object) => db.auditLog.create({ data: { action: "UPDATE", entity: "Initiative", entityId: "x", after: { plan: code, ...after } } });
+    await row({ source: `${code} set a` });
+    await row({ source: `${code} set b` });
+    await row({ source: `${code} set b`, reverted: true });
+    await row({ source: `${code} set c 2026-12-01` });
+    await row({ source: `${code} set c revert` });
+    await row({ source: `${code} deck.pptx`, importRun: run.id });
+    const names = (await mod.loadBaselineState(db as unknown as Tx, code)).correctionsSince.filter((n) => n.startsWith(code));
+    expect(names).toEqual([`${code} set a`]);
+    await db.importRun.delete({ where: { id: run.id } });
+  });
+
   it("reads table rows that share an order in a stable order", async () => {
     const si = await db.initiative.findFirstOrThrow({ where: { code: `${code}-SI-1` }, select: { id: true } });
-    await db.initiativeMilestone.createMany({ data: [{ initiativeId: si.id, title: "Tied A", order: 5 }, { initiativeId: si.id, title: "Tied B", order: 5 }] });
+    await db.initiativeMilestone.create({ data: { id: "tied-a", initiativeId: si.id, title: "Tied A", order: 5 } });
+    await db.initiativeMilestone.create({ data: { id: "tied-b", initiativeId: si.id, title: "Tied B", order: 5 } });
     const read = async () => (await mod.loadBaselineState(db as unknown as Tx, code)).rows.sis.find((s) => s.code === `${code}-SI-1`)!.tables.milestones.map((m) => m.title);
-    const first = await read();
-    await db.initiativeMilestone.updateMany({ where: { initiativeId: si.id, title: "Tied A" }, data: { completedAt: new Date() } });
-    expect(await read()).toEqual(first);
+    // Ticking A off (not a managed field) rewrites its row after B's on disk; the read stays in id order.
+    await db.initiativeMilestone.update({ where: { id: "tied-a" }, data: { completedAt: new Date() } });
+    await db.$executeRawUnsafe("ANALYZE \"InitiativeMilestone\"");
+    expect(await read()).toEqual(["Milestone 1", "Tied A", "Tied B"]);
+    await db.initiativeMilestone.update({ where: { id: "tied-b" }, data: { completedAt: new Date() } });
+    expect(await read()).toEqual(["Milestone 1", "Tied A", "Tied B"]);
     await db.initiativeMilestone.deleteMany({ where: { initiativeId: si.id, title: { startsWith: "Tied" } } });
   });
 

@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { CharterExport } from "./charter-export";
-import { readSnapshot, snapshotFromExport, TABLES, type CharterTables, type CurrentSi, type Decisions, type ImportPlan, type PlanInput, type SiField, type Table } from "./charter-import-plan";
+import { readSnapshot, snapshotFromExport, TABLES, type CharterTables, type CurrentSi, type Decisions, type ImportPlan, type ImportSnapshot, type PlanInput, type SiField, type Table } from "./charter-import-plan";
 
 // ---------------------------------------------------------------------------
 // The database side of a charter import: load the state a plan compares
@@ -80,7 +80,18 @@ export type CharterState = Awaited<ReturnType<typeof loadCharterState>>;
  * write. `baseline` stands in for a prior import that recorded no snapshot, and
  * only when it is provably that import's input.
  */
-export async function loadCharterState(tx: Tx, data: CharterExport, opts: { baseline?: ExportFile | null; decisions: Decisions }) {
+export async function loadCharterState(
+  tx: Tx,
+  data: CharterExport,
+  opts: {
+    baseline?: ExportFile | null;
+    decisions: Decisions;
+    /** A plan-draft publish: what the plan's base published version holds stands for the prior import (design §10). */
+    prior?: { snapshot: ImportSnapshot; label: string } | null;
+    keepUnlisted?: readonly string[];
+    kpiOverride?: PlanInput["kpiOverride"];
+  },
+) {
   const baseline = opts.baseline ?? null;
   const decisions = opts.decisions;
   const plan = await tx.planVersion.findUnique({ where: { code: data.plan.code }, select: { id: true, active: true } });
@@ -96,7 +107,10 @@ export async function loadCharterState(tx: Tx, data: CharterExport, opts: { base
   let prior: PlanInput["prior"] = null;
   let priorLabel: string | null = null;
   const stored = readSnapshot((priorRun?.summary as Record<string, unknown> | null)?.snapshot);
-  if (stored) {
+  if (opts.prior) {
+    prior = { source: "snapshot", snapshot: opts.prior.snapshot };
+    priorLabel = opts.prior.label;
+  } else if (stored) {
     prior = { source: "snapshot", snapshot: stored };
     priorLabel = `snapshot of import run ${priorRun!.id}`;
   } else if (baseline) {
@@ -131,6 +145,8 @@ export async function loadCharterState(tx: Tx, data: CharterExport, opts: { base
     kpis: kpiRows.map(({ metricKey, ...fields }) => ({ metricKey, fields })),
     prior,
     decisions,
+    ...(opts.keepUnlisted ? { keepUnlisted: opts.keepUnlisted } : {}),
+    ...(opts.kpiOverride ? { kpiOverride: opts.kpiOverride } : {}),
   };
   return { plan, priorRun, priorLabel, input, ids, areaIds: new Map(areaRows.map((a) => [a.code, a.id])) };
 }

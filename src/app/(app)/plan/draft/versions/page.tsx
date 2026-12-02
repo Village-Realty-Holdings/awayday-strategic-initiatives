@@ -21,7 +21,9 @@ function countsLine(c: VersionRow["counts"]): string {
 // Read-only for everyone with app access while the `plan.draft` setting is on
 // (design decision 3); hidden (404) while it is off.
 export default async function PlanVersionsPage() {
-  await requireApp("initiatives");
+  const session = await requireApp("initiatives");
+  // Publishing and restoring are admin-only (design §9); the actions check again.
+  const isAdmin = session.user.role === "admin";
   const plan = await draftPlan();
   if (!plan) notFound();
   const { draft, versions, history } = await loadPlanVersions(plan);
@@ -39,6 +41,19 @@ export default async function PlanVersionsPage() {
       />
       <DraftTabs />
 
+      {isAdmin && draft && (
+        <section aria-label="Publish" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+          <p className="text-sm text-ink">
+            {draft.openChanges === 0 ? "Nothing to publish: the draft matches its version." : `${draft.openChanges} unpublished change${draft.openChanges === 1 ? "" : "s"}.`}
+          </p>
+          {draft.openChanges > 0 && (
+            <Link href="/plan/draft/publish" className="rounded-lg bg-navy px-3 py-1.5 text-xs font-medium text-white hover:bg-navy-deep">
+              Review and publish
+            </Link>
+          )}
+        </section>
+      )}
+
       <section aria-label="Published versions" className="flex flex-col gap-3">
         <h2 className="text-sm font-semibold text-ink">Published versions</h2>
         {versions.length === 0 ? (
@@ -55,9 +70,16 @@ export default async function PlanVersionsPage() {
                     </Badge>
                     {draft?.baseNumber === v.number && <Badge variant="ok" className="rounded px-1.5 text-micro font-semibold">Draft builds on this</Badge>}
                   </div>
-                  <Link href={`/plan/draft/versions/${v.number}`} className="text-xs font-medium text-navy hover:underline">
-                    View
-                  </Link>
+                  <span className="flex gap-3">
+                    <Link href={`/plan/draft/versions/${v.number}`} className="text-xs font-medium text-navy hover:underline">
+                      View
+                    </Link>
+                    {isAdmin && draft && (
+                      <Link href={`/plan/draft/versions/${v.number}/restore`} className="text-xs font-medium text-navy hover:underline">
+                        Restore
+                      </Link>
+                    )}
+                  </span>
                 </div>
                 <p className="mt-1 text-note text-ink-faint">
                   {day(v.publishedAt)}

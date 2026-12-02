@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
 // The plan draft's Versions tab (design §11; PR P3), read-only: the plan's
 // published versions, each viewable as its snapshot, and the charter imports
 // from before the draft, listed as history that can't be restored (their runs
-// recorded no snapshot). Compare and Restore come with publishing (P4).
+// aren't published versions). Restore and publishing are in plan-publish-db.ts (P4).
 // ---------------------------------------------------------------------------
 
 export type VersionRow = {
@@ -67,12 +67,16 @@ export async function loadPlanVersions(plan: { id: string; code: string; title: 
   ]);
   // A publish writes through the importer, so its own run is a version, not history; review briefs aren't charter imports.
   const published = versions.map((v) => v.importRunId).filter((id): id is string => id !== null);
-  const runs = await prisma.importRun.findMany({
-    where: { planVersionId: plan.id, status: "CONFIRMED", id: { notIn: published } },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-    select: { id: true, sourceFileName: true, sourceRevision: true, createdAt: true, createdBy: true, summary: true },
-  });
+  const briefs = (await prisma.importRun.findMany({ where: { planVersionId: plan.id, summary: { path: ["kind"], equals: "review-brief" } }, take: 1000, select: { id: true } })).map((r) => r.id);
+  // Summaries aren't loaded (a charter import's holds its full snapshot): only the columns the page shows.
+  const runs = (
+    await prisma.importRun.findMany({
+      where: { planVersionId: plan.id, status: "CONFIRMED", id: { notIn: [...published, ...briefs] } },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, sourceFileName: true, sourceRevision: true, createdAt: true, createdBy: true },
+    })
+  ).map((r) => ({ ...r, summary: null }));
   return {
     plan,
     draft: draft ? { id: draft.id, baseNumber: draft.baseRelease?.number ?? null, openChanges: draft._count.changes } : null,
