@@ -1,5 +1,5 @@
 import { CHARTER_RULES, isPlainText } from "./charter-export";
-import { DROPPED_AS_MARKUP, type DeckContent } from "./deck-charters";
+import { DROPPED_AS_MARKUP, NO_NAME, type DeckContent } from "./deck-charters";
 import type { Slide } from "./pptx";
 
 // ---------------------------------------------------------------------------
@@ -53,14 +53,13 @@ export const SLIDES_PER_CALL = 10;
 export const SLIDE_TEXT_MAX = 12_000;
 /** A quote shorter than this can't support anything. */
 export const QUOTE_MIN = 3;
-/** Longest quote kept as evidence. */
-export const QUOTE_MAX = 1000;
+/** Longest quote: a line or two from one text box, not half a slide. */
+export const QUOTE_MAX = 300;
 
 export type Gap = { slide: number; field: AiFillField; charter: string | null };
 export type Fill = { slide: number; field: AiFillField; value: string; quote: string };
 export type Dropped = { fill: unknown; reason: string };
 
-const NO_NAME = "Charter slide without an initiative name; skipped.";
 
 /** The field's length limit in the charter export. */
 export const fieldMax = (field: AiFillField) => CHARTER_RULES.initiative[field].max;
@@ -85,23 +84,31 @@ export function findGaps(deck: DeckContent): Gap[] {
 }
 
 /**
- * The slide's text in reading order (top to bottom, then left to right), tables
- * as " | " rows, cut at SLIDE_TEXT_MAX. A paragraph or cell that fails the
- * plain-text rule is left out, as the parser drops it, so the model never sees
- * it and no quote can carry it into another field.
+ * The slide's text boxes in reading order (top to bottom, then left to right),
+ * tables as " | " rows, cut so their total stays within SLIDE_TEXT_MAX. A text
+ * box (or table row) that fails the plain-text rule is left out whole, as the
+ * parser drops it, so the model never sees it and no quote can carry it into
+ * another field. A quote must come from one box.
  */
-export function slideText(slide: Slide): string {
-  const plain = (t: string) => (isPlainText(t) ? t : "");
+export function slideBlocks(slide: Slide): string[] {
   const blocks = [
-    ...slide.shapes.map((s) => ({ x: s.x, y: s.y, text: s.paragraphs.filter(isPlainText).join("\n") })),
-    ...slide.tables.map((t) => ({ x: t.x, y: t.y, text: t.rows.map((r) => r.map(plain).join(" | ")).join("\n") })),
+    ...slide.shapes.map((s) => ({ x: s.x, y: s.y, text: s.paragraphs.join("\n") })).filter((b) => isPlainText(b.text)),
+    ...slide.tables.map((t) => ({ x: t.x, y: t.y, text: t.rows.map((r) => r.join(" | ")).filter(isPlainText).join("\n") })),
   ].sort((a, b) => a.y - b.y || a.x - b.x);
-  return blocks
-    .map((b) => b.text.trim())
-    .filter(Boolean)
-    .join("\n")
-    .slice(0, SLIDE_TEXT_MAX);
+  const out: string[] = [];
+  let room = SLIDE_TEXT_MAX;
+  for (const b of blocks) {
+    const text = b.text.trim().slice(0, room);
+    if (!text) continue;
+    out.push(text);
+    room -= text.length + 2;
+    if (room <= 0) break;
+  }
+  return out;
 }
+
+/** The slide's text as the model sees it: its boxes, a blank line between them. */
+export const slideText = (slide: Slide) => slideBlocks(slide).join("\n\n");
 
 /** Groups gaps into calls of at most SLIDES_PER_CALL slides each. */
 export function batchGaps(gaps: readonly Gap[], perCall = SLIDES_PER_CALL): Gap[][] {
@@ -182,10 +189,12 @@ export function normalise(s: string): string {
     .trim();
 }
 
-// A minus counts as a sign only at the start of a number ("-5", "(-5)"), not in a range ("5-10").
-const numbersIn = (s: string) => (normalise(s).match(/(?<![\p{L}\p{N}.])-?\d+(?:[.,]\d+)*/gu) ?? []).map((n) => n.replace(/,/g, ""));
-// Words, and the symbols that change what a number means (5% is not 5).
-const wordsIn = (s: string) => normalise(s).match(/[\p{L}\p{N}][\p{L}\p{N}'&-]*|[%$£€]/gu) ?? [];
+// A number with its sign and leading point ("-5", ".15"); a range's dash ("5-10") is not a sign.
+const numbersIn = (s: string) => (normalise(s).match(/(?<![\p{L}\p{N}])-?\.?\d+(?:[.,]\d+)*/gu) ?? []).map((n) => n.replace(/,/g, ""));
+// Words, and any symbol other than ordinary punctuation (5% is not 5; (5), <5 and ‰ mean something too).
+const wordsIn = (s: string) => normalise(s).match(/[\p{L}\p{N}][\p{L}\p{N}'&-]*|[^\p{L}\p{N}\s.,;:'"!?]/gu) ?? [];
+// Invisible characters (zero-width, bidi controls) can make a value read differently from what it is.
+const INVISIBLE = /[\p{Cf}\u2028\u2029]/u;
 const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
 /** Does the text at `i` continue a word? A letter or digit, or an apostrophe or hyphen joining two (Jo-Ann, O'Brien). */
 const continues = (t: string, i: number, step: 1 | -1) => isWordChar(t[i]) || ((t[i] === "'" || t[i] === "-") && isWordChar(t[i + step]));
@@ -196,30 +205,45 @@ export function quotedOn(text: string, quote: string): boolean {
   const q = normalise(quote);
   if (!q) return false;
   for (let at = t.indexOf(q); at >= 0; at = t.indexOf(q, at + 1)) {
-    const openLeft = !isWordChar(q[0]) || !continues(t, at - 1, -1);
-    const openRight = !isWordChar(q[q.length - 1]) || !continues(t, at + q.length, 1);
+    // A quote starting or ending with an apostrophe or hyphen mustn't cut a word either ('Brien from O'Brien).
+    const openLeft = isWordChar(q[0]) ? !continues(t, at - 1, -1) : !(/['-]/.test(q[0]) && isWordChar(t[at - 1]));
+    const openRight = isWordChar(q[q.length - 1]) ? !continues(t, at + q.length, 1) : !(/['-]/.test(q[q.length - 1]) && isWordChar(t[at + q.length]));
     if (openLeft && openRight) return true;
   }
   return false;
 }
 
-/** Why a fill is refused, or null when it may become a proposal. */
-export function refuseFill(fill: Fill, wanted: ReadonlySet<string>, texts: ReadonlyMap<number, string>): string | null {
+/** Are `words` found in `within`, in this order (others may come between)? */
+function inOrder(words: readonly string[], within: readonly string[]): boolean {
+  let i = 0;
+  for (const w of within) if (i < words.length && w === words[i]) i++;
+  return i === words.length;
+}
+
+/**
+ * Why a fill is refused, or null when it may become a proposal. Meaning the
+ * quote doesn't carry (a negation dropped from "not 5 widgets", say) is left to
+ * the person who accepts the proposal, who sees the quote beside it.
+ */
+export function refuseFill(fill: Fill, wanted: ReadonlySet<string>, texts: ReadonlyMap<number, readonly string[]>): string | null {
   if (!wanted.has(`${fill.slide}:${fill.field}`)) return "Not a gap that was asked for on that slide.";
   const value = fill.value.trim();
   const quote = fill.quote.trim();
   if (!value) return "Empty value.";
-  if (!isPlainText(value) || !isPlainText(quote)) return "Not plain text.";
+  if (!isPlainText(value) || !isPlainText(quote) || INVISIBLE.test(value) || INVISIBLE.test(quote)) return "Not plain text.";
   if (value.length > fieldMax(fill.field)) return `Longer than ${fieldMax(fill.field)} characters.`;
   if (quote.length < QUOTE_MIN || quote.length > QUOTE_MAX) return "No usable quote.";
-  const text = texts.get(fill.slide);
-  if (!text || !quotedOn(text, quote)) return "The quote is not on that slide word for word.";
+  if (!(texts.get(fill.slide) ?? []).some((box) => quotedOn(box, quote))) return "The quote is not on that slide word for word, in one text box.";
   const quoted = new Set(numbersIn(quote));
   if (numbersIn(value).some((n) => !quoted.has(n))) return "A number in the value is not in the quote.";
-  // Every word, number and symbol of the value comes from the quote: trimming
-  // and reordering pass, an added word ("million", "minus", "never", "FY28") fails.
-  const inQuote = new Set(wordsIn(quote).map((w) => w.toLowerCase()));
-  if (wordsIn(value).some((w) => !inQuote.has(w.toLowerCase()))) return "The value has words the quote doesn't.";
+  // Every word, number and symbol of the value comes from the quote, in the
+  // quote's order: trimming passes; an added word ("million", "minus", "FY28")
+  // or a recombination ("costs up 5%" from "revenue up 5%, costs down") fails.
+  const quoteWords = wordsIn(quote).map((w) => w.toLowerCase());
+  const valueWords = wordsIn(value).map((w) => w.toLowerCase());
+  const inQuote = new Set(quoteWords);
+  if (valueWords.some((w) => !inQuote.has(w))) return "The value has words the quote doesn't.";
+  if (!inOrder(valueWords, quoteWords)) return "The value puts the quote's words in a different order.";
   if (PEOPLE.has(fill.field) || fill.field === "name") {
     // A name whole, in order and with the slide's capitals, not stitched from two people.
     if (!quotedOn(quote, value)) return "The name is not in the quote as the slide writes it.";
@@ -230,7 +254,7 @@ export function refuseFill(fill: Fill, wanted: ReadonlySet<string>, texts: Reado
 /** Keeps the fills that pass refuseFill, one per gap (the first wins); the rest come back with reasons. */
 export function checkFills(fills: readonly Fill[], gaps: readonly Gap[], slides: ReadonlyMap<number, Slide>): { kept: Fill[]; dropped: Dropped[] } {
   const wanted = new Set(gaps.map((g) => `${g.slide}:${g.field}`));
-  const texts = new Map([...new Set(gaps.map((g) => g.slide))].flatMap((n) => (slides.has(n) ? [[n, slideText(slides.get(n)!)] as const] : [])));
+  const texts = new Map([...new Set(gaps.map((g) => g.slide))].flatMap((n) => (slides.has(n) ? [[n, slideBlocks(slides.get(n)!)] as const] : [])));
   const kept: Fill[] = [];
   const dropped: Dropped[] = [];
   const done = new Set<string>();

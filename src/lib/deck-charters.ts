@@ -237,6 +237,9 @@ function readPillars(slide: Slide): DeckPillar[] {
 }
 
 /** The end of the problem reported for a value dropped as markup; it follows the value's path ("siLead", "risks[0].owner"). */
+/** The problem reported for a charter slide skipped for having no initiative name. */
+export const NO_NAME = "Charter slide without an initiative name; skipped.";
+
 export const DROPPED_AS_MARKUP = "looks like markup or has control characters; it was left out.";
 
 /** Strings that fail the plain-text rule are dropped (and reported), never stored. */
@@ -261,7 +264,7 @@ export function readDeck(slides: readonly Slide[]): DeckContent {
     const texts = slide.shapes.map(textOf);
     if (texts.some((t) => LABELS.name.test(t))) {
       const charter = scrub(readCharter(slide, section), slide.number, problems);
-      if (!charter.name) problems.push({ slide: slide.number, message: "Charter slide without an initiative name; skipped." });
+      if (!charter.name) problems.push({ slide: slide.number, message: NO_NAME });
       else charters.push(charter);
       continue;
     }

@@ -14,6 +14,7 @@ import {
   normalise,
   parseFillResponse,
   quotedOn,
+  slideBlocks,
   slideText,
   type Fill,
   type Gap,
@@ -80,7 +81,7 @@ describe("findGaps", () => {
 describe("slideText and the prompt", () => {
   it("reads top to bottom, then left to right, with tables as rows", () => {
     const s: Slide = { number: 1, shapes: [sh("b", 10, 200, "Second"), sh("a", 900, 100, "First right"), sh("c", 5, 100, "First left")], tables: [{ x: 0, y: 300, rows: [["A", "B"], ["1", "2"]] }] };
-    expect(slideText(s)).toBe("First left\nFirst right\nSecond\nA | B\n1 | 2");
+    expect(slideText(s)).toBe("First left\n\nFirst right\n\nSecond\n\nA | B\n1 | 2");
   });
 
   it("cuts a slide's text at the limit", () => {
@@ -239,6 +240,61 @@ describe("checkFills: the grounding check", () => {
     const g = [...findGaps(deck), { slide: 15, field: "eltSponsor" as const, charter: "Widget push" }];
     const r = checkFills([{ slide: 15, field: "eltSponsor", value: "Jo Smith", quote: "b>Jo Smith" }], g, slides(s6));
     expect(r.kept).toEqual([]);
+  });
+
+  describe("bypasses found in review round 2", () => {
+    const s7 = charter(17, [
+      sh("A", 0, 5000000, "Target 15%"),
+      sh("B", 0, 5100000, "We ship 5 widgets with 0 defects"),
+      sh("C", 0, 5200000, "Baseline drift 5 points"),
+      sh("D", 0, 5300000, "Revenue up 5%, costs down 10%"),
+      sh("E", 0, 5400000, "Pat"),
+      sh("F", 0, 5500000, "O'Brien leads; Jo-Ann Lee helps"),
+    ]);
+    const g = [...findGaps(readDeck([s7])), { slide: 17, field: "eltSponsor" as const, charter: "Widget push" }];
+    const kept = (field: Fill["field"], value: string, quote: string) => checkFills([{ slide: 17, field, value, quote }], g, slides(s7)).kept;
+
+    it("refuses a changed size or sign of a number", () => {
+      expect(kept("baseline", ".15%", "Target 15%")).toEqual([]);
+      expect(kept("baseline", "-.15%", "Target 15%")).toEqual([]);
+      expect(kept("baseline", "5\u200b0", "We ship 5 widgets with 0 defects")).toEqual([]);
+      for (const v of ["- 5 points", "(5) points", "<5 points", "5 ‰ points"]) expect(kept("baseline", v, "Baseline drift 5 points"), v).toEqual([]);
+      expect(kept("baseline", "15%", "Target 15%")).toHaveLength(1);
+    });
+
+    it("refuses words recombined out of the quote's order, or a quote across text boxes", () => {
+      expect(kept("baseline", "costs up 5%", "Revenue up 5%, costs down 10%")).toEqual([]);
+      expect(kept("baseline", "up 5%", "Revenue up 5%, costs down 10%")).toHaveLength(1);
+      // "Pat" and "O'Brien leads" are in two boxes; joined, they would read as one name.
+      expect(normalise(slideText(s7))).toContain("Pat O'Brien leads");
+      expect(kept("eltSponsor", "Pat O'Brien", "Pat O'Brien leads")).toEqual([]);
+      expect(slideBlocks(s7)).toContain("Pat");
+    });
+
+    it("refuses a name cut out of a word by a quote starting with ' or -", () => {
+      expect(kept("eltSponsor", "Brien", "'Brien leads")).toEqual([]);
+      expect(kept("eltSponsor", "Ann Lee", "-Ann Lee helps")).toEqual([]);
+      expect(kept("eltSponsor", "Jo-Ann Lee", "Jo-Ann Lee helps")).toHaveLength(1);
+    });
+
+    it("leaves out a whole text box whose markup spans paragraphs", () => {
+      const split = charter(18, [], { baseline: "5" });
+      split.shapes = split.shapes.map((x) => (x.name === "IdLabel3" ? sh("IdLabel3", 6000, 900, "SI lead:", "<b>", "Jo Smith", "</b>") : x));
+      const tag = charter(19, [], { baseline: "5" });
+      tag.shapes = tag.shapes.map((x) => (x.name === "IdLabel3" ? sh("IdLabel3", 6000, 900, "SI lead:  <a href=x", "onclick=y>Jo Smith") : x));
+      for (const sl of [split, tag]) {
+        const deck = readDeck([sl]);
+        expect(deck.problems.some((p) => p.message.startsWith("siLead "))).toBe(true);
+        expect(slideText(sl)).not.toContain("Jo Smith");
+        const gg = [...findGaps(deck), { slide: sl.number, field: "eltSponsor" as const, charter: "Widget push" }];
+        for (const quote of ["Jo Smith", "onclick=y>Jo Smith"]) expect(checkFills([{ slide: sl.number, field: "eltSponsor", value: "Jo Smith", quote }], gg, slides(sl)).kept).toEqual([]);
+      }
+    });
+
+    it("leaves out a table row with markup", () => {
+      const t: Slide = { number: 20, shapes: [], tables: [{ x: 0, y: 0, rows: [["Owner", "<b>Jo"], ["Lead", "Pat"]] }] };
+      expect(slideText(t)).toBe("Lead | Pat");
+    });
   });
 
   it("needs names written as the slide writes them", () => {
