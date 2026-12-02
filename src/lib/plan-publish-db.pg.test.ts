@@ -175,6 +175,40 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     expect(await db.planChange.count({ where: { draftId } })).toBe(before);
   });
 
+  it("refuses a publish by an admin demoted while it waits for the draft's lock, when the writer it waited for rolls back", async () => {
+    const late = { id: `${code}-late2`, name: "Pat Late", role: "admin" };
+    await db.user.create({ data: { ...late, appAccess: ["initiatives"], email: `${late.id}@example.test` } });
+    const p = await pub.previewPublish(late, draftId);
+    if (!p.ok) throw new Error(p.error);
+    expect(p.preview.errors).toEqual([]);
+    const releases = await db.planRelease.count({ where: { planVersionId: planId } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: () => void;
+    const holding = new Promise<void>((r) => (held = r));
+    // A refused draft write: it takes the lock, then rolls back, so nothing it did fails the publish that waited.
+    const writer = db
+      .$transaction(
+        async (tx) => {
+          await tx.planDraft.update({ where: { id: draftId }, data: { revision: { increment: 1 } } });
+          held();
+          await gate;
+          throw new Error("refused");
+        },
+        { timeout: 30_000 },
+      )
+      .catch(() => undefined);
+    await holding;
+    const publishing = pub.publishDraft(late, draftId, { hash: p.preview.hash, choices: {} });
+    await new Promise((r) => setTimeout(r, 300));
+    await db.user.update({ where: { id: late.id }, data: { role: "editor" } });
+    release();
+    await writer;
+    expect(await publishing).toEqual({ ok: false, status: 403, error: "Only admins can publish or restore the plan." });
+    expect(await db.planRelease.count({ where: { planVersionId: planId } })).toBe(releases);
+    expect((await preview()).hash).toBe(p.preview.hash);
+  });
+
   it("lets a writer and a publish race: both succeed, and the write lands in the version or stays open", async () => {
     const p = await preview();
     const [published, written] = await Promise.all([pub.publishDraft(admin, draftId, { hash: p.hash, choices: {} }), add("name", "Si 1", "Renamed 1")]);
@@ -413,5 +447,11 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     const audit = await db.auditLog.findFirstOrThrow({ where: { entity: "PlanRelease", entityId: done.ok ? done.releaseId : "" } });
     expect(audit.after).toMatchObject({ aiInferredChecked: [expect.any(String)] });
     expect((await preview()).aiInferred).toEqual([]);
+    // The change undone before this publish is history now: it leaves the draft with the version, and can't be redone onto the new base.
+    const after = await db.planDraft.findUniqueOrThrow({ where: { id: draftId }, select: { nextSeq: true, baseRelease: { select: { throughSeq: true } } } });
+    expect(after.baseRelease?.throughSeq).toBe(after.nextSeq - 1);
+    expect(await db.planChange.count({ where: { draftId, releaseId: null, undoneAt: { not: null } } })).toBeGreaterThan(0);
+    expect((await db.$transaction((tx) => drafts.loadDraft(tx as never, draftId)))!.changes).toEqual([]);
+    expect(await drafts.redoDraftChange(admin, draftId, id)).toMatchObject({ ok: false, status: 404 });
   });
 });

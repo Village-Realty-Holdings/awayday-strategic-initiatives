@@ -4,7 +4,7 @@ import { planCharterImport, readyToApply, readSnapshot, type Flag, type ImportPl
 import { baselineCounts, loadPlanRows } from "@/lib/plan-baseline";
 import { openChanges, restoreChanges, slotOf, snapshotFromRows, snapshotHash, stableJson, type ChangeInput } from "@/lib/plan-draft";
 import { loadDraftAccess } from "@/lib/plan-draft-access";
-import { addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, planDraftEnabled, run, type LoadedDraft, type Tx } from "@/lib/plan-draft-db";
+import { addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, PLAN_DRAFT_SETTING_KEY, planDraftEnabled, run, type LoadedDraft, type Tx } from "@/lib/plan-draft-db";
 import { classifyFlags, draftToExport, exportHash, PUBLISH_SOURCE, previewHash, previewLines, publishWarnings, reconcileLive, type LiveDrift, type PreviewLine, type Reconciled } from "@/lib/plan-publish";
 import { prisma } from "@/lib/prisma";
 import type { Actor } from "@/lib/review-edits";
@@ -189,7 +189,12 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
   const note = typeof input.note === "string" ? input.note.trim().slice(0, 2000) || null : null;
   return run(async (tx) => {
     await guardAdmin(tx, actor);
-    await lock(tx, draftId);
+    const { nextSeq } = await lock(tx, draftId);
+    // The lock may have waited, and a serializable transaction keeps reading from before the wait: when the writer it
+    // waited for rolled back, nothing fails, and the admin's row and the setting read below would be the old ones.
+    // Locking both rows fails this transaction if either changed meanwhile, and run() tries again on what is there now.
+    await tx.$executeRaw`SELECT 1 FROM "user" WHERE "id" = ${actor.id} FOR SHARE`;
+    await tx.$executeRaw`SELECT 1 FROM "Setting" WHERE "key" = ${PLAN_DRAFT_SETTING_KEY} FOR SHARE`;
     const p = await prepare(tx, actor, draftId, input.choices);
     if (p.hash !== input.hash) throw new DraftRefused("The draft or the live plan changed since the preview; review it again.", 409);
     if (p.errors.length) throw new DraftRefused(`Can't publish: ${p.errors.slice(0, 5).join(" ")}`, 409);
@@ -226,7 +231,8 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
         kind: restored ? "RESTORE" : "PUBLISH",
         snapshot: live as unknown as Prisma.InputJsonValue,
         snapshotHash: snapshotHash(live),
-        throughSeq: open.at(-1)?.seq ?? null,
+        // Every change made so far is settled by this version: published, or undone before it (history from here on, see loadDraft).
+        throughSeq: nextSeq - 1,
         importRunId: written.run,
         restoredFromReleaseId: restored?.restoredFromReleaseId ?? null,
         note,

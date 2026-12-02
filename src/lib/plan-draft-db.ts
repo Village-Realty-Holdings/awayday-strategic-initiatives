@@ -18,7 +18,7 @@ import {
   type DraftChange,
   type Target,
 } from "@/lib/plan-draft";
-import { DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, planDraftEnabled, type Conflict, type Tx } from "@/lib/plan-draft-load";
+import { DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, planDraftEnabled, type Conflict, type Tx } from "@/lib/plan-draft-load";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -85,6 +85,12 @@ async function locked(tx: Tx, actor: Actor, draftId: string) {
 
 const newId = () => crypto.randomUUID();
 
+/** Refuses a write that would take the draft past the most active changes it can hold (loading it would then refuse everything, publish too). */
+function mustFit(changes: readonly DraftChange[], adding: number): void {
+  const open = openChanges(changes).length;
+  if (open + adding > MAX_OPEN_CHANGES) throw new DraftRefused(`The draft holds ${open} unpublished changes and can take ${MAX_OPEN_CHANGES} at most; publish, or undo some, before adding ${adding === 1 ? "another" : `${adding} more`}.`);
+}
+
 /** Nothing to write after all: `run` rolls the transaction back and answers ok with `value`. */
 export class NothingToDo<T extends object> extends Error {
   constructor(readonly value: T) {
@@ -140,6 +146,7 @@ export async function addChangesIn(tx: Tx, actor: Actor, draftId: string, input:
   if (!(CHANGE_SOURCES as readonly string[]).includes(opts.source)) throw new DraftRefused("Unknown change source.", 400);
   const loaded = await locked(tx, actor, draftId);
   mustChange(loaded.access, input);
+  mustFit(loaded.changes, input.length);
   const trial = structuredClone(loaded.state);
   const touched = new Set<string>();
   for (const [index, c] of input.entries()) {
@@ -254,6 +261,7 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
   // The same members, in the same order, as planRedo returns: each copy keeps its member's source.
   const members = original.batchId ? loaded.changes.filter((x) => x.batchId === original.batchId && x.undone && x.releaseId === null).sort((a, b) => a.seq - b.seq) : [original];
   mustChange(loaded.access, plan.changes);
+  mustFit(loaded.changes, plan.changes.length);
   // Redoing a restore is restoring, and redoing a deck's change accepts its proposal again: both are admins' (design §9).
   if (!loaded.access.admin && members.some((m) => m.source === "RESTORE")) throw new DraftRefused("Only admins can restore a version, and redo a restore.", 403);
   if (!loaded.access.admin && members.some((m) => m.source === "DECK")) throw new DraftRefused("Only admins can accept a deck's proposals, and redo one.", 403);
@@ -317,12 +325,15 @@ const SERIALIZABLE_ATTEMPTS = 8;
 const BUSY = "The draft is busy; try again.";
 
 /**
- * A write conflict or deadlock: Prisma's P2034, or one Postgres reports at
- * COMMIT, which the pg adapter raises with no code and kind
+ * A write conflict or deadlock: Prisma's P2034, one a raw statement reports
+ * (the driver's error under meta), or one Postgres reports at COMMIT, which the pg adapter raises with no code and kind
  * "TransactionWriteConflict" on its cause.
  */
 export function isWriteConflict(e: unknown): boolean {
   if ((e as { code?: string } | null)?.code === "P2034") return true;
+  // A raw statement (a row lock) carries the driver's error under meta: the same kind, one level down.
+  const adapter = (e as { meta?: { driverAdapterError?: { cause?: { kind?: unknown } } } } | null)?.meta?.driverAdapterError;
+  if (adapter?.cause?.kind === "TransactionWriteConflict") return true;
   for (let c: unknown = e, depth = 0; c && typeof c === "object" && depth < 4; c = (c as { cause?: unknown }).cause, depth++) {
     if ((c as { kind?: unknown }).kind === "TransactionWriteConflict") return true;
   }

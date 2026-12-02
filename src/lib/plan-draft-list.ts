@@ -3,7 +3,7 @@ import { TABLES, type ImportSnapshot, type Table } from "@/lib/charter-import-pl
 import { FIELD_LABEL } from "@/lib/deck-charters";
 import { mayChange, mayReadDocuments, mayUndo, type DraftAccess } from "@/lib/plan-draft-access";
 import { isTable, planStepBack, planUndo, openChanges, retiredByUndo, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
-import { loadDraft, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
+import { loadDraft, MAX_CHANGES_PER_CALL, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
 // ---------------------------------------------------------------------------
 // The plan draft's Changes list (design §11; PR P6): its filters, its rows and
@@ -44,11 +44,12 @@ export function filterQuery(f: Partial<Filters>): string {
 }
 
 /** Everything but the text search, as the database asks it. */
-export function changeWhere(draftId: string, planCode: string, state: ImportSnapshot, f: Omit<Filters, "page" | "q">): Prisma.PlanChangeWhereInput {
+export function changeWhere(draftId: string, planCode: string, state: ImportSnapshot, f: Omit<Filters, "page" | "q">, closedSeq = 0): Prisma.PlanChangeWhereInput {
   const and: Prisma.PlanChangeWhereInput[] = [];
-  if (f.state === "open") and.push({ releaseId: null });
+  // A change undone before the base version was published is history: under "All", not among the unpublished ones.
+  if (f.state === "open") and.push({ releaseId: null, OR: [{ undoneAt: null }, { seq: { gt: closedSeq } }] });
   if (f.state === "active") and.push({ releaseId: null, undoneAt: null });
-  if (f.state === "undone") and.push({ releaseId: null, undoneAt: { not: null } });
+  if (f.state === "undone") and.push({ releaseId: null, undoneAt: { not: null }, seq: { gt: closedSeq } });
   if (f.state === "published") and.push({ releaseId: { not: null } });
   if (f.source) and.push({ source: f.source });
   if (f.by) and.push({ createdBy: f.by });
@@ -229,7 +230,7 @@ export async function loadChangeList(db: Tx, draftId: string, planCode: string, 
   const loaded = await loadDraft(db, draftId);
   if (!loaded) return null;
   const names = namesAt(loaded);
-  const where = changeWhere(draftId, planCode, loaded.state, f);
+  const where = changeWhere(draftId, planCode, loaded.state, f, loaded.draft.closedSeq);
   const find = (skip: number, take: number) => db.planChange.findMany({ where, orderBy: { seq: "desc" }, skip, take, select: ROW_SELECT }) as Promise<Row[]>;
   let page: Row[];
   let total: number;
@@ -247,7 +248,7 @@ export async function loadChangeList(db: Tx, draftId: string, planCode: string, 
     page = await find((f.page - 1) * PAGE_SIZE, PAGE_SIZE);
   }
   const people = await makersNamed(db, { draftId }, 200);
-  const actions = rowActions(access, loaded, await makers(db, draftId));
+  const actions = rowActions(access, loaded, await makers(db, loaded));
   const bases = await resourceBases(db, access, page);
   const byId = new Map(loaded.changes.map((c) => [c.id, c]));
   const rows = page.map((row) => {
@@ -257,7 +258,13 @@ export async function loadChangeList(db: Tx, draftId: string, planCode: string, 
   return { loaded, rows, total, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)), cut, people, nextSeq: loaded.draft.nextSeq };
 }
 
-const makers = async (db: Tx, draftId: string) => new Map((await db.planChange.findMany({ where: { draftId, releaseId: null }, take: MAX_OPEN_CHANGES, select: { id: true, createdById: true } })).map((r) => [r.id, r.createdById] as const));
+/** Who made each change the draft loaded (ids in chunks: one query's parameter list has a limit). */
+const makers = async (db: Tx, loaded: LoadedDraft) => {
+  const by = new Map<string, string | null>();
+  const ids = loaded.changes.map((c) => c.id);
+  for (let i = 0; i < ids.length; i += 1000) for (const r of await db.planChange.findMany({ where: { id: { in: ids.slice(i, i + 1000) } }, select: { id: true, createdById: true } })) by.set(r.id, r.createdById);
+  return by;
+};
 
 /** Who made these changes, by name: at most `take` names, grouped by the database (Prisma's `distinct` reads every row first). */
 const makersNamed = async (db: Tx, where: Prisma.PlanChangeWhereInput, take: number) =>

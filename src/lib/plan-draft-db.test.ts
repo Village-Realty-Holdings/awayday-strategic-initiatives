@@ -7,7 +7,12 @@ const db = vi.hoisted(() => {
   const state = { settings: new Map<string, string>(), drafts: new Map<string, Row>(), releases: new Map<string, Row>(), changes: [] as Row[], audit: [] as Row[], deckItems: [] as Row[], users: [] as Row[], sis: [] as Row[], failNextWith: null as unknown, failTimes: 0 };
   const pick = (row: Row | undefined, select?: Record<string, boolean>) => (row && select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k] ?? null])) : (row ?? null));
   const matches = (row: Row, where: Record<string, unknown>) =>
-    Object.entries(where).every(([k, v]) => (v && typeof v === "object" && "in" in v ? (v.in as unknown[]).includes(row[k]) : (row[k] ?? null) === v));
+    Object.entries(where).every(([k, v]) => {
+      if (v && typeof v === "object" && "in" in v) return (v.in as unknown[]).includes(row[k]);
+      if (v && typeof v === "object" && "not" in v) return (row[k] ?? null) !== v.not;
+      if (v && typeof v === "object" && "gt" in v) return (row[k] as number) > (v.gt as number);
+      return (row[k] ?? null) === v;
+    });
   const tx = {
     setting: { findUnique: async ({ where }: { where: { key: string } }) => (state.settings.has(where.key) ? { key: where.key, value: state.settings.get(where.key)! } : null) },
     planDraft: {
@@ -74,7 +79,7 @@ const db = vi.hoisted(() => {
 });
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: db.$transaction } }));
 
-import { MAX_CHANGES_PER_CALL, PLAN_DRAFT_SETTING_KEY, addDraftChanges, loadDraft, redoDraftChange, stepBackDraft, undoDraftChanges, type NewChange, type Tx } from "./plan-draft-db";
+import { MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, addDraftChanges, loadDraft, redoDraftChange, stepBackDraft, undoDraftChanges, type NewChange, type Tx } from "./plan-draft-db";
 
 const admin = { id: "u-admin", name: "Ada Admin", role: "admin" };
 const editor = { id: "u-editor", name: "Eli Editor", role: "editor" };
@@ -324,6 +329,37 @@ describe("undo, step back and redo", () => {
     await undoDraftChanges(admin, "d1", [one.ok ? one.ids[0] : ""]);
     await addDraftChanges(admin, "d1", [name("TEST-SI-001", "A1", "C1")], { source: "MANUAL" });
     expect(await redoDraftChange(admin, "d1", one.ok ? one.ids[0] : "")).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("leaves a change undone before the base version as history: not read into the draft, not redoable", async () => {
+    const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" });
+    const old = r.ok ? r.ids[0] : "";
+    await undoDraftChanges(admin, "d1", [old]);
+    // A publish settles every change made so far (its throughSeq), undone ones too.
+    db.state.releases.get("r1")!.throughSeq = 1;
+    const later = await addDraftChanges(admin, "d1", [name("TEST-SI-002", "Alpha two", "A2")], { source: "MANUAL" });
+    await undoDraftChanges(admin, "d1", [later.ok ? later.ids[0] : ""]);
+    const loaded = await loadDraft(t, "d1");
+    expect(loaded!.changes.map((c) => c.id)).toEqual(later.ok ? later.ids : []);
+    expect(loaded!.draft.closedSeq).toBe(1);
+    expect(await redoDraftChange(admin, "d1", old)).toMatchObject({ ok: false, status: 404 });
+    expect(await redoDraftChange(admin, "d1", later.ok ? later.ids[0] : "")).toMatchObject({ ok: true });
+  });
+
+  it("never lets the draft pass the most changes it can hold: an add or a redo over it is refused, and undone ones don't count", async () => {
+    const flip = (i: number) => ({ id: `seed${i}`, draftId: "d1", seq: i + 1, batchId: null, entity: "INITIATIVE", targetKey: "TEST-SI-001", field: "name", before: i % 2 ? "B" : "Alpha one", after: i % 2 ? "Alpha one" : "B", source: "MANUAL", undoneAt: null, releaseId: null, aiInferred: false, createdById: "u-admin" });
+    db.state.changes = Array.from({ length: MAX_OPEN_CHANGES - 1 }, (_, i) => flip(i));
+    // Many undone ones on top: they take no room.
+    db.state.changes.push(...Array.from({ length: 50 }, (_, i) => ({ ...flip(0), id: `gone${i}`, seq: MAX_OPEN_CHANGES + i, targetKey: "TEST-SI-002", before: "Alpha two", after: "Z", undoneAt: new Date() })));
+    db.state.drafts.get("d1")!.nextSeq = MAX_OPEN_CHANGES + 50;
+    const full = await addDraftChanges(admin, "d1", [name("TEST-SI-002", "Alpha two", "A2"), { ...name("TEST-SI-002", "A2", "A3") }], { source: "MANUAL" });
+    expect(full).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/holds 4999 unpublished changes and can take 5000 at most/) });
+    const last = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "B", "C")], { source: "MANUAL" });
+    expect(last.ok).toBe(true);
+    expect(await redoDraftChange(admin, "d1", "gone0")).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/can take 5000 at most/) });
+    // Still loads, so undo and publish stay possible.
+    expect((await loadDraft(t, "d1"))!.changes.filter((c) => !c.undone)).toHaveLength(MAX_OPEN_CHANGES);
+    expect(await undoDraftChanges(admin, "d1", last.ok ? last.ids : [])).toMatchObject({ ok: true });
   });
 
   it("moves a deck item onto the redone copy of its change, along a chain of redos", async () => {
