@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import type { ComparisonCell, ExecCard, ReportTableRow } from "@/lib/review-report";
-import { TABLE_CELLS } from "@/lib/review-table-cells";
 import type { ReportSection } from "@/lib/review-report-data";
 import { deltaTone, resolveDirection, type StatusTone } from "@/lib/kpi-status";
 
@@ -47,10 +46,11 @@ function Cell({
   typed?: ComparisonCell["typed"];
 }) {
   if (typed && value !== null) {
+    // Shown as the reviewed report prints it, with no mark; who typed it is in
+    // the hover text and in Edit mode.
     return (
-      <span className={`tabular ${typed.tone ? REVIEWED_TONE_CLASS[typed.tone] : ""}`} title={`Entered by ${typed.by}${typed.loaded ? `; loaded ${typed.loaded}` : ""}`} data-tone={typed.tone?.toLowerCase()}>
+      <span className={`tabular ${typed.tone ? REVIEWED_TONE_CLASS[typed.tone] : ""}`} title={`Entered by ${typed.by}${typed.loaded ? `; loaded ${typed.loaded}` : ""}`} data-tone={typed.tone?.toLowerCase()} data-typed>
         {value}
-        <span aria-hidden className="text-ink-faint">†</span>
       </span>
     );
   }
@@ -72,30 +72,52 @@ function Cell({
   );
 }
 
-const HEAD_LABELS = ["Actual", "vs budget", "vs prior year"] as const;
-
 type Entry = { kind: "group"; id: string; label: string } | { kind: "row"; row: ReportTableRow };
 
+/** The month as the reviewed report heads its columns: "Oct". */
+export function monthAbbrev(monthName: string): string {
+  return monthName.slice(0, 3);
+}
+
 /**
- * The reviewed report's comparison table: one actual plus two deltas for the
- * month, then the same for year to date. The deltas are arithmetic between two
- * reported values, not separate observations, and say so in the footnote.
+ * The footnote under the P&L, as the reviewed report words it. The second
+ * sentence is said only when the month's Adj. EBITDA variance really is in
+ * dollars, so it can never describe a table that shows percentages.
+ */
+export function pnlFootnote(rows: readonly ReportTableRow[], monthName: string): string {
+  const ebitda = rows.find((row) => row.label === "Adj. EBITDA");
+  const inDollars = [ebitda?.monthVsBudget.display, ebitda?.monthVsPriorYear.display].some((text) => text?.includes("$"));
+  return [
+    "Variances are signed so that a minus is worse for profit.",
+    inDollars ? `${monthName} Adj. EBITDA variances are shown in dollars because the base is close to zero.` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * The reviewed report's two financial tables. The P&L ("pnl") shows each
+ * line's actual and its variances against budget and prior year; the KPI table
+ * ("kpi") shows the actual beside the budget and PY values themselves. Both
+ * show the month, then year to date.
  *
  * The first column is sticky (see `.report-table`), so a wide table scrolls
- * without losing the line being read, and every delta is coloured only when the
- * metric's direction is known.
+ * without losing the line being read, and every variance is coloured only when
+ * the metric's direction is known.
  */
 export function ComparisonTable({
   rows,
   monthName,
   groups,
   caption,
+  variant = "pnl",
 }: {
   rows?: ReportTableRow[];
   monthName: string;
   groups?: { id: string; label: string; rows: ReportTableRow[] }[];
   /** Screen-reader description of the table. */
   caption?: string;
+  variant?: "pnl" | "kpi";
 }) {
   const entries: Entry[] = groups
     ? groups.flatMap((group) => [
@@ -104,7 +126,13 @@ export function ComparisonTable({
       ])
     : (rows ?? []).map((row) => ({ kind: "row" as const, row }));
 
-  const hand = [...new Set(entries.flatMap((entry) => (entry.kind === "row" ? TABLE_CELLS.flatMap((cell) => entry.row[cell].typed?.by ?? []) : [])))].sort();
+  const month = monthAbbrev(monthName);
+  const heads =
+    variant === "kpi"
+      ? ["KPI", month, "Budget", "PY", "YTD", "Budget", "PY"]
+      : ["Line", month, "vs bud", "vs PY", "YTD", "vs bud", "vs PY"];
+  const shownRows = entries.flatMap((entry) => (entry.kind === "row" ? [entry.row] : []));
+  const borrowed = shownRows.some((row) => row.borrowedFrom);
 
   return (
     <div>
@@ -112,25 +140,13 @@ export function ComparisonTable({
         <table className="report-table w-full min-w-[44rem] border-collapse text-xs">
           {caption && <caption className="sr-only">{caption}</caption>}
           <thead>
-            <tr className="border-b border-border">
-              <th rowSpan={2} scope="col" className="px-3 py-1.5 text-left align-bottom font-semibold text-ink">
-                Line
-              </th>
-              <th colSpan={3} scope="colgroup" className="border-l border-border px-3 py-1.5 text-center font-semibold text-ink">
-                {monthName}
-              </th>
-              <th colSpan={3} scope="colgroup" className="border-l border-border px-3 py-1.5 text-center font-semibold text-ink">
-                Year to date
-              </th>
-            </tr>
             <tr className="border-b border-border text-ink-faint">
-              {HEAD_LABELS.map((label, index) => (
-                <th key={label} scope="col" className={`px-3 py-1.5 text-right font-medium ${index === 0 ? "border-l border-border" : ""}`}>
-                  {label}
-                </th>
-              ))}
-              {HEAD_LABELS.map((label, index) => (
-                <th key={`ytd-${label}`} scope="col" className={`px-3 py-1.5 text-right font-medium ${index === 0 ? "border-l border-border" : ""}`}>
+              {heads.map((label, index) => (
+                <th
+                  key={`${index}-${label}`}
+                  scope="col"
+                  className={`px-3 py-1.5 font-semibold uppercase tracking-eyebrow text-micro ${index === 0 ? "text-left" : "text-right"} ${index === 1 || index === 4 ? "border-l border-border" : ""}`}
+                >
                   {label}
                 </th>
               ))}
@@ -149,7 +165,17 @@ export function ComparisonTable({
                   <th scope="row" className="whitespace-normal px-3 py-1.5 text-left font-medium text-ink">
                     {entry.row.label}
                   </th>
-                  <td className="px-3 py-1.5 text-right">
+                  {variant === "kpi" ? (
+                    <>
+                      {(["monthActual", "monthBudget", "monthPriorYear", "ytdActual", "ytdBudget", "ytdPriorYear"] as const).map((key, index) => (
+                        <td key={key} className={`px-3 py-1.5 text-right ${index % 3 === 0 ? "border-l border-border" : ""}`}>
+                          <Cell value={entry.row[key].display} typed={entry.row[key].typed} />
+                        </td>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                  <td className="border-l border-border px-3 py-1.5 text-right">
                     <Cell value={entry.row.monthActual.display} typed={entry.row.monthActual.typed} />
                   </td>
                   <td className="px-3 py-1.5 text-right">
@@ -195,6 +221,8 @@ export function ComparisonTable({
                       higherIsBetter={entry.row.higherIsBetter}
                     />
                   </td>
+                    </>
+                  )}
                 </tr>
               ),
             )}
@@ -202,8 +230,9 @@ export function ComparisonTable({
         </table>
       </div>
       <p className="mt-2 text-note text-ink-faint">
-        “vs” columns are the difference between the reported actual and the reported comparison value; they are not separate observations. “—” means the
-        value is not loaded for this population. Green and red appear only where the metric&apos;s direction is known; otherwise the comparison stays neutral.{hand.length > 0 && ` † entered by hand on the review by ${hand.join(", ")}, as written; the loaded figures are unchanged.`}
+        {variant === "pnl"
+          ? `${pnlFootnote(shownRows, monthName)}${borrowed ? " The margin and support lines are the reviewed report's reported figures." : ""} “—” means the value is not loaded.`
+          : "Budget and PY are the reported comparison values, not differences. “—” means the value is not loaded."}
       </p>
     </div>
   );
@@ -292,7 +321,7 @@ export function ReportSectionTable({ section, monthName }: { section: ReportSect
   if (section.kind === "base-business") {
     return <ComparisonTable rows={section.rows} monthName={monthName} caption={`${section.scopeLabel} profit and loss`} />;
   }
-  return <ComparisonTable groups={section.groups} monthName={monthName} caption={`${section.scopeLabel} operating metrics`} />;
+  return <ComparisonTable groups={section.groups} monthName={monthName} caption={`${section.scopeLabel} operating metrics`} variant="kpi" />;
 }
 
 /** A labelled frame for each population, so scope is never implied. */
