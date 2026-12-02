@@ -124,6 +124,14 @@ describe("report component rendering", () => {
     expect(empty).toContain("does not state that series&#x27; accounting basis");
   });
 
+  it("marks points typed in on the review, with who typed them", () => {
+    const chart = buildTrendChart(TREND_CHART_SPECS[1], [], [], { manual: { awaydna: { "2026-10": { value: 3, by: "Erin" } } }, months: ["2026-10"] });
+    const html = renderToStaticMarkup(<TrendChartCard chart={chart} />);
+    expect(html).toContain("(entered by Erin)");
+    expect(html).toContain("includes points entered by hand");
+    expect(html).toContain("† entered by hand on the review by Erin");
+  });
+
   it("breaks the chart line where a month is missing instead of interpolating", () => {
     const chart = buildTrendChart(TREND_CHART_SPECS[1], [metric({ id: "ad", name: "TRevPAR AwayDNA PMS" })], [
       observation({ kpiId: "ad", value: "100", reportingPeriod: "2026-07", reportingScope: "USER_REVIEWED_REPORTED", entityScope: "REPORTED" }),

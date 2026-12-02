@@ -64,7 +64,7 @@ export function EditModeBar({ periodId, periodLabel, canPublish, extra }: { peri
             <span className="font-semibold text-ink">Edit mode.</span>{" "}
             {locked
               ? `${periodLabel} is published, so its so-whats, details and SI updates are locked. The plan and pillars can still be edited.`
-              : "Click an outlined section to edit it. Measures and financials come from the data loads and can't be edited here."}
+              : "Click an outlined section to edit it. Measures and financials come from the data loads and can't be edited here; chart points can."}
           </p>
           <div className="flex items-center gap-2">
             {extra}

@@ -1144,6 +1144,8 @@ export type TrendSeriesSpec = {
   scope: ReportScope | null;
   /** What the review needs when this series cannot be drawn. */
   missing: string;
+  /** How its values read when no definition is loaded to say so. */
+  kind: MetricKind;
 };
 
 export type TrendChartSpec = {
@@ -1153,7 +1155,10 @@ export type TrendChartSpec = {
   series: TrendSeriesSpec[];
 };
 
-export type TrendPoint = { period: string; value: number; restated: boolean };
+/** `edited`: typed in on the review, so it stands in for (or adds to) the loaded figure. */
+export type TrendPoint = { period: string; value: number; restated: boolean; edited?: { by: string } };
+/** What Edit Mode needs to change a series by hand. */
+export type TrendSeriesEdit = { key: string; label: string; loaded: Record<string, number>; manual: Record<string, number> };
 export type TrendSeries = {
   key: string;
   label: string;
@@ -1174,6 +1179,8 @@ export type TrendChart = {
   basisLabels: string[];
   /** What is missing, in the review's own terms, for any series it could not draw. */
   notes: string[];
+  /** The months and series that can be typed in on this review, newest month first. */
+  edit?: { months: string[]; series: TrendSeriesEdit[] };
 };
 
 export const TREND_CHART_SPECS: TrendChartSpec[] = [
@@ -1191,6 +1198,7 @@ export const TREND_CHART_SPECS: TrendChartSpec[] = [
         timeBasis: "LTM",
         scope: null,
         missing: "LTM actual · LTM Pro Forma Lender EBITDA, one observation per month.",
+        kind: "currency",
       },
       // The reviewed chart draws this line dashed and calls it "Base business Adj.
       // EBITDA". It does not state an accounting basis, and its October point
@@ -1206,6 +1214,7 @@ export const TREND_CHART_SPECS: TrendChartSpec[] = [
         scope: BASE_BUSINESS_SCOPE,
         missing:
           "Base Business Adjusted EBITDA on the rolling basis the review plots. The reviewed report does not state that series' accounting basis, and its October point differs from the October YTD headline, so the YTD identity is deliberately not used. Publish the chart series as its own definition with a declared time basis.",
+        kind: "currency",
       },
     ],
   },
@@ -1222,6 +1231,7 @@ export const TREND_CHART_SPECS: TrendChartSpec[] = [
         timeBasis: "MONTHLY",
         scope: null,
         missing: "Monthly actual · AwayDNA PMS TRevPAR, one observation per month, August 2025 – October 2026.",
+        kind: "currency",
       },
     ],
   },
@@ -1364,16 +1374,59 @@ export function buildTrendChart(
   spec: TrendChartSpec,
   metrics: readonly ReportMetric[],
   observations: readonly ReportObservation[],
-  options: { headlineIdentities?: ReadonlySet<string> } = {},
+  options: {
+    headlineIdentities?: ReadonlySet<string>;
+    /** Points typed in on the review: series key → month → point. A null value is no point. */
+    manual?: Record<string, Record<string, { value: number | null; by: string }>>;
+    /** The months that can be typed in; points outside them are not drawn. */
+    months?: readonly string[];
+  } = {},
 ): TrendChart {
-  const resolutions = spec.series.map((s) => ({ spec: s, result: seriesFor(s, metrics, observations, options.headlineIdentities) }));
+  const months = options.months ?? [];
+  const typed = (key: string) =>
+    Object.entries(options.manual?.[key] ?? {}).flatMap(([period, p]): TrendPoint[] =>
+      p.value !== null && months.includes(period) ? [{ period, value: p.value, restated: false, edited: { by: p.by } }] : [],
+    );
+  const loaded = spec.series.map((s) => ({ spec: s, result: seriesFor(s, metrics, observations, options.headlineIdentities) }));
+  const resolutions = loaded.map((r): { spec: TrendSeriesSpec; result: TrendResolution } => {
+    const points = typed(r.spec.key);
+    if (points.length === 0) return r;
+    // Only typed points: the line is drawn without claiming a basis or a
+    // population the spec doesn't state, and the note says where it comes from.
+    const base: TrendSeries = r.result.series ?? {
+      key: r.spec.key,
+      label: r.spec.label,
+      metricName: r.spec.label,
+      scopeLabel: r.spec.scope ? scopeLabel(r.spec.scope) : "Entered by hand",
+      kind: r.spec.kind,
+      style: r.spec.style ?? "solid",
+      points: [],
+    };
+    const replaced = new Set(points.map((p) => p.period));
+    const series = { ...base, points: [...base.points.filter((p) => !replaced.has(p.period)), ...points].sort((a, b) => comparePeriods(a.period, b.period)) };
+    return { spec: r.spec, result: { series, basisLabel: r.result.series ? r.result.basisLabel : (r.spec.timeBasis ?? "") } };
+  });
   const series = resolutions.map((r) => r.result.series).filter((s): s is TrendSeries => s !== null);
   const basisLabels = resolutions
-    .map((r) => r.result.series && "basisLabel" in r.result ? `${r.spec.label}: ${r.result.basisLabel}` : null)
+    .map((r) => r.result.series && "basisLabel" in r.result && r.result.basisLabel ? `${r.spec.label}: ${r.result.basisLabel}` : null)
     .filter((label): label is string => label !== null);
-  const notes = resolutions.map((r) => (r.result.series === null ? r.result.note : null)).filter((note): note is string => note !== null);
+  const notes = loaded
+    .map((r, i) => (r.result.series !== null ? null : resolutions[i].result.series === null ? r.result.note : `${r.spec.label}: entered by hand. No published series is loaded for it.`))
+    .filter((note): note is string => note !== null);
   const periods = contiguousPeriods([...new Set(series.flatMap((s) => s.points.map((p) => p.period)))].sort(comparePeriods));
-  return { id: spec.id, title: spec.title, description: spec.description, series, periods, basisLabels, notes };
+  const edit =
+    months.length > 0
+      ? {
+          months: [...months],
+          series: loaded.map((r) => ({
+            key: r.spec.key,
+            label: r.spec.label,
+            loaded: Object.fromEntries((r.result.series?.points ?? []).map((p) => [p.period, p.value])),
+            manual: Object.fromEntries(typed(r.spec.key).map((p) => [p.period, p.value])),
+          })),
+        }
+      : undefined;
+  return { id: spec.id, title: spec.title, description: spec.description, series, periods, basisLabels, notes, ...(edit ? { edit } : {}) };
 }
 
 // ---------------------------------------------------------------------------

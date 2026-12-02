@@ -7,7 +7,15 @@
   TRevPAR, Margin, Guest, Sources. The other sections stay on the page without a link.
 - The month's details (plan, prepared by, meeting, data as of) moved into the page header, under
   the lead. Long status wording wraps inside its strategy house column instead of overflowing.
-- No schema, data, auth or KPI change. Not deployed.
+- **Trend charts can be edited by hand** (Edit Mode, editors and admins): a month by series table
+  adds or changes points, blank takes a typed point off. Points are stored per review month in
+  `Setting` (`review.chartPoints.<month>`), audited, and carried into later months' reviews; they are
+  never a KpiObservation, so tables, scorecards, headlines and statuses don't read them, and the
+  loaded figure stays stored and shows again when the typed one is cleared. A published month, and a
+  month before a published one, is locked. Typed points are marked on the chart (†, with who).
+  They are not recorded as a Manual resource or in Ask. **For engineering review:** it changes
+  what a KPI chart shows.
+- No schema or auth change; KPI values and calculations are unchanged. Not deployed.
 
 ## Local, not pushed: full review of the project, two rounds (2026-12-02, branch `review/si-full`, from `stable/si-p7` `bd79ba5`)
 

@@ -13,6 +13,10 @@ import { recordSiUpdate } from "@/lib/si-updates";
 import { retiredUpdateError } from "@/lib/retirement";
 import { appNow } from "@/lib/clock";
 import { recordManualInput, type ManualParts } from "@/lib/review-manual-input";
+import { CHART_POINTS_PREFIX, chartPointsFor, chartPointsKey, parseChartPoints } from "@/lib/review-chart-points";
+import { parseNumber, TREND_CHART_SPECS } from "@/lib/review-report";
+import { chartMonths } from "@/lib/review-report-data";
+import { z } from "zod";
 
 // ---------------------------------------------------------------------------
 // Monthly review edits, shared by Edit Mode's server actions and the MCP
@@ -330,4 +334,87 @@ async function saveMeasureValue(actor: Actor, kpiId: string, id: string, value: 
     revalidateReview();
   }
   return { ok: true, changed: Boolean(result.observationId) };
+}
+
+// ---------------------------------------------------------------------------
+// Chart points
+// ---------------------------------------------------------------------------
+
+/** One changed point. `value` is what was typed (blank takes the typed point off); `was` the typed value the form showed. */
+const chartPointInput = z.array(z.object({ series: z.string(), period: z.string(), value: z.string().max(40), was: z.number().nullable() })).max(200);
+
+const CHART_CHANGED: { ok: false; error: string } = { ok: false, error: "Someone else changed this chart. Reload the page and try again." };
+
+/**
+ * Points of a trend chart, typed in by hand for this review month (and the
+ * months after it). They change the chart only: the loaded figures, and
+ * everything else that reads them, stay as they are.
+ */
+export async function setChartPoints(actor: Actor, input: { periodId: string; chartId: string; points: unknown }): Promise<EditResult> {
+  if (!canEdit(actor.role)) return FORBIDDEN;
+  const id = input.periodId;
+  if (!validPeriod(id)) return UNKNOWN_MONTH;
+  const review = await prisma.reviewPeriod.findUnique({ where: { id }, select: { status: true } });
+  if (review?.status === "PUBLISHED") return LOCKED;
+  const early = notStarted(actor, id, review !== null);
+  if (early) return early;
+  // A later month's review starts from these points, so a published one would change with them.
+  const published = await prisma.reviewPeriod.findFirst({ where: { id: { gt: id }, status: "PUBLISHED" }, select: { id: true } });
+  if (published) return { ok: false, error: "A later month is published and its charts use these points. Unpublish it to change them." };
+
+  const spec = TREND_CHART_SPECS.find((s) => s.id === input.chartId);
+  const parsed = chartPointInput.safeParse(input.points);
+  if (!spec || !parsed.success) return { ok: false, error: "That chart can't be edited." };
+  const months = chartMonths(id);
+  const changes: { series: string; period: string; value: number | null; was: number | null }[] = [];
+  for (const p of parsed.data) {
+    const series = spec.series.find((s) => s.key === p.series);
+    if (!series || !months.includes(p.period)) return { ok: false, error: "That chart can't be edited." };
+    const text = p.value.trim();
+    const value = text ? parseNumber(text) : null;
+    if (text && (value === null || Math.abs(value) > 1e12)) return { ok: false, error: `${series.label}, ${p.period}: "${text}" is not a number. Type it like $136.4M or 90.7.` };
+    changes.push({ series: p.series, period: p.period, value, was: p.was });
+  }
+  if (changes.length === 0) return { ok: true, message: "Nothing changed." };
+
+  const key = chartPointsKey(id);
+  const now = appNow().toISOString();
+  let saved: { ok: true; before: unknown; after: unknown; changed: boolean } | { ok: false; error: string };
+  try {
+    saved = await prisma.$transaction(
+      async (tx) => {
+        const rows = await tx.setting.findMany({ where: { key: { startsWith: CHART_POINTS_PREFIX } }, select: { key: true, value: true } });
+        const shown = chartPointsFor(id, rows)[spec.id] ?? {};
+        const earlier = chartPointsFor(id, rows.filter((r) => r.key !== key))[spec.id] ?? {};
+        const own = parseChartPoints(rows.find((r) => r.key === key)?.value);
+        const chart = (own[spec.id] ??= {});
+        const before: Record<string, number | null> = {};
+        const after: Record<string, number | null> = {};
+        for (const c of changes) {
+          const current = shown[c.series]?.[c.period]?.value ?? null;
+          if (current !== c.was) return CHART_CHANGED;
+          if (current === c.value) continue;
+          const points = (chart[c.series] ??= {});
+          // Blank with nothing typed in an earlier month needs no record: the loaded figure shows again.
+          if (c.value === null && (earlier[c.series]?.[c.period]?.value ?? null) === null) delete points[c.period];
+          else points[c.period] = { value: c.value, by: actor.name, at: now };
+          before[`${c.series} ${c.period}`] = current;
+          after[`${c.series} ${c.period}`] = c.value;
+        }
+        if (Object.keys(after).length === 0) return { ok: true, before, after, changed: false };
+        const value = JSON.stringify(own);
+        await tx.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+        return { ok: true, before, after, changed: true };
+      },
+      { isolationLevel: "Serializable" },
+    );
+  } catch (e) {
+    if ((e as { code?: string }).code === "P2034") return CHART_CHANGED;
+    throw e;
+  }
+  if (!saved.ok) return saved;
+  if (!saved.changed) return { ok: true, message: "Nothing changed." };
+  await audit(actor.id, "UPDATE", "Setting", key, { before: { chart: spec.id, points: saved.before }, after: { chart: spec.id, points: saved.after } });
+  revalidateReview();
+  return { ok: true };
 }

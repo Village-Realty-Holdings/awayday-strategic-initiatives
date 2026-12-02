@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { AsksByLeaderToggle } from "./asks-by-leader";
 import { DataTable } from "./data-table";
 import type { ReviewDraft } from "@/lib/plan-draft-edits";
 import { DraftNotice } from "@/components/draft-notice";
-import { AreaEditor, type AreaDraft, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor } from "./edit-dialogs";
+import { AreaEditor, type AreaDraft, ChartPointsEditor, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor } from "./edit-dialogs";
 import { Editable, EditModeBar, EditModeProvider, EditModeToggle, EditOnly } from "./edit-mode";
 import { ChatToggle, ReviewChatRoot } from "./review-chat";
 import { PeriodSwitcher } from "./period-switcher";
@@ -547,11 +547,24 @@ export function ReviewView({
   const drawnCharts = report.charts.filter((chart) => chart.series.some((series) => series.points.length > 0));
   const financeCharts: TrendChart[] = [];
   const areaCharts = new Map<string, TrendChart[]>();
-  for (const chart of drawnCharts) {
+  // An editor also gets the charts with no points yet, in Edit Mode, so the first point can be added.
+  for (const chart of canEdit ? report.charts : drawnCharts) {
     const code = chartAreaCode(chart.id, pillars);
     if (code) areaCharts.set(code, [...(areaCharts.get(code) ?? []), chart]);
     else financeCharts.push(chart);
   }
+  const chartCard = (chart: TrendChart): ReactNode => {
+    const card = <TrendChartCard chart={chart} />;
+    const editable =
+      canEdit && chart.edit ? (
+        <Editable label={`${chart.title} chart`} periodLocked wide editor={<ChartPointsEditor chart={chart} periodId={period.id} periodLabel={period.label} />}>
+          {card}
+        </Editable>
+      ) : (
+        card
+      );
+    return drawnCharts.includes(chart) ? <Fragment key={chart.id}>{editable}</Fragment> : <EditOnly key={chart.id}>{editable}</EditOnly>;
+  };
   const hasBrandChurn = report.brandChurn.rows.length > 0;
   const churnAreaCode = hasBrandChurn ? (pillars.find((a) => areaMatches(a, BRAND_CHURN_AREA))?.code ?? null) : null;
   const brandChurnCard = hasBrandChurn && (
@@ -568,9 +581,7 @@ export function ReviewView({
     if (charts.length === 0 && !churn) return null;
     return (
       <>
-        {charts.map((chart) => (
-          <TrendChartCard key={chart.id} chart={chart} />
-        ))}
+        {charts.map(chartCard)}
         {churn}
       </>
     );
@@ -845,10 +856,8 @@ export function ReviewView({
             No user-reviewed report tables are loaded for {period.label}.
           </p>
         )}
-        <div className={`mt-4 grid gap-4 ${financeCharts.length > 0 ? "xl:grid-cols-2" : ""}`}>
-          {financeCharts.map((chart) => (
-            <TrendChartCard key={chart.id} chart={chart} />
-          ))}
+        <div className={`mt-4 grid gap-4 ${financeCharts.some((chart) => drawnCharts.includes(chart)) ? "xl:grid-cols-2" : ""}`}>
+          {financeCharts.map(chartCard)}
           <div>
             <FinancialSoWhats items={period.financials} periodId={period.id} monthName={period.monthName} />
             <CitedSources keys={period.citations[FINANCIALS_SCOPE]} sources={period.reviewSources} />

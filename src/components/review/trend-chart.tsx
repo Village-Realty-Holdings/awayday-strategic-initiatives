@@ -88,7 +88,7 @@ function SeriesLine({
           stroke={color}
           strokeWidth={point.restated ? 2 : 1}
         >
-          <title>{`${series.label} · ${shortPeriod(point.period)} · ${formatValueForKind(series.kind, point.value)}${point.restated ? " (restated)" : ""}`}</title>
+          <title>{`${series.label} · ${shortPeriod(point.period)} · ${formatValueForKind(series.kind, point.value)}${point.restated ? " (restated)" : ""}${point.edited ? ` (entered by ${point.edited.by})` : ""}`}</title>
         </circle>
       ))}
     </g>
@@ -126,6 +126,7 @@ export function TrendChartCard({ chart, className }: { chart: TrendChart; classN
   const y = (value: number) => MARGIN.top + ((max - value) / (max - min)) * plotHeight;
   const tickValues = ticks(min, max);
   const kind = withPoints[0].kind;
+  const hand = [...new Set(withPoints.flatMap((series) => series.points.flatMap((point) => (point.edited ? [point.edited.by] : []))))].sort();
   const labelledEvery = periods.length > 12 ? 2 : 1;
 
   return (
@@ -145,6 +146,7 @@ export function TrendChartCard({ chart, className }: { chart: TrendChart; classN
             <span>{series.label}</span>
             <span className="text-ink-faint">· {series.scopeLabel}</span>
             {basisFor(chart, series) && <span className="text-ink-faint">· {basisFor(chart, series)} basis</span>}
+            {series.points.some((point) => point.edited) && <span className="text-warn">· includes points entered by hand</span>}
             {series.points.length < 2 && <span className="text-warn">· {series.points.length} month loaded</span>}
           </li>
         ))}
@@ -205,7 +207,7 @@ export function TrendChartCard({ chart, className }: { chart: TrendChart; classN
                     const point = series.points.find((candidate) => candidate.period === period);
                     return (
                       <td key={series.key} className="tabular px-2 py-1 text-right">
-                        {point ? `${formatValueForKind(series.kind, point.value)}${point.restated ? "*" : ""}` : "—"}
+                        {point ? `${formatValueForKind(series.kind, point.value)}${point.restated ? "*" : ""}${point.edited ? "†" : ""}` : "—"}
                       </td>
                     );
                   })}
@@ -216,7 +218,7 @@ export function TrendChartCard({ chart, className }: { chart: TrendChart; classN
         </div>
         <p className="mt-2 text-note text-ink-faint">
           * restated value (the observation has more than one revision). A line breaks where a month has no observation, so no value is interpolated
-          across a gap.
+          across a gap.{hand.length > 0 && ` † entered by hand on the review by ${hand.join(", ")}; the loaded figures are unchanged.`}
         </p>
       </details>
     </Card>

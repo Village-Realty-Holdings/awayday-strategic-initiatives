@@ -9,9 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { editMeasureValue, editPlanHeader, editReviewDetails, editSiUpdate, editSoWhats, editStrategicArea, type EditResult } from "@/app/(app)/review-edit-actions";
+import { editChartPoints, editMeasureValue, editPlanHeader, editReviewDetails, editSiUpdate, editSoWhats, editStrategicArea, type EditResult } from "@/app/(app)/review-edit-actions";
 import type { InitiativeStatus } from "@/generated/prisma/client";
 import { fmtLong, PILLAR_STATUSES, type MeasureOrigin, type PillarStatus, type ReviewMeasure, type ReviewSi, type SoWhat } from "@/lib/review-model";
+import type { TrendChart } from "@/lib/review-report";
 import { useCloseEditor, useEditMode } from "./edit-mode";
 import { type EditorSoWhat, SoWhatEditor } from "./so-what-editor";
 import { SiStatusPicker } from "./status";
@@ -391,6 +392,78 @@ export function SiUpdateEditor({ periodId, periodLabel, si }: { periodId: string
       <Field label="What next">
         <Textarea name="pathForward" rows={3} defaultValue={si.whatNext ?? ""} placeholder="What happens before the next review?" />
       </Field>
+    </EditForm>
+  );
+}
+
+/** A number as it can be typed back, e.g. 136400000 as "136.4M". */
+export function chartPointText(value: number | undefined): string {
+  if (value === undefined) return "";
+  const millions = value / 1_000_000;
+  return Math.abs(millions) >= 1 && Number(`${millions}`) * 1_000_000 === value ? `${millions}M` : String(value);
+}
+
+const chartMonth = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+
+/** A trend chart's points by month and series. Only the cells that were changed are sent. */
+export function ChartPointsEditor({ chart, periodId, periodLabel }: { chart: TrendChart; periodId: string; periodLabel: string }) {
+  if (!chart.edit) return null;
+  const { months, series } = chart.edit;
+  const cells = months.flatMap((period) =>
+    series.map((s) => ({ name: `${s.key} ${period}`, series: s.key, period, was: s.manual[period] ?? null, shown: chartPointText(s.manual[period] ?? s.loaded[period]) })),
+  );
+  return (
+    <EditForm
+      title={`Edit ${chart.title}`}
+      description={`Points on this chart only, from the ${periodLabel} review on. The loaded figures, and the tables and statuses that use them, don't change.`}
+      action={(fd) => {
+        const points = cells.flatMap(({ name, series, period, was, shown }) => {
+          const value = String(fd.get(name) ?? "").trim();
+          return value === shown ? [] : [{ series, period, value, was }];
+        });
+        const out = new FormData();
+        out.set("periodId", periodId);
+        out.set("chartId", chart.id);
+        out.set("points", JSON.stringify(points));
+        return editChartPoints(out);
+      }}
+      hidden={{}}
+    >
+      <p className="text-note text-ink-muted">
+        Type values like 136.4M or 90.7. Clear a value you typed to go back to the loaded one, or to no point. An older published month keeps its own chart.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-border text-note text-ink-faint">
+              <th scope="col" className="py-1 pr-3 text-left font-medium">Month</th>
+              {series.map((s) => (
+                <th key={s.key} scope="col" className="px-2 py-1 text-left font-medium">{s.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {months.map((period) => {
+              const month = chartMonth.format(new Date(`${period}-01T00:00:00Z`));
+              return (
+                <tr key={period}>
+                  <th scope="row" className="whitespace-nowrap py-1 pr-3 text-left font-medium text-ink">{month}</th>
+                  {series.map((s) => (
+                    <td key={s.key} className="px-2 py-1 align-top">
+                      <Input name={`${s.key} ${period}`} aria-label={`${s.label}, ${month}`} defaultValue={chartPointText(s.manual[period] ?? s.loaded[period])} maxLength={40} inputMode="text" autoComplete="off" />
+                      {s.manual[period] !== undefined && (
+                        <span className="text-note text-ink-faint">
+                          Entered by hand{s.loaded[period] !== undefined ? `; loaded ${chartPointText(s.loaded[period])}` : ""}
+                        </span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </EditForm>
   );
 }

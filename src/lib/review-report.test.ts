@@ -529,6 +529,7 @@ describe("historical series", () => {
         timeBasis: "LTM",
         scope: null,
         missing: "LTM lender series",
+        kind: "currency",
       },
     ],
   };

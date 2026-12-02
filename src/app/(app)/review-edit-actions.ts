@@ -10,6 +10,7 @@ import {
   addSiUpdate,
   revalidateReview,
   savePillarMeasure,
+  setChartPoints,
   setPillarMeasure,
   setSoWhats,
   updateReviewDetails,
@@ -127,6 +128,18 @@ export async function editSiUpdate(fd: FormData): Promise<EditResult> {
 export async function editMeasureValue(fd: FormData): Promise<EditResult> {
   const session = await requireAppEditor();
   return setPillarMeasure(session.user, measureInput(fd));
+}
+
+/** Points of a trend chart, typed in by hand (see setChartPoints). */
+export async function editChartPoints(fd: FormData): Promise<EditResult> {
+  const session = await requireAppEditor();
+  let points: unknown = null;
+  try {
+    points = JSON.parse(str(fd, "points") ?? "null");
+  } catch {
+    points = null;
+  }
+  return setChartPoints(session.user, { periodId: str(fd, "periodId") ?? "", chartId: str(fd, "chartId") ?? "", points });
 }
 
 function measureInput(fd: FormData): PillarMeasureInput {

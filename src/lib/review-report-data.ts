@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { PUBLICATION_APPROVED } from "@/lib/kpi";
 import { prisma } from "@/lib/prisma";
+import { CHART_POINTS_PREFIX, chartPointsFor } from "@/lib/review-chart-points";
 import {
   applyReviewedComparisons,
   buildBrandChurn,
@@ -66,6 +67,11 @@ export function monthsBefore(period: string, months: number): string {
   return date.toISOString().slice(0, 7);
 }
 
+/** The months a review's charts can be typed in for: the review month and those before it, newest first. */
+export function chartMonths(period: string): string[] {
+  return Array.from({ length: HISTORY_MONTHS }, (_, i) => monthsBefore(period, i));
+}
+
 export type ReportSection = {
   id: string;
   scopeLabel: string;
@@ -101,7 +107,7 @@ export type ReviewedReport = {
  * observations, and the chart families' history.
  */
 export const getReviewedReport = cache(async (period: string): Promise<ReviewedReport> => {
-  const [defs, history, pillarStatuses, activeMappings, reviewedComparisons] = await Promise.all([
+  const [defs, history, pillarStatuses, activeMappings, reviewedComparisons, chartPointRows] = await Promise.all([
     prisma.kpiDefinition.findMany({
       where: { metricKey: { startsWith: REVIEWED_METRIC_PREFIX } },
       orderBy: { name: "asc" },
@@ -177,6 +183,8 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
       orderBy: [{ cardKey: "asc" }, { order: "asc" }],
       select: { cardKey: true, order: true, text: true, tone: true, sourceDocumentName: true },
     }),
+    // Chart points typed in on this review or an earlier one; one row per review month.
+    prisma.setting.findMany({ where: { key: { startsWith: CHART_POINTS_PREFIX } }, select: { key: true, value: true } }),
   ]);
 
   const metrics: ReportMetric[] = defs.map((def) => ({
@@ -276,13 +284,16 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
     execCards.filter((card) => card.metricId).map((card) => `${card.metricId}\u0000${card.timeBasis ?? ""}`),
   );
 
+  const chartPoints = chartPointsFor(period, chartPointRows);
+  const months = chartMonths(period);
+
   return {
     period,
     execCards,
     sections,
     scorecards,
     charts: TREND_CHART_SPECS.map((spec) =>
-      buildTrendChart(spec, metrics, [...historyRows, ...periodRows], { headlineIdentities }),
+      buildTrendChart(spec, metrics, [...historyRows, ...periodRows], { headlineIdentities, manual: chartPoints[spec.id], months }),
     ),
     brandChurn: buildBrandChurn(metrics, periodRows, period),
     counts: {
