@@ -121,7 +121,8 @@ export async function loadDraft(db: Tx, draftId: string): Promise<LoadedDraft | 
  * draft changed"; a write that does add changes takes `lock` as well.
  */
 export async function hold(tx: Tx, draftId: string): Promise<void> {
-  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "PlanDraft" WHERE "id" = ${draftId} FOR UPDATE`;
+  // The lock an UPDATE of the row takes, no stronger: rows that only refer to the draft (a new assistant thread, a deck) don't wait for it.
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "PlanDraft" WHERE "id" = ${draftId} FOR NO KEY UPDATE`;
   if (rows.length === 0) throw new DraftRefused("Not found.", 404);
 }
 

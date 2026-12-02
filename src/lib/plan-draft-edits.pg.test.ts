@@ -264,7 +264,8 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       const edits = await import("./plan-draft-edits");
       expect(await edits.siDraftNotice(ids[si(1)], people.admin)).toBeNull();
       expect(await edits.reviewDraft()).toBeNull();
-      expect(await went(actions.undoAction(fd({ draftId, change: "x" })))).toContain("error=");
+      // The Changes page is gone with the setting, so the refusal is shown on the home page.
+      expect(await went(actions.undoAction(fd({ draftId, change: "x" })))).toBe("/");
       expect((await mcp(people.admin, "get_plan_draft")).error).toBeTruthy();
     });
   });

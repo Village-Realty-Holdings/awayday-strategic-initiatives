@@ -47,10 +47,16 @@ const LABELS: Record<string, string> = {
   timeline: "Timeline",
   new: "New",
   edit: "Edit",
+  plan: "Plan",
+  draft: "Plan draft",
+  changes: "Changes",
+  versions: "Versions",
+  publish: "Review and publish",
+  restore: "Restore",
 };
 
 // Paths that only group child routes and have no page of their own.
-const NO_PAGE = [/^\/admin\/people\/roster$/, /^\/admin\/initiatives\/[^/]+$/, /^\/review$/, /^\/risks\/[^/]+$/];
+const NO_PAGE = [/^\/admin\/people\/roster$/, /^\/admin\/initiatives\/[^/]+$/, /^\/review$/, /^\/risks\/[^/]+$/, /^\/plan$/];
 
 const TitleContext = createContext<{ titles: Record<string, string>; setTitle: (path: string, title: string | null) => void }>({
   titles: {},

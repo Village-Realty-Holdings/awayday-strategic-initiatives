@@ -109,6 +109,19 @@ describe("row actions", () => {
     expect(edits.map((c) => act(c).redo)).toEqual([false, false, true, true, true]);
   });
 
+  it("offers no redo the server would refuse: an AI-inferred value while AI is off, a retirement of an SI the draft has edited", () => {
+    const ai = [change(1, "T-2", "name", { source: "DECK", undone: true, aiInferred: true })];
+    const redo = (aiOn: boolean) => rowActions(access({ admin: true }), { state, base, changes: ai }, by, { aiOn })(ai[0]).redo;
+    expect([redo(true), redo(false)]).toEqual([true, false]);
+    const tables = { risks: [], dependencies: [], milestones: [] };
+    const si = (name: string) => ({ fields: { name, strategicArea: "ALPHA" }, tables, retiredAt: null });
+    const published = { ...base, sis: { "T-1": si("One") } } as unknown as ImportSnapshot;
+    const edited = { ...base, sis: { "T-1": si("Edited in the draft") } } as unknown as ImportSnapshot;
+    const retire = [change(1, "T-1", "retire", { undone: true })];
+    const over = (now: ImportSnapshot) => rowActions(access({ admin: true }), { state: now, base: published, changes: retire }, by)(retire[0]).redo;
+    expect([over(published), over(edited)]).toEqual([true, false]);
+  });
+
   it("says when an undo would take more changes than one call may, and where a step back wouldn't", async () => {
     const many = Array.from({ length: 501 }, (_, i) => change(i + 1, "T-1", "name"));
     const act = rowActions(access({ admin: true }), { state, base, changes: many }, new Map());

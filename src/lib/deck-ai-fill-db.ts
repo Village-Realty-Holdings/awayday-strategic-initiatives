@@ -172,5 +172,6 @@ export async function fillDeckGaps(actor: Actor, id: unknown, bucket?: Bucket): 
   }
   // Nothing was asked: a refusal, not a run.
   if (run.calls === 0) return { ok: false, error: stopped ?? CALL_FAILED, status: 429 };
-  return { ok: true, ...run, stopped: stopped ?? (unreadable === 0 ? null : run.calls === 1 ? UNREADABLE : unreadableSome(unreadable, run.calls)) };
+  const unread = unreadable === 0 ? null : run.calls === 1 ? UNREADABLE : unreadableSome(unreadable, run.calls);
+  return { ok: true, ...run, stopped: stopped && unread ? `${stopped} ${unread}` : (stopped ?? unread) };
 }

@@ -83,11 +83,15 @@ const BLANK_LINES = new RegExp(`${BREAK}(?:[ \\t${BLANK}]*${BREAK}){4}`, "u");
  * prompt asks for both; this is the check that doesn't depend on the model.
  */
 export function reasonRefusal(reason: string, names: readonly string[]): string | null {
-  if (/\bbasis\s*:/i.test(reason)) return 'leave "Basis:" out of the reason; the basis is recorded on its own.';
+  // The label as the card and the note write it ("· Basis: …", "(Basis: …)"), or leading the reason: not the word in a sentence ("cost basis: lower").
+  if (/(^|[·•|(\[\n]|[.;]\s)\s*basis\s*:/i.test(reason)) return 'leave "Basis:" out of the reason; the basis is recorded on its own.';
   const flat = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
-  const said = flat(reason);
-  // A very short title ("Q3") is in too many honest sentences to refuse on.
-  return names.map(flat).some((n) => n.length >= 5 && said.includes(n)) ? "the reason is shown to everyone who can see the draft: say why in your own words, without naming or quoting a document." : null;
+  const said = ` ${flat(reason).replace(/[^\p{L}\p{N}._-]+/gu, " ")} `;
+  // Whole words only, and only a name that is one: several words, or with a digit, dot, dash or underscore in it. A
+  // one-word title ("Sales", "Churn") is in too many honest sentences to refuse on.
+  const distinctive = (n: string) => n.length >= 5 && (/\s/.test(n) || /[\d._-]/.test(n));
+  const named = names.map(flat).filter(distinctive).some((n) => said.includes(` ${n.replace(/[^\p{L}\p{N}._-]+/gu, " ").trim()} `));
+  return named ? "the reason is shown to everyone who can see the draft: say why in your own words, without naming or quoting a document." : null;
 }
 
 /** A file's name without its extension. */

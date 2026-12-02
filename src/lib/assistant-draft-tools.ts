@@ -204,7 +204,7 @@ async function listChanges(draft: AssistantDraft, input: Record<string, unknown>
   const loaded = await loadOr404(db, draft.draftId);
   const si = typeof input.initiative === "string" ? input.initiative.trim() : undefined;
   if (si !== undefined && !Object.hasOwn(loaded.state.sis, si)) return fail("The draft has no initiative with that code.");
-  const where = changeWhere(draft.draftId, draft.plan.code, loaded.state, { state, ...(si ? { si } : {}) });
+  const where = changeWhere(draft.draftId, draft.plan.code, loaded.state, { state, ...(si ? { si } : {}) }, loaded.draft.closedSeq);
   const rows = (await db.planChange.findMany({ where: before ? { AND: [where, { seq: { lt: before } }] } : where, orderBy: { seq: "desc" }, take: limit + 1, select: ROW_SELECT })) as Row[];
   const page = rows.slice(0, limit);
   const names = namesAt(loaded);

@@ -237,6 +237,7 @@ export default async function InitiativeDetail({
 
             {isAdmin && (
               <RailGroup title="Retirement">
+                {notice && <p className="text-note text-ink-muted">This saves live at once, not into the {notice.planCode} draft. To retire it with the draft&apos;s other changes, use the deck review.</p>}
                 {i.retiredAt ? (
                   <form action={setInitiativeRetirement} className="grid gap-2">
                     <input type="hidden" name="id" value={i.id} />

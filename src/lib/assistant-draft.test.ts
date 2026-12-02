@@ -148,8 +148,11 @@ describe("a change's reason, which everyone who sees the draft reads", () => {
     for (const reason of ["Updated. · Basis: user asked", "Updated (basis : user asked)", "BASIS: the user"]) expect(reasonRefusal(reason, names)).toMatch(/leave "Basis:" out/);
   });
 
-  it("passes an honest reason, also one with a word a very short title happens to be", () => {
-    for (const reason of ["The lead asked for the Q3 target.", "Matches the latest figures on that basis.", "The board asked for a higher target."]) expect(reasonRefusal(reason, names)).toBeNull();
+  it("passes an honest reason: a word a one-word title happens to be, a title inside another word, or \"basis\" in a sentence", () => {
+    for (const reason of ["The lead asked for the Q3 target.", "Matches the latest figures on that basis.", "The board asked for a higher target.", "On a cost basis: lower."]) expect(reasonRefusal(reason, names)).toBeNull();
     expect(reasonRefusal("Per the Board Pack Q3.", [])).toBeNull();
+    for (const reason of ["Wholesale volumes rose.", "Sales rose in October.", "Churn fell, so the budget moved."]) expect(reasonRefusal(reason, ["Sales", "Churn", "Budget.xlsx", "Budget"])).toBeNull();
+    // A file's own name is still one.
+    expect(reasonRefusal("See Budget.xlsx", ["Budget.xlsx"])).not.toBeNull();
   });
 });

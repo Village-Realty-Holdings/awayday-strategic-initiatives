@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { DraftAssistant } from "@/components/review/draft-assistant";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SubmitButton } from "@/components/ui/submit-button";
+import { getAiFeatures } from "@/lib/ai-features";
 import { assistantDraft } from "@/lib/assistant-draft";
 import { loadDraftAccess } from "@/lib/plan-draft-access";
 import { DraftRefused, MAX_CHANGES_PER_CALL, type Tx } from "@/lib/plan-draft-load";
@@ -54,7 +55,8 @@ export default async function PlanDraftChangesPage({ searchParams }: { searchPar
   let refused: string | null = null;
   if (draft) {
     try {
-      list = await loadChangeList(db, draft.id, plan.code, access, f);
+      // As the server will answer: no Redo on an AI-inferred change while AI features are off.
+      list = await loadChangeList(db, draft.id, plan.code, access, f, { aiOn: (await getAiFeatures()).available });
       const back = Number(params.back ?? Number.NaN);
       if (list && typeof params.undo === "string") confirm = await loadConfirm(db, list.loaded, access, { undo: params.undo });
       else if (list && Number.isInteger(back) && back >= 0) confirm = await loadConfirm(db, list.loaded, access, { back });
@@ -63,6 +65,8 @@ export default async function PlanDraftChangesPage({ searchParams }: { searchPar
       refused = e.message;
     }
   }
+  // Past the last page (the list got shorter after an undo): the last page, not an empty one.
+  if (list && f.page > list.pages) redirect(`/plan/draft/changes${filterQuery({ ...f, page: list.pages })}`);
   const error = typeof params.error === "string" ? params.error : null;
   const open = list ? countOpen(list.loaded) : 0;
   const base = draft?.baseRelease;
@@ -75,7 +79,9 @@ export default async function PlanDraftChangesPage({ searchParams }: { searchPar
         title={`${plan.code} draft`}
         description={
           draft
-            ? `${some(open)} since version ${base ? `${base.number} (published ${day(base.publishedAt)}${base.publishedBy ? ` by ${base.publishedBy}` : ""})` : "—"}. Nothing in the draft is live until an admin publishes it.`
+            ? refused
+              ? "The draft can't be read; see the message below."
+              : `${some(open)} waiting to be published since version ${base ? `${base.number} (published ${day(base.publishedAt)}${base.publishedBy ? ` by ${base.publishedBy}` : ""})` : "—"}; undone ones aren't counted. Nothing in the draft is live until an admin publishes it.`
             : "The plan has no draft yet."
         }
         actions={

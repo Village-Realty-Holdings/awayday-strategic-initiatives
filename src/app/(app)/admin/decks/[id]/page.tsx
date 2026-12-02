@@ -6,7 +6,8 @@ import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { type DeckContent, type DeckMapping } from "@/lib/deck-charters";
 import { getAiFeatures } from "@/lib/ai-features";
-import { loadDeckDraftView } from "@/lib/deck-draft-db";
+import { loadDeckDraftView, OPEN } from "@/lib/deck-draft-db";
+import { activeDraft, planDraftEnabled } from "@/lib/plan-draft-db";
 import { applyAction, decideAction, discardAction } from "../actions";
 import { DraftDeckReview } from "./draft-review";
 import { MappingSection } from "./mapping-section";
@@ -47,6 +48,15 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
       </div>
     );
   if (inDraft) return <DraftDeckReview deck={deck} content={content} mapping={mapping} view={inDraft} show={rawShow} ai={(await getAiFeatures()).available} />;
+  // The plan draft is on, but this open deck isn't reviewed against it (another plan's deck, or the active plan has no
+  // draft yet): every decision and Apply here would be refused, so none is offered.
+  let blocked: string | null = null;
+  if (OPEN.includes(deck.status) && (await planDraftEnabled(prisma))) {
+    const active = await prisma.$transaction((tx) => activeDraft(tx));
+    blocked = active
+      ? `This deck was read against ${deck.planCode}, and the plan draft is ${active.plan.code}'s. Upload the deck again to review it against the draft.`
+      : "The plan draft is on, but the active plan has no draft yet (engineering runs its version 1 backfill first). Until then this deck can't be decided or applied.";
+  }
   // AI items are the plan draft's: the review against live neither shows nor applies them.
   const parsed = deck.items.filter((i) => i.origin !== "AI");
   const plan = await prisma.planVersion.findUnique({ where: { code: deck.planCode }, select: { id: true } });
@@ -63,7 +73,7 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
   const undecided = decisionItems.filter((i) => !i.decision).length;
   const approved = decisionItems.filter((i) => i.decision === "APPROVE").length;
   const rejected = decisionItems.filter((i) => i.decision === "REJECT").length;
-  const draft = deck.status === "DRAFT";
+  const draft = deck.status === "DRAFT" && !blocked;
 
   const visible = parsed.filter((i) => {
     if (show === "all") return true;
@@ -83,8 +93,21 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
       <div className="mt-5 flex flex-col gap-6">
         <section className={SECTION} aria-labelledby="summary-title">
           <h2 id="summary-title" className="text-sm font-semibold text-ink">
-            {deck.status === "APPLIED" ? "Applied" : deck.status === "DISCARDED" ? "Discarded" : deck.status === "IN_DRAFT" ? "In the plan draft (switched off)" : "Review"}
+            {deck.status === "APPLIED" ? "Applied" : deck.status === "DISCARDED" ? "Discarded" : deck.status === "IN_DRAFT" ? (blocked ? "In a plan draft" : "In the plan draft (switched off)") : "Review"}
           </h2>
+          {blocked && (
+            <div role="alert" className="mt-2 flex flex-wrap items-center gap-3 rounded-lg border border-warn/50 bg-warn-soft/40 px-3 py-2 text-sm text-ink">
+              <p className="min-w-0 flex-1">{blocked} Nothing on this page can be decided or applied meanwhile.</p>
+              {deck.status === "DRAFT" && (
+                <form action={discardAction}>
+                  <input type="hidden" name="id" value={deck.id} />
+                  <Button type="submit" size="sm" variant="destructive">
+                    Discard review
+                  </Button>
+                </form>
+              )}
+            </div>
+          )}
           <p className="mt-1 text-sm text-ink-muted">
             {counts.MATCH} match · {counts.DIFF} differ · {counts.NEW} new · {counts.RETIRE} not in the deck · {counts.UNREADABLE} couldn&apos;t read
             {" · "}

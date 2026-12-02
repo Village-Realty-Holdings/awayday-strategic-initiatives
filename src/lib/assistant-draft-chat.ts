@@ -54,8 +54,8 @@ async function thread(userId: string, draftId: string): Promise<{ id: string }> 
 
 // One turn at a time in a thread. A running one touches the thread while it works; a server that was stopped mid-turn
 // stops doing so, and its unfinished reply no longer counts.
-// `maxMs`: no turn runs longer (six rounds, each with its own timeout, end well inside it), so a reply left unfinished
-// by a stream that stalled without ending stops holding the thread, whatever keeps touching it.
+// `maxMs`: a turn is aborted there (six rounds with retries could otherwise run longer), and a reply left unfinished
+// by a stream that stalled without ending stops holding the thread then, whatever keeps touching it.
 const TURN = { beatMs: 10_000, goneMs: 30_000, maxMs: 15 * 60_000 } as const;
 export const TURN_RUNNING = "The assistant is still working on your last message. Try again in a moment.";
 
@@ -155,9 +155,11 @@ export async function runDraftChatTurn(actor: Actor, input: { text: unknown; att
   const { earlier, replyId } = started;
   const ctx = { actor, threadId: t.id, messageId: () => replyId };
   let result: Awaited<ReturnType<typeof runAssistantTurn>> = { said: "", trace: [], tokens: { input: 0, output: 0 }, suggestions: 0, staged: 0 };
-  const began = Date.now();
+  // The turn is ended at maxMs, so the thread is never free while a turn still runs on it.
+  const limit = AbortSignal.timeout(TURN.maxMs);
+  const ended = signal ? AbortSignal.any([signal, limit]) : limit;
   const beat = setInterval(() => {
-    if (Date.now() - began < TURN.maxMs) void touch(t.id).catch(() => {});
+    if (!limit.aborted) void touch(t.id).catch(() => {});
   }, TURN.beatMs);
   try {
     const history = historyMessages(earlier.reverse(), (m) => userText(m.text, documents ? attachmentsOf(m.attachments) : []));
@@ -168,7 +170,7 @@ export async function runDraftChatTurn(actor: Actor, input: { text: unknown; att
       toolLabel: (name) => READ_TOOL_LABEL[name] ?? DRAFT_TOOL_LABEL[name] ?? name,
       runTool: (name, toolInput) => runDraftChatTool(ctx, name, toolInput),
       emit,
-      signal,
+      signal: ended,
       rounds: CHAT_LIMITS.rounds,
       context: { module: "INITIATIVES", feature: "draft-assistant", userId: actor.id },
       // The route charged the first call; each later round is charged here.

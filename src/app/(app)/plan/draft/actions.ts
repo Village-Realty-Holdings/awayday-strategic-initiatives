@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { flash } from "@/lib/flash";
 import { publishDraft, restoreVersion, type DriftChoice } from "@/lib/plan-publish-db";
 import { requireApp, requireSession } from "@/lib/session";
-import { activeDraft, redoDraftChange, stepBackExactly, undoDraftChanges, undoExactly, type DraftResult, type Tx } from "@/lib/plan-draft-db";
+import { activeDraft, planDraftEnabled, redoDraftChange, stepBackExactly, undoDraftChanges, undoExactly, type DraftResult, type Tx } from "@/lib/plan-draft-db";
 import { filterQuery, readFilters } from "@/lib/plan-draft-list";
 import { prisma } from "@/lib/prisma";
 
@@ -18,7 +18,14 @@ async function admin() {
   return { id: session.user.id, name: session.user.name ?? session.user.email ?? "Admin", role: session.user.role };
 }
 
-const back = (path: string, error: string) => redirect(`${path}?error=${encodeURIComponent(error.slice(0, 300))}`);
+/** Back to the page with the refusal; with the setting off that page is gone (a 404), so the refusal is shown on the home page instead. */
+async function back(path: string, error: string): Promise<never> {
+  if (!(await planDraftEnabled(prisma))) {
+    await flash(error, "error");
+    redirect("/");
+  }
+  redirect(`${path}?error=${encodeURIComponent(error.slice(0, 300))}`);
+}
 
 export async function publishAction(fd: FormData): Promise<void> {
   const actor = await admin();
@@ -28,7 +35,7 @@ export async function publishAction(fd: FormData): Promise<void> {
     if (name.startsWith("drift:") && (value === "keep" || value === "take")) choices[name.slice(6)] = value;
   }
   const result = await publishDraft(actor, draftId, { hash: String(fd.get("hash") ?? ""), choices, note: String(fd.get("note") ?? ""), aiChecked: fd.get("aiChecked") === "yes" });
-  if (!result.ok) back("/plan/draft/publish", result.error);
+  if (!result.ok) await back("/plan/draft/publish", result.error);
   else {
     await flash(`Published version ${result.number} (${result.changes} change${result.changes === 1 ? "" : "s"}).`);
     // Live pages read the new values after the commit.
@@ -43,7 +50,7 @@ export async function restoreAction(fd: FormData): Promise<void> {
   const number = Number(fd.get("number"));
   const path = `/plan/draft/versions/${Number.isInteger(number) ? number : 0}/restore`;
   const result = await restoreVersion(actor, draftId, number, String(fd.get("hash") ?? ""));
-  if (!result.ok) back(path, result.error);
+  if (!result.ok) await back(path, result.error);
   else {
     await flash(`Added ${result.added} change${result.added === 1 ? "" : "s"} restoring version ${result.number} to the draft. They go live when an admin publishes.`);
     revalidatePath("/plan/draft", "layout");
@@ -75,6 +82,7 @@ async function onDraft(fd: FormData, work: (actor: { id: string; name: string; r
     // Later changes depend on it: list them for the person to confirm.
     const change = fd.get("change");
     if (result.conflict?.cascade && typeof change === "string") redirect(listPath(fd, { undo: change }));
+    if (!draft) await back(LIST, result.error);
     redirect(listPath(fd, { error: result.error.slice(0, 300) }));
   }
   await flash(done(result as never));

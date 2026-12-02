@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { TABLES, type ImportSnapshot, type Table } from "@/lib/charter-import-plan";
 import { FIELD_LABEL } from "@/lib/deck-charters";
 import { mayChange, mayReadDocuments, mayUndo, type DraftAccess } from "@/lib/plan-draft-access";
-import { isTable, planStepBack, planUndo, openChanges, retiredByUndo, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
+import { editsSinceBase, isTable, planStepBack, planUndo, openChanges, retiredByUndo, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
 import { loadDraft, MAX_CHANGES_PER_CALL, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
 // ---------------------------------------------------------------------------
@@ -192,7 +192,10 @@ export type RowActions = { undo: "free" | "cascade" | "too-many" | null; undoCou
 const NO_ACTIONS: RowActions = { undo: null, undoCount: 0, redo: false, redoCount: 0, stepBack: 0 };
 
 /** What the viewer may do with each change; what it needs of the whole draft is worked out once. `by` gives who made each unpublished change. */
-export function rowActions(a: DraftAccess, { state, base, changes }: Pick<LoadedDraft, "state" | "base" | "changes">, by: ReadonlyMap<string, string | null>): (c: DraftChange) => RowActions {
+export function rowActions(a: DraftAccess, { state, base, changes }: Pick<LoadedDraft, "state" | "base" | "changes">, by: ReadonlyMap<string, string | null>, opts: { /** AI features are on (a redo of an AI-inferred change is refused while they are off). */ aiOn?: boolean } = {}): (c: DraftChange) => RowActions {
+  const aiOn = opts.aiOn ?? true;
+  // As the server refuses them (redoChangeIn): an AI-inferred value while AI is off, and a retirement of an SI the draft has edited.
+  const refusedRedo = (group: readonly DraftChange[]) => (!aiOn && group.some((x) => x.aiInferred)) || group.some((x) => x.entity === "INITIATIVE" && x.field === "retire" && editsSinceBase(state, base, x.key).length > 0);
   const undoable = new Set(changes.filter((x) => mayUndo(a, { ...x, createdById: by.get(x.id) ?? null })).map((x) => x.id));
   const mine = (ids: readonly string[]) => ids.length > 0 && ids.every((id) => undoable.has(id));
   const undoneBatch = new Map<string, DraftChange[]>();
@@ -202,7 +205,7 @@ export function rowActions(a: DraftAccess, { state, base, changes }: Pick<Loaded
     if (c.releaseId !== null) return NO_ACTIONS;
     if (c.undone) {
       const group = (c.batchId && undoneBatch.get(c.batchId)) || [c];
-      const ok = group.every((x) => mayChange(a, x)) && (a.admin || !group.some(adminsOnly)) && retiredEdit(state, group, base) === null;
+      const ok = group.every((x) => mayChange(a, x)) && (a.admin || !group.some(adminsOnly)) && retiredEdit(state, group, base) === null && !refusedRedo(group);
       return { ...NO_ACTIONS, redo: ok, redoCount: group.length };
     }
     const plan = planUndo(changes, [c.id]);
@@ -226,7 +229,7 @@ export type ChangeList = {
 };
 
 /** One page of the Changes list, newest first. Null when there is no such draft. */
-export async function loadChangeList(db: Tx, draftId: string, planCode: string, access: DraftAccess, f: Filters): Promise<ChangeList | null> {
+export async function loadChangeList(db: Tx, draftId: string, planCode: string, access: DraftAccess, f: Filters, opts: { aiOn?: boolean } = {}): Promise<ChangeList | null> {
   const loaded = await loadDraft(db, draftId);
   if (!loaded) return null;
   const names = namesAt(loaded);
@@ -248,7 +251,7 @@ export async function loadChangeList(db: Tx, draftId: string, planCode: string, 
     page = await find((f.page - 1) * PAGE_SIZE, PAGE_SIZE);
   }
   const people = await makersNamed(db, { draftId }, 200);
-  const actions = rowActions(access, loaded, await makers(db, loaded));
+  const actions = rowActions(access, loaded, await makers(db, loaded), opts);
   const bases = await resourceBases(db, access, page);
   const byId = new Map(loaded.changes.map((c) => [c.id, c]));
   const rows = page.map((row) => {

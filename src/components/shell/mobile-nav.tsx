@@ -34,7 +34,13 @@ export function MobileNav({ ai = false, admin = false, draft = false }: { ai?: b
       <SheetContent side="left" className="w-64 max-w-[80vw] p-0">
         <SheetTitle className="sr-only">Navigation</SheetTitle>
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
+          {/* A tap on a link goes there and closes the sheet: it would otherwise stay open over the new page. */}
+          <div
+            className="min-h-0 flex-1 overflow-y-auto px-3 py-4"
+            onClickCapture={(e) => {
+              if ((e.target as HTMLElement).closest("a")) setOpen(false);
+            }}
+          >
             <SidebarNav ai={ai} admin={admin} draft={draft} />
           </div>
         </div>

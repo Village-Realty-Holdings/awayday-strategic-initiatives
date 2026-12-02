@@ -56,7 +56,7 @@ export const DRAFT_TOOLS: Tool[] = [
       const area = pillar && Object.keys(plan.areas).find((c) => norm(c) === norm(pillar));
       if (pillar && !area) return { text: `The draft has no pillar "${pillar}". Use its code.`, isError: true };
       const base = await db.planRelease.findUnique({ where: { id: loaded.draft.baseReleaseId }, select: { number: true, publishedAt: true, publishedBy: true } });
-      const where = changeWhere(draft.draftId, draft.plan.code, plan, { state, ...(code ? { si: code } : {}), ...(area ? { pillar: area } : {}) });
+      const where = changeWhere(draft.draftId, draft.plan.code, plan, { state, ...(code ? { si: code } : {}), ...(area ? { pillar: area } : {}) }, loaded.draft.closedSeq);
       const rows = (await db.planChange.findMany({ where: before ? { AND: [where, { seq: { lt: before } }] } : where, orderBy: { seq: "desc" }, take: limit + 1, select: ROW_SELECT })) as Row[];
       const page = rows.slice(0, limit);
       const names = namesAt(loaded);

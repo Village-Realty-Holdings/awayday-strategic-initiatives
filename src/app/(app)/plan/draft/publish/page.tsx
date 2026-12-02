@@ -100,9 +100,11 @@ export default async function PublishPage({ searchParams }: { searchParams: Prom
             <ul className="flex flex-col gap-2">
               {p.drift.map((d) => (
                 <li key={d.key} className="rounded-xl border border-warn/50 bg-warn-soft/40 p-3 text-xs">
-                  <p className="font-medium text-ink">
+                  {/* A group with its subject as the name, so the two choices are read with what they decide. */}
+                  <fieldset className="m-0 min-w-0 border-0 p-0">
+                  <legend className="p-0 font-medium text-ink">
                     {d.subject} · {FIELD_LABEL[d.field] ?? d.field}
-                  </p>
+                  </legend>
                   <p className="text-ink-faint">{REASON[d.reason] ?? d.reason}</p>
                   <p className="mt-1 text-ink">Live: {showValue(d.live)}</p>
                   <p className="text-ink">Draft: {showValue(d.draft)}</p>
@@ -114,6 +116,7 @@ export default async function PublishPage({ searchParams }: { searchParams: Prom
                       <input type="radio" name={`drift:${d.key}`} value="take" required /> Take draft
                     </label>
                   </div>
+                  </fieldset>
                 </li>
               ))}
             </ul>
