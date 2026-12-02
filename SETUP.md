@@ -27,7 +27,8 @@ npm run dev                  # http://localhost:3000
   `DEV_AUTH_AS` (skip sign-in, never in a production build) and `ENABLE_DEV_TESTING`
   (the local testing tool; local database only).
 - Use a **local** database. Never point `.env` at Neon; for a script against Neon pass
-  the variable on the command line, with approval.
+  the variable that script reads on the command line (README, Login migration: `DIRECT_URL`
+  or `DATABASE_URL`, depending on the script), with approval.
 
 ## Checks
 

@@ -36,8 +36,8 @@ Claude ─── /api/mcp ─►        │                                └�
   (`src/generated/prisma`) and the scripts' (`prisma/generated/node`). A Worker socket
   can't be shared between requests, so there is one Prisma client per request
   (`src/lib/prisma.ts`).
-- **Files:** the `ATTACHMENTS` R2 bucket (`src/lib/storage.ts`): initiative files,
-  review source files and charter decks.
+- **Files:** the `ATTACHMENTS` R2 bucket (`src/lib/storage.ts`): review source files,
+  charter decks, and initiative files from before 2026-10-27 (no upload since).
 - **Email:** Resend. **AI:** Anthropic SDK.
 - **Delivery:** Workers Builds deploys `master`; every other branch builds a Preview on
   staging bindings. Migrations are applied by hand. See [DEPLOYMENT.md](DEPLOYMENT.md)
@@ -162,9 +162,14 @@ This section describes; it changes nothing. Engineering owns all of it (AGENTS.m
   can (ADR 0008, design decision 3). See [to be confirmed](#to-be-confirmed-by-engineering).
 - **`src/proxy.ts`** sends a request without a session cookie to `/login`, except for
   paths starting `/login`, `/api/auth`, `/api/mcp`, `/oauth/`, `/.well-known/`,
-  `/_next/static`, `/_next/image` or `/favicon.ico`, and paths with an image, font or
-  `.map` extension. The signed-in layout and each page, action and route then check the
-  session (`requireSession`, `requireEditor`, `requireAdmin`, `requireApp`); the MCP
+  `/_next/static`, `/_next/image` or `/favicon.ico` (a prefix match, so `/loginx` is
+  exempt too), and paths that contain `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp`,
+  `.ico`, `.woff`, `.woff2`, `.ttf` or `.map` anywhere, not only at the end (so
+  `/a.png/b` is exempt). The proxy only looks for the cookie; it doesn't check it. Each
+  page, action and route therefore checks the session and app access itself
+  (`requireApp`, `requireAppEditor`, `requireAdmin`): a layout's check doesn't run for a
+  server action, nor for a page requested as already inside its layout
+  (`tests/app-entry-guards.test.ts` keeps every page and action to this). The MCP
   endpoint checks its own token.
 - **Roles:** `admin`, `editor`, `user`; plus `appAccess` per person. The session is kept
   in a cookie for up to 60 seconds, so its role can be that old; `appAccess` is read from
@@ -182,8 +187,9 @@ This section describes; it changes nothing. Engineering owns all of it (AGENTS.m
 - **Stored in** Neon (Postgres) and R2 (files), reached through Cloudflare.
 - **Sent to outside services:**
   - **Anthropic:** the text an AI feature works on (the plan and draft, slide text,
-    Resource and review text, the person's question or message), only while AI features
-    are on.
+    Resource and review text, the person's question or message; for Ask also the
+    EBITDA build and portfolio figures; for the draft assistant also the person's
+    name), only while AI features are on.
   - **Resend:** the emails the app sends: invitations, sign-in links and budget alerts.
   - **Microsoft Entra:** sign-in, where it is set up.
   - **A person's own Claude**, connected over MCP, gets what that person may read.
@@ -192,7 +198,7 @@ This section describes; it changes nothing. Engineering owns all of it (AGENTS.m
   bindings only (`wrangler.jsonc`), so they read that copy. Local development uses a
   local database.
 - **File routes**, each session checked, always a download, `nosniff`, audited:
-  `/api/attachments/<id>` (initiative files; app access), `/api/review-sources/<id>`
+  `/api/attachments/<id>` (initiative files stored before 2026-10-27; app access), `/api/review-sources/<id>`
   (review source files; editors and admins) and `/api/decks/<id>` (charter decks;
   admins). Every path under `/api/review-sources/` and `/api/decks/` gets a sandbox CSP
   instead of the app's (`next.config.ts`).

@@ -1,6 +1,6 @@
 # Plan: manual input as a source, published reviews for Ask, role-aware Ask, retire Board Narrative
 
-Status: **built locally** (2026-12-01; parts 1-4 on `feat/my-sources-mcp-narrative`, see STATUS.md). Open questions are answered with the defaults below; Angel can change them.
+Status: **built and merged to `master` in PR #39** (2026-12-01; parts 1-4 were built on `feat/my-sources-mcp-narrative`, see STATUS.md). Open questions are answered with the defaults below; Angel can change them.
 Branch: `feat/my-sources-mcp-narrative` (head `ea3b260`). It builds on ADR 0006 and ADR 0007.
 
 Each part lists what the branch **already covers**, then the data model, screens, permissions and open questions.

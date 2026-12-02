@@ -57,7 +57,6 @@ export function measureValueText(measure: ReviewMeasure | null | undefined): str
   return formatMetricValue({ name: measure.name, displayFormat: measure.displayFormat ?? null, unit: measure.unit ?? null }, value);
 }
 
-/** A second basis figure (ex-OTA / reported) formatted the same way. */
 /**
  * The hover text on a measure's value: its basis, and for editors and admins
  * where the value came from (a document, typed in on the review, or worked out
@@ -71,6 +70,7 @@ export function measureValueTitle(measure: ReviewMeasure | null | undefined, sho
   return text || undefined;
 }
 
+/** A second basis figure (ex-OTA / reported) formatted the same way. */
 export function secondaryValueText(figure: ReviewSecondaryFigure): string {
   return formatMetricValue({ name: figure.name, displayFormat: figure.displayFormat, unit: figure.unit }, figure.value);
 }

@@ -1,6 +1,6 @@
 # ADR 0007 — Resources, priority, and the review assistant
 
-Status: proposed (local, 2026-12-01). Builds on ADR 0006 (submitted sources and per-field decisions); replaces its My Sources page,
+Status: proposed; implemented and merged to `master` in PR #39 (2026-12-01). Builds on ADR 0006 (submitted sources and per-field decisions); replaces its My Sources page,
 its first-file auto-fill and its Sources panel.
 
 ## Context

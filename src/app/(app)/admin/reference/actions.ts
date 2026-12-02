@@ -177,7 +177,7 @@ export async function adminSetAiFeatures(fd: FormData): Promise<void> {
   const before = await prisma.setting.findUnique({ where: { key: AI_FEATURES_SETTING_KEY } });
   await prisma.setting.upsert({ where: { key: AI_FEATURES_SETTING_KEY }, update: { value: next }, create: { key: AI_FEATURES_SETTING_KEY, value: next } });
   await audit(session.user.id, before ? "UPDATE" : "CREATE", "Setting", AI_FEATURES_SETTING_KEY, { before: parseAiFeaturesValue(before?.value), after: next });
-  // The shell (Ask, the Reporting link) and every AI button read this.
+  // The shell (Ask) and every AI button read this.
   revalidatePath("/", "layout");
   await done(next === "on" ? "AI features turned on" : "AI features turned off", "ai");
 }

@@ -1,9 +1,8 @@
 # ADR 0004 — SIs retire by effective date; plans import from a validated charter export
 
 - **Date:** 2026-11-30
-- **Status:** Proposed. Implemented on the local branch
-  `feat/si-retirement-charter-import`. Awaiting review; not pushed, merged or
-  deployed. The migration has been applied only to local databases.
+- **Status:** Proposed. Implemented and merged to `master` (2026-12-01);
+  awaiting engineering review of the decision record.
 - **Scope:** `Initiative`, `PlanVersion` and `ImportRun` schema (an additive
   migration); active-plan, review and MCP read paths; the SI update write paths;
   the plan importer.

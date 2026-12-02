@@ -48,7 +48,7 @@ Both are dry runs by default and need `DATABASE_URL`. The scripts also load `.en
 
 The publish is one transaction. If it fails, live and the draft are as they were; a published version records the import run, the snapshot and its changes. A publish keeps the version's own decisions: an SI added live outside the draft stays as it is, with a warning.
 
-**Restore.** The preview lists every field that differs. Confirming adds one batch to the draft; an SI added since is retired, not deleted. It refuses over 500 changes: restore to a nearer version first. Status, milestone completion, measures, readings, updates, KPI observations and reviews are not restored. Two versions are the same plan when their snapshot hashes are equal. Imports made before version 1 are history only and can't be restored.
+**Restore.** The preview lists every field that differs. Confirming adds one batch to the draft; an SI added since is retired, not deleted. It refuses over 500 changes: publish or undo part of the draft first. Status, milestone completion, measures, readings, updates, KPI observations and reviews are not restored. Two versions are the same plan when their snapshot hashes are equal. Imports made before version 1 are history only and can't be restored.
 
 **Deck review into the plan draft (PR P5).** Admins, with `plan.draft` on and an FY27 draft: `/admin/decks/<id>` compares the deck with the draft; accept proposals into the draft, then publish as above (`applyDeck` refuses while the setting is on). Undo an accepted proposal with Undo on its item. If it answers that an item changed since you opened the page, reload and decide again; if it says the draft changed, use Compare with the draft again first.
 
@@ -65,5 +65,19 @@ The publish is one transaction. If it fails, live and the draft are as they were
 - **Monthly budget:** Admin › AI telemetry (it overrides `AI_MONTHLY_BUDGET_USD`; with neither, the built-in default). Once the month's recorded spend (UTC month) reaches it, each further call is refused. **`off`, `none` or `0`, or a value that isn't an amount, means no cap.** If the check itself fails (the database can't be read), the call is **allowed** and the failure logged. Email alerts go out at 80% and 100%, once each a month, only when there is a cap and a recipient: Admin › AI telemetry, else `AI_BUDGET_ALERT_TO`. With no recipient nothing is sent.
 - **What it costs:** the cost of each call is in Admin › AI telemetry, by feature: `deck-ai-fill` (at most 8,000 output tokens a call, three minutes, no retries), `draft-assistant` and `review-chat`. Cache tokens count as input, so the figure can overstate. A draft turn is at most six rounds, 12 tool calls a round and 400,000 characters of results a round.
 - **Opening the assistant to more people raises the possible spend.** The per-person limit and the month's budget are what bound it; look at the telemetry after the first week.
+
+**Refusals added by the full review (2026-12-02), and what to do.**
+
+| Message | What to do |
+| --- | --- |
+| "<SI> has unpublished changes in the draft (…), and a retired SI's values can't be published" | Undo those changes on the Changes list (or publish them), then retire the SI |
+| "The draft holds N unpublished changes and can take 5000 at most" | Publish, or undo some; undone changes don't count, and a publish clears them from the draft |
+| "AI features are off, so an AI-inferred value can't be put back in the draft" | Turn AI features on to redo it, or leave it undone |
+| "Claude's answer couldn't be read for N of the M calls" | The other calls' values are saved; press Fill gaps with AI again to retry the slides that stay blank |
+| "<Month> hasn't started. An admin starts a month's review before it takes updates" | An admin starts that month's review (Start review), or the update is filed under the right month |
+| A staged change refused for "without naming or quoting a document", or for "Basis:" in its reason | Ask the assistant again: the reason is public, so it can't name a Resource; the basis is recorded on its own |
+| The deck page says "The plan draft can't be read" | Fix what the message names on the plan draft first (it is the draft's own error) |
+
+A change undone before a publish stays in the list under **All** as history; it has no Redo, because it was made on an earlier version.
 
 **Stopping a turn.** Stop, or closing the panel, aborts the model call from the browser: both assistants do this, so closing the **month assistant's** panel now also stops its turn. Whether the abort reaches the Worker on Cloudflare may need the `enable_request_signal` compatibility flag, which `wrangler.jsonc` doesn't set. This is **unverified**, and the Wrangler change is engineering's. Until then, a turn whose Stop did not reach the server still runs and is billed, up to its limits, and in the draft assistant the person's next send is refused while it runs (a turn counts as gone 30 seconds after its last beat).

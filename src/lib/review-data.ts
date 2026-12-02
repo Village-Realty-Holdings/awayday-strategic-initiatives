@@ -178,7 +178,6 @@ export const getReviewPeriodIndex = cache(async (): Promise<{ periods: string[];
   return { periods, published: stored.filter((p) => p.status === "PUBLISHED").map((p) => p.id) };
 });
 
-/** Every period that has KPI data, SI updates or a stored review, newest first. */
 /** Period header (label, status, prepared by, dates, sources) and its so-whats. */
 export const getReviewPeriod = cache(async (id: string): Promise<ReviewPeriod> => {
   const [rows, stored] = await Promise.all([

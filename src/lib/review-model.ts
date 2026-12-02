@@ -430,7 +430,6 @@ export function defaultPeriod(activePeriods: readonly string[], adminDefault: st
   return adminDefault ?? activePeriods[0];
 }
 
-/** The month Inbox opens on: the newest month still open for updates. */
 /** Items under their SI, keeping their order: SIs with past-due items first, then open ones, then finished ones. */
 export function groupItemsBySi<T extends { siId: string; done: boolean; pastDue: boolean }>(items: readonly T[]): { siId: string; items: T[] }[] {
   const groups = new Map<string, T[]>();

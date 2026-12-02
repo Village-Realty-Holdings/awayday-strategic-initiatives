@@ -1,7 +1,7 @@
 # ADR 0005: A month's review is filled from a linted Markdown brief with cited sources
 
 - **Date:** 2026-11-30
-- **Status:** Proposed. Implemented on the local branch `feat/review-brief`.
+- **Status:** Proposed. Implemented and merged to `master` in PR #39 (2026-12-01).
   Awaiting review; not pushed, merged or deployed. The migration has been
   applied only to local databases.
 - **Scope:**

@@ -119,7 +119,7 @@ Each source has exactly one location, or only a note:
 |---|---|---|
 | `link: https://…` | any https page | an external link |
 | `sharepoint: https://….sharepoint.com/…` | a SharePoint file or folder | an external link |
-| `r2: review-sources/<period>/…` | a file uploaded on Admin › Review brief | a download through `/api/review-sources/<id>` (signed-in users, audited) |
+| `r2: review-sources/<period>/…` | a file uploaded on Admin › Review brief | a download through `/api/review-sources/<id>` (editors and admins, audited) |
 | `app: import-run:<id>` or `extraction-run:<id>` | a run of the app's own importer or extractor | text; the plan checks it exists |
 | `note: …` | no location; for example "queried in DOMO on 16 Nov" | text (the linter warns) |
 

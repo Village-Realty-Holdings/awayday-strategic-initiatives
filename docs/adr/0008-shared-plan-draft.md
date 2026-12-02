@@ -38,6 +38,10 @@
   Changes made together share a batch and are undone together. A change that a later
   one builds on can only be undone with it, after the person sees the list. Step back
   undoes everything after a point.
+- **An undone change belongs to the cycle it was undone in.** A publish settles every
+  change made so far (`PlanRelease.throughSeq`): the active ones are published, and the
+  undone ones become history. They stay listed under "All", are no longer read into the
+  draft, and can't be redone onto a base they were never made on.
 - **Every write takes the draft's lock** (an update of `PlanDraft.revision`) first,
   in a read committed transaction, and writes its audit rows in the same transaction.
   A write names the value it saw; if the field moved, it is refused (409) and the
@@ -61,8 +65,12 @@
   draft's base onto it.
 - **Serializable, with a preview hash.** The preview hashes the base version, the
   open changes and the live draft fields. The publish refuses if any of them moved.
-  It runs in one serializable transaction, so a live edit committed while it runs
-  fails it, and the retry finds the preview out of date.
+  It runs in one serializable transaction: a live edit to a row the publish reads or
+  writes, committed while it runs, fails it, and the retry finds the preview out of
+  date. A row **added** live meanwhile to a table the publish replaces (a milestone,
+  say) is not seen: it stays live and is missing from that version's snapshot. After
+  the draft's lock the publish also locks the admin's own row and the setting, so a
+  demotion or a switch-off made while it waited refuses it.
 - **Drift** is a live value changed outside the draft since its base version. The
   admin chooses, for each, **keep live** or **take the draft**. A publish with an
   undecided drift is refused. Retirements and lead changes made in the draft count as
@@ -76,9 +84,15 @@
 - With the draft on, `/admin/decks/<id>` compares the deck with the draft. An admin
   **accepts** proposals into it (source `DECK`, with the slide), rejects, or undoes
   them. `applyDeck` refuses.
-- **Retirements come only from a note in the deck that names the SI**, one at a time,
-  each with its reason. An SI the deck doesn't list is shown as "Not in deck" and
-  stays active.
+- **Retirements are suggested only from a note in the deck that names the SI**, and
+  accepted one at a time, each with its reason. An SI the deck doesn't list is shown as
+  "Not in deck" and stays active; an admin can still retire it there with a reason,
+  with or without a slide's note attached (the code checks that the slide's note names
+  a retirement, not that it names this SI). Whether that should stay possible is a
+  product question (design: "retirements come only from the PowerPoint").
+- **An SI with unpublished edits can't be retired** in the draft: a publish writes a
+  retired SI's retirement only, so the edits could never go live. They are undone or
+  published first.
 - A decision carries a token of what the page showed; if the item changed, it is
   refused and the admin looks again.
 
@@ -147,10 +161,26 @@
 
 - **A publish can be refused often if live edits continue.** With the draft on, the
   fields it holds save into it, so drift is mostly scripts and imports.
-- **Two write paths until the switch is settled.** Every form and tool that can write
-  a draft field asks which path is on. Turning it off with unpublished changes leaves
-  them in the draft; the next publish must settle them.
-- **The draft is bounded:** 5,000 open changes, 500 changes a call.
+- **Two write paths until the switch is settled.** The charter form, the pillar form,
+  MCP `update_initiative`, the deck review and the assistant ask which path is on.
+  **Still live while the draft is on:** single milestones, dependencies and action
+  items on the SI page and through MCP (`add_milestone`, `update_milestone`,
+  `remove_milestone`, `add_action_item`, `remove_action_item`), retiring or bringing
+  back an SI on its page, creating and deleting an SI, and the plan's mission, goal and
+  values. The milestones and dependencies tables and the retirement are draft fields
+  too, so such a live edit shows at publish as drift on the whole table (keep live or
+  take the draft), and "take the draft" removes a row added live. Routing or refusing
+  these while the draft holds the SI is an open decision.
+  Turning the setting off with unpublished changes leaves them in the draft; the next
+  publish must settle them.
+- **Drift is asked only for fields the draft changed.** A live value changed outside
+  the draft on a field the draft didn't touch is kept and becomes part of the next
+  version without a line in the preview. A restore compares the version with the
+  draft, not with live, so a version labelled Restore can differ from the version it
+  restores on such a field.
+- **The draft is bounded:** 5,000 active unpublished changes (a write that would pass
+  it is refused, so the draft always loads and can be published or undone), the 2,000
+  newest undone ones are read, 500 changes a call.
 - **No lead has draft rights yet:** nothing in the app sets an SI's `ownerUserId`.
 - **Not restored:** status, milestone completion, measures, readings, updates,
   observations, reviews.

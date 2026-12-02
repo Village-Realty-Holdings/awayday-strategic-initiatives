@@ -3,7 +3,7 @@ import path from "path";
 
 export default defineConfig({
   test: {
-    // The unit suite is tests/ only. scripts/ holds operational tooling and
+    // The suite is the test files beside the code in src/ and those in tests/. scripts/ holds operational tooling and
     // throwaway harnesses that need a live database and real env vars, so
     // collecting them here turns an ordinary `vitest run` red for no reason.
     exclude: ["**/node_modules/**", "dist/**", ".next/**", ".open-next/**", ".wrangler/**", ".claude/**", "scripts/**"],

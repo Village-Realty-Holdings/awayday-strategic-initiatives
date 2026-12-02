@@ -1396,6 +1396,9 @@ export type BrandChurnColumn = {
   bases: readonly string[];
 };
 
+/** Trailing-period bases. LTM and TTM are the same window under two names. */
+const TRAILING_BASES = ["LTM", "TTM"] as const;
+
 /**
  * The reviewed churn table's columns. A brand is any observation carrying an
  * entityId; its rows are matched to a column by metric name, so the list of
@@ -1403,9 +1406,6 @@ export type BrandChurnColumn = {
  * before the single-month lines) so "LTM churned units" is never read as the
  * month's churn.
  */
-/** Trailing-period bases. LTM and TTM are the same window under two names. */
-const TRAILING_BASES = ["LTM", "TTM"] as const;
-
 export const BRAND_CHURN_COLUMNS: BrandChurnColumn[] = [
   { key: "ltmPct", label: "LTM churn %", match: /\b(ltm|ttm)\b.*churn.*(%|percent|rate)|churn.*(%|percent|rate).*\b(ltm|ttm)\b/i, kind: "percent", count: false, order: 5, bases: TRAILING_BASES },
   { key: "ltmChurned", label: "LTM churned units", match: /\b(ltm|ttm)\b.*churn(ed)? units|churn(ed)? units.*\b(ltm|ttm)\b/i, kind: "count", count: true, order: 4, bases: TRAILING_BASES },

@@ -489,17 +489,6 @@ export function targetMarkerLabel(marker: TargetMarker): string {
 }
 
 /**
- * The stated basis in a measure's name ("Reported" / "Ex-OTA"), when it names
- * one, and the name of the same measure stated on the other basis.
- *
- * The reviewed October report states several measures twice — TRevPAR growth and
- * shop NOI margin against prior year, once reported and once ex-OTA — and its
- * pillar cards show both, with the reviewed primary first. Both figures already
- * exist as reviewed definitions and observations; this pairs them by the basis
- * their own names state rather than by any figure written into code. It returns
- * null when the name states no basis, so nothing is paired by guesswork.
- */
-/**
  * The other-basis definition names stated by a list of measure names, for a
  * bounded lookup: five primaries in the October plan yield two names.
  */
@@ -513,6 +502,17 @@ export function pairedCounterpartNames(names: readonly string[]): string[] {
   ];
 }
 
+/**
+ * The stated basis in a measure's name ("Reported" / "Ex-OTA"), when it names
+ * one, and the name of the same measure stated on the other basis.
+ *
+ * The reviewed October report states several measures twice — TRevPAR growth and
+ * shop NOI margin against prior year, once reported and once ex-OTA — and its
+ * pillar cards show both, with the reviewed primary first. Both figures already
+ * exist as reviewed definitions and observations; this pairs them by the basis
+ * their own names state rather than by any figure written into code. It returns
+ * null when the name states no basis, so nothing is paired by guesswork.
+ */
 export function pairedBasisName(name: string): { label: string; counterpart: string; counterpartLabel: string } | null {
   const token = /\b(ex-ota|reported)\b/i.exec(name);
   if (!token) return null;

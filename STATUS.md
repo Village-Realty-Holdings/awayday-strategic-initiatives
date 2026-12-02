@@ -597,7 +597,7 @@ reported success for that commit and deployed version `58331ab7` at 100% traffic
 The seven October So-What tones are stored; the two October goal-line corrections
 are applied in production (see the Release state row)._
 
-## Release state
+## Release state (history: through PR #34, 2026-11-20; later releases are in the entries above)
 
 | Item | State |
 | --- | --- |
@@ -1209,7 +1209,7 @@ prior-year comparison rows, the two historical series and brand-level churn are
 not all present. The dashboard names each missing identity instead of inventing
 a value. Importing them is a separate, authorised ingestion action.
 
-## Before release (engineering)
+## Before release (engineering) (history: written for PR #25 and #26, both released 2026-11-19)
 
 1. Review PR #25, then the stacked visual-parity PR (base
    `feat/strategy-review-parity`, so PR #25's diff is not duplicated). PR #25

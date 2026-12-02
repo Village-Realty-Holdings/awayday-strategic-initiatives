@@ -31,7 +31,10 @@ table is in the [README](README.md#environments).
   `APP_URL`, `BETTER_AUTH_URL`, `EMAIL_FROM`, `ANTHROPIC_MODEL`,
   `AI_MONTHLY_BUDGET_USD`). Previews restate every one.
 - **Secrets** (`npx wrangler secret put <NAME>`): `BETTER_AUTH_SECRET`,
-  `RESEND_API_KEY`, `ANTHROPIC_API_KEY`, `AI_BUDGET_ALERT_TO`.
+  `RESEND_API_KEY`, `ANTHROPIC_API_KEY`, `AI_BUDGET_ALERT_TO`. Microsoft sign-in and
+  connecting Claude also need `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` and
+  `MICROSOFT_TENANT_ID` (all three, or sign-in stays off: `src/lib/sso.ts`); where
+  production holds them is to be confirmed by engineering.
 - **Runtime settings** in the `Setting` table, such as `ai.features` and `plan.draft`,
   don't need a deploy.
 

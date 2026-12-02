@@ -9,7 +9,8 @@ import { getAiBudgetStatus, maybeAlertAiBudget } from "@/lib/ai-budget";
 // prompts, no responses, no PII ever pass through here.
 //
 // Dark-launched: recording is on by default and switched off with
-// AI_TELEMETRY=off. Nothing in the product UI reads the table.
+// AI_TELEMETRY=off. Admin › AI telemetry reads the table (ai-telemetry-report.ts), and so
+// does the monthly budget (ai-budget.ts): with recording off there is no spend to count.
 
 export type AiInvocationData = {
   module: AiModule;

@@ -62,7 +62,7 @@ Only after approving the target database and the changes, run `npm run db:migrat
 
 The standalone app includes the original password login, TOTP enrollment and verification, Microsoft Entra SSO, email sign-in links with a scanner-safe confirmation page, password changes, sign-out, and role/app-access guards. Successful sign-in links (and Microsoft sign-in) default to `/`, this app's Initiatives overview (users without the grant see a no-access page with sign-out), never the original Talent module. Magic links are restricted to existing users; Talent employee and reviewer provisioning is not part of this app.
 
-Fill the placeholders in `.env` for local development. `.env.example` documents the same variables without secrets. Restart the dev server after changing them. Keep `.env` pointed at local Postgres. To run a `prisma/` script or Prisma command against Neon, use `DOTENV_CONFIG_PATH=.env.production.local`, or pass `DIRECT_URL=…` on the command line, which takes priority over any file.
+Fill the placeholders in `.env` for local development. `.env.example` documents the same variables without secrets. Restart the dev server after changing them. Keep `.env` pointed at local Postgres. To run a `prisma/` script or Prisma command against Neon, use `DOTENV_CONFIG_PATH=.env.production.local`, or pass the variable that script reads on the command line (it takes priority over any file). **Each reads one variable:** `DIRECT_URL` for Prisma CLI commands, `db:import:charters`, `db:seed:admin` and `db:set-password`; `DATABASE_URL` for the plan-draft data steps (`prisma/backfill-plan-draft.ts`, `prisma/deck-v3-into-draft.ts`), `db:seed:kpi-*` and the `prisma/configure-*` scripts. Passing only `DIRECT_URL` to a data step runs it against the database in `.env`.
 
 | Variable | Purpose |
 | --- | --- |
@@ -125,6 +125,8 @@ npx wrangler secret put ANTHROPIC_API_KEY
 npx wrangler secret put AI_BUDGET_ALERT_TO
 ```
 
+Microsoft sign-in and connecting Claude also need `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` and `MICROSOFT_TENANT_ID` (`src/lib/sso.ts`: sign-in stays off unless all three are set). Where production holds them is to be confirmed by engineering.
+
 **Order of operations for a release with a schema change:** apply the migration to the Neon branch first, then merge so that Workers Builds deploys.
 
 ## Connecting Claude (MCP)
@@ -152,6 +154,10 @@ The app is an MCP server at **`https://awayday-strategic-initiatives.tech-dd8.wo
 | `add_elt_ask`, `update_elt_ask`, `remove_elt_ask` | editors, admins | Manages ELT asks and records decisions |
 | `add_measure`, `update_measure`, `set_primary_measure`, `remove_measure` | editors, admins, the SI's lead | Manages KPIs and leading measures, and which KPI drives % complete |
 | `add_measure_reading`, `remove_measure_reading` | editors, admins, the SI's lead | Logs or removes a measure's value |
+
+The review brief and Resources have their own tools (`src/lib/mcp-brief-tools.ts`; formats in `docs/review-brief-format.md`): `get_review_brief_format` and `list_review_metrics` (everyone); `lint_review_brief`, `compare_review_brief` and `send_review_brief` (editors, admins); `preview_review_brief`, `apply_review_brief` and `send_review_source` (admins).
+
+While the plan draft is on, `update_initiative` saves charter fields into the draft; the milestone, action-item and dependency tools, `create_initiative` and retirement on the SI page still write live (see ADR 0008, Consequences).
 
 Publishing and unpublishing a month, and deleting an initiative, stay in the app. The `remove_*` tools are marked destructive, so Claude apps can ask before running them.
 
@@ -199,7 +205,7 @@ Then run `/mcp` in Claude Code and choose **Authenticate** for `awayday`. Your b
 
 ## Notes
 
-- **Attachments:** files are stored at `attachments/<initiativeId>/<attachmentId>` in R2. They are served only through `/api/attachments/<id>`, which checks the session, always downloads rather than displaying inline, and is audited. The `imports/` prefix is reserved for FY27 imports.
+- **Attachments (legacy):** the app has had no initiative file upload since 2026-10-27; files stored before then are at `attachments/<initiativeId>/<attachmentId>` in R2. They are served only through `/api/attachments/<id>`, which checks the session, always downloads rather than displaying inline, and is audited. The `imports/` prefix is reserved for FY27 imports.
 - **Rate limits:** Better Auth's limiter uses the `rateLimit` table, because Workers isolates don't share memory. Client IP comes from `cf-connecting-ip`.
 - **Entra SSO:** the code is present but inert until `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` and `MICROSOFT_TENANT_ID` are set.
 

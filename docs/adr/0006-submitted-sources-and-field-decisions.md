@@ -1,6 +1,6 @@
 # ADR 0006 — Submitted sources with versions, and per-field decisions (My Sources)
 
-Status: proposed (local, 2026-12-01). Supersedes nothing; builds on ADR 0005 (review brief).
+Status: proposed; implemented and merged to `master` in PR #39 (2026-12-01). Supersedes nothing; builds on ADR 0005 (review brief).
 
 ## Context
 
