@@ -38,11 +38,6 @@ function validPeriod(id: string | null | undefined): id is string {
   return Boolean(id && PERIOD_PATTERN.test(id));
 }
 
-async function isPublished(id: string): Promise<boolean> {
-  const row = await prisma.reviewPeriod.findUnique({ where: { id }, select: { status: true } });
-  return row?.status === "PUBLISHED";
-}
-
 /** See futureMonthError: `started` is whether the month's review is stored. */
 const notStarted = (actor: Actor, id: string, started: boolean): { ok: false; error: string } | null => {
   const error = futureMonthError(id, { started, admin: actor.role === "admin" });
@@ -219,7 +214,11 @@ export async function savePillarMeasure(actor: Actor, input: PillarMeasureInput)
   if (!canEdit(actor.role)) return FORBIDDEN;
   const id = input.periodId;
   if (!validPeriod(id)) return UNKNOWN_MONTH;
-  if (await isPublished(id)) return LOCKED;
+  const review = await prisma.reviewPeriod.findUnique({ where: { id }, select: { status: true } });
+  if (review?.status === "PUBLISHED") return LOCKED;
+  // A value or a status here stores the month (its review row, or an observation): the same rule as every other write.
+  const early = notStarted(actor, id, review !== null);
+  if (early) return early;
   const plan = await getActivePlan();
   const area = await prisma.strategicArea.findUnique({
     where: { id: input.areaId },

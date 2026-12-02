@@ -23,6 +23,11 @@ vi.mock("@/lib/session", () => ({
     return { user: { id: "u1", name: "Ada", role: m.role } };
   }),
   requireApp: vi.fn(async () => ({ user: { id: "u1", name: "Ada", role: m.role } })),
+  requireAdmin: vi.fn(async () => {
+    if (m.role !== "admin") throw new Error("REDIRECT /");
+    return { user: { id: "u1", name: "Ada", role: m.role } };
+  }),
+  canEdit: (role?: string | null) => role === "admin" || role === "editor",
 }));
 vi.mock("@/lib/rate-limit", () => ({ rateLimit: vi.fn(async () => ({ allowed: true, retryAfterSec: 0 })) }));
 vi.mock("@/lib/active-plan", () => ({ activePlanInitiativeWhere: vi.fn(async () => ({})), getActivePlan: vi.fn() }));
@@ -93,6 +98,14 @@ describe("AI features switch", () => {
     expect(await draftFromName("New SI", "y".repeat(201))).toMatchObject({ ok: false });
     expect(m.complete).not.toHaveBeenCalled();
     expect(await draftFromName("New SI", "Grow new units")).toMatchObject({ ok: true });
+  });
+
+  it("keeps the charter assists to editors and admins, and the draft from a name to admins, as their buttons are", async () => {
+    m.role = "user";
+    expect((await assistCharter("i1", "objective")).ok).toBe(false);
+    m.role = "editor";
+    expect((await draftFromName("New SI", "")).ok).toBe(false);
+    expect(m.complete).not.toHaveBeenCalled();
   });
 
   it("scopes Ask by the session's role, not the question", async () => {

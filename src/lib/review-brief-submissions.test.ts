@@ -9,11 +9,12 @@ const m = vi.hoisted(() => ({
   upsertSetting: vi.fn(),
   audit: vi.fn(),
   role: "admin",
+  period: { id: "2026-10" } as { id: string } | null,
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     setting: { findUnique: vi.fn(async () => m.policy), upsert: m.upsertSetting },
-    reviewPeriod: { upsert: m.upsertPeriod },
+    reviewPeriod: { upsert: m.upsertPeriod, findUnique: vi.fn(async () => m.period) },
     reviewBriefSubmission: { create: m.create },
   },
 }));
@@ -85,6 +86,23 @@ describe("submitReviewBrief", () => {
     expect(await submitReviewBrief(editor, BRIEF, "MCP")).toMatchObject({ ok: false, error: expect.stringMatching(/role/) });
     expect(m.create).not.toHaveBeenCalled();
     expect(await submitReviewBrief(admin, BRIEF, "MCP")).toMatchObject({ ok: true });
+  });
+
+  it("refuses a brief for a month that hasn't started from anyone but an admin: storing it would open the month for everyone", async () => {
+    m.policy = { value: "editors" };
+    m.period = null;
+    const future = BRIEF.replace("period: 2026-10", "period: 2099-12");
+    m.state = { ...STATE, period: "2099-12" };
+    try {
+      expect(await submitReviewBrief(editor, future, "MCP")).toMatchObject({ ok: false, error: expect.stringMatching(/December 2099 hasn't started/) });
+      expect(m.upsertPeriod).not.toHaveBeenCalled();
+      expect(m.create).not.toHaveBeenCalled();
+      expect(await submitReviewBrief(admin, future, "MCP")).toMatchObject({ ok: true, period: "2099-12" });
+    } finally {
+      m.period = { id: "2026-10" };
+      m.state = STATE;
+      m.policy = null;
+    }
   });
 
   it("refuses while sending is off, and for roles the setting excludes, storing nothing", async () => {

@@ -91,8 +91,10 @@ const SOURCE_KEY = /^S\d{1,3}$/;
 // Keys as stored, e.g. FY27:M&A or user_review:cash_cac; the plan checks they exist.
 const METRIC_KEY = /^[A-Za-z0-9][A-Za-z0-9_:.&+\/-]{0,119}$/;
 const AREA_CODE = /^[A-Za-z0-9&][A-Za-z0-9&_.-]{0,39}$/;
-// An HTML tag, comment or entity-encoded tag. Plain "<12%" or "a < b" is fine.
-const HTML = /<\/?[a-z!][^>]*>|&lt;\/?[a-z]/i;
+// An HTML tag, comment or entity-encoded tag (named or numeric). Plain "<12%" or "a < b" is fine.
+const HTML = /<\/?[a-z!][^>]*>|(?:&lt;|&#0*60;|&#x0*3c;)\/?[a-z]/i;
+// A tag opened on one line and closed on a later one: an item's lines are joined when it is stored.
+const HTML_ACROSS_LINES = /<\/?[a-z!][^<>\n]*\n[^<>]*>/gi;
 const DASHES = new Set(["", "—", "–", "-", "n/a", "na"]);
 
 export const R2_SOURCE_PREFIX = "review-sources/";
@@ -261,6 +263,10 @@ export function lintReviewBrief(text: string): LintResult {
     if (HTML.test(raw)) diagnostics.push({ line: index + 1, severity: "error", rule: "no-html", message: "HTML is not allowed in a brief.", hint: "Write plain text; the review renders it safely as text." });
     if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(raw)) diagnostics.push({ line: index + 1, severity: "error", rule: "control-character", message: "This line contains a control character." });
   });
+  const joined = lines.join("\n");
+  for (const tag of joined.matchAll(HTML_ACROSS_LINES)) {
+    diagnostics.push({ line: joined.slice(0, tag.index).split("\n").length, severity: "error", rule: "no-html", message: "HTML is not allowed in a brief (a tag split across lines).", hint: "Write plain text; the review renders it safely as text." });
+  }
 
   // Front matter.
   let i = 0;

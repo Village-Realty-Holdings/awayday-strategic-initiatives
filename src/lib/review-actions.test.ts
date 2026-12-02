@@ -80,11 +80,16 @@ describe("saveInitiativeUpdate", () => {
     expect(m.audit).toHaveBeenCalledWith("u-kyle", "CREATE", "InitiativeUpdate", "upd1", expect.anything());
   });
 
-  it("drops an unknown status and a free-text period", async () => {
+  it("drops an unknown status, bounds the texts, and refuses an update with no month or a free-text one", async () => {
     m.initiativeFindUnique.mockResolvedValue({ id: "i1", ownerUserId: null, teamLead: "Kyle Sullivan" });
-    m.recordSiUpdate.mockResolvedValue({ id: "upd2", reportingPeriod: null });
-    await saveInitiativeUpdate(form({ initiativeId: "i1", status: "GREAT", reportingPeriod: "October 2026" }));
-    expect(m.recordSiUpdate.mock.calls[0][0]).toMatchObject({ status: null, reportingPeriod: null });
+    m.recordSiUpdate.mockResolvedValue({ id: "upd2", reportingPeriod: "2026-09" });
+    await saveInitiativeUpdate(form({ initiativeId: "i1", status: "GREAT", reportingPeriod: "2026-09", update: "x".repeat(12_000) }));
+    expect(m.recordSiUpdate.mock.calls[0][0]).toMatchObject({ status: null, reportingPeriod: "2026-09" });
+    expect(m.recordSiUpdate.mock.calls[0][0].update).toHaveLength(10_000);
+    // No month would skip the published-month lock and count as the SI's newest update.
+    for (const reportingPeriod of ["October 2026", ""]) await expect(saveInitiativeUpdate(form({ initiativeId: "i1", status: "ON_TRACK", reportingPeriod }))).rejects.toThrow("REDIRECT /inbox");
+    await expect(saveInitiativeUpdate(form({ initiativeId: "i1", status: "ON_TRACK", returnTo: "initiative" }))).rejects.toThrow("REDIRECT /initiatives/i1");
+    expect(m.recordSiUpdate).toHaveBeenCalledTimes(1);
   });
 
   it("goes back to the SI page when saved from there", async () => {

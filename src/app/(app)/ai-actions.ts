@@ -1,7 +1,8 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { requireApp } from "@/lib/session";
+import { requireAppEditor } from "@/lib/app-guards";
+import { requireAdmin, requireApp } from "@/lib/session";
 import { activePlanInitiativeWhere } from "@/lib/active-plan";
 import { complete, HOUSE_STYLE } from "@/lib/ai";
 import { getAiFeatures } from "@/lib/ai-features";
@@ -54,7 +55,8 @@ const CHARTER_TASKS: Record<string, string> = {
 
 export async function assistCharter(initiativeId: string, kind: string): Promise<AiResult> {
   try {
-    const session = await requireApp("initiatives");
+    // As its buttons: the charter assists are offered to editors and admins.
+    const session = await requireAppEditor();
     const ai = await getAiFeatures();
     if (!ai.available) return { ok: false, error: ai.reason ?? "AI features are unavailable." };
     const throttled = await aiThrottle(session.user.id);
@@ -93,7 +95,8 @@ export async function assistCharter(initiativeId: string, kind: string): Promise
 
 export async function draftFromName(name: string, cim: string): Promise<AiResult> {
   try {
-    const session = await requireApp("initiatives");
+    // As its button: on the new-initiative page, which is the admins'.
+    const session = await requireAdmin();
     const ai = await getAiFeatures();
     if (!ai.available) return { ok: false, error: ai.reason ?? "AI features are unavailable." };
     const throttled = await aiThrottle(session.user.id);

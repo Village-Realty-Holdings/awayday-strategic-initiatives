@@ -72,6 +72,11 @@ describe("lintReviewBrief", () => {
     expect(rules(VALID.replace("A storm hit two regions.", "<script>alert(1)</script>"))).toContain("error:no-html");
     // A less-than sign in prose is not HTML.
     expect(rules(VALID.replace("A storm hit two regions.", "Churn stayed < 12% and <11% stretch."))).not.toContain("error:no-html");
+    // A tag split across the lines of one item (they are joined when stored), and a tag written with numeric entities.
+    expect(rules(VALID.replace("A storm hit two regions.", "A storm <img src=x\n  onerror=alert(1)> hit."))).toContain("error:no-html");
+    expect(rules(VALID.replace("A storm hit two regions.", "&#60;script&#62;alert(1)&#60;/script&#62; and &#x3C;b&#x3E;"))).toContain("error:no-html");
+    // Two comparisons on two lines are not a tag.
+    expect(rules(VALID.replace("A storm hit two regions.", "Churn stayed < 12%\n  and margin > 30%."))).not.toContain("error:no-html");
   });
 
   it("requires front matter with a month", () => {

@@ -34,9 +34,26 @@ describe("app entry guards", () => {
     expect(entries.filter((f) => SESSION_ONLY.test(f.text)).map((f) => f.path)).toEqual([]);
   });
 
-  it("every server action file calls a guard that checks app access", () => {
+  it("every exported server action calls a guard that checks app access, itself or through a helper of its file that does", () => {
     const actions = all.filter((f) => /^["']use server["'];?/m.test(f.text));
     expect(actions.length).toBeGreaterThan(10);
-    expect(actions.filter((f) => !APP_GUARD.test(f.text)).map((f) => f.path)).toEqual([]);
+    // A guard named in a comment guards nothing.
+    const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+    const unguarded: string[] = [];
+    let seen = 0;
+    for (const f of actions) {
+      const text = code(f.text);
+      // Top-level declarations, each with its body (up to the next one).
+      const parts = text.split(/^(?=(?:export\s+)?(?:async\s+)?function\s+\w+|(?:export\s+)?const\s+\w+\s*=)/m);
+      const name = (part: string) => /^(?:export\s+)?(?:async\s+)?function\s+(\w+)|^(?:export\s+)?const\s+(\w+)/.exec(part)?.slice(1).find(Boolean);
+      const helpers = parts.filter((p) => !p.startsWith("export") && APP_GUARD.test(p)).map(name).filter((n): n is string => !!n);
+      const viaHelper = helpers.length > 0 ? new RegExp(`\\b(?:${helpers.join("|")})\\(`) : null;
+      for (const part of parts.filter((p) => /^export\s+(?:async\s+function|const\s+\w+\s*=\s*(?:async|\w+\())/.test(p))) {
+        seen++;
+        if (!APP_GUARD.test(part) && !(viaHelper && viaHelper.test(part))) unguarded.push(`${f.path}: ${name(part)}`);
+      }
+    }
+    expect(seen).toBeGreaterThan(80);
+    expect(unguarded).toEqual([]);
   });
 });

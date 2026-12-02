@@ -68,19 +68,43 @@ describe("updateInitiative", () => {
 });
 
 describe("the charter's tables on the form", () => {
-  it("audits what each table gained and lost, with who did it", async () => {
+  const updatedAt = new Date("2026-11-01T00:00:00Z");
+  const stored = [
+    { id: "riskrow0001", risk: "Kept", mitigation: null, owner: null, order: 0 },
+    { id: "riskrow0002", risk: "Old risk", mitigation: "Watch it", owner: null, order: 1 },
+  ];
+  const setup = async () => {
     const { prisma } = await import("@/lib/prisma");
-    const { audit } = await import("@/lib/audit");
-    const updatedAt = new Date("2026-11-01T00:00:00Z");
     m.findUnique.mockResolvedValue({ id: "i1", updatedAt });
     m.update.mockResolvedValue({ id: "i1" });
-    vi.mocked(prisma.initiativeRisk.findMany).mockResolvedValueOnce([{ id: "riskrow0001" }, { id: "riskrow0002" }] as never);
+    vi.mocked(prisma.initiativeRisk.findMany).mockResolvedValueOnce(stored as never);
     const risks = { findMany: prisma.initiativeRisk.findMany, deleteMany: vi.fn(), update: vi.fn(), createMany: vi.fn() };
     Object.assign(prisma.initiativeRisk, risks);
-    const fd = form({ id: "i1", updatedAt: updatedAt.toISOString(), name: "Renamed", risksJson: JSON.stringify([{ id: "riskrow0001", risk: "Kept", mitigation: "", owner: "" }, { risk: "New", mitigation: "", owner: "" }]) });
-    await expect(updateInitiative(fd)).rejects.toThrow("REDIRECT /initiatives/i1");
+    const auditLog = { create: vi.fn((x: unknown) => x) };
+    Object.assign(prisma, { auditLog });
+    return { prisma, risks, auditLog };
+  };
+  const post = (risksJson: string) => form({ id: "i1", updatedAt: updatedAt.toISOString(), name: "Renamed", risksJson });
+
+  it("audits what each table gained and lost, in the same transaction as the rows, and leaves an unchanged row alone", async () => {
+    const { prisma, risks, auditLog } = await setup();
+    await expect(updateInitiative(post(JSON.stringify([{ id: "riskrow0001", risk: "Kept", mitigation: "", owner: "" }, { risk: "New", mitigation: "", owner: "" }])))).rejects.toThrow("REDIRECT /initiatives/i1");
     expect(risks.deleteMany).toHaveBeenCalledWith({ where: { initiativeId: "i1", id: { in: ["riskrow0002"] } } });
-    expect(audit).toHaveBeenCalledWith("u-ed", "UPDATE", "Initiative", "i1", { after: { charterTables: { risks: { created: 1, updated: 1, removed: ["riskrow0002"] } } } });
+    expect(risks.update).not.toHaveBeenCalled();
+    const row = { data: { userId: "u-ed", action: "UPDATE", entity: "Initiative", entityId: "i1", after: { charterTables: { risks: { created: 1, updated: [], removed: [{ id: "riskrow0002", text: "Old risk" }] } } } } };
+    expect(auditLog.create).toHaveBeenCalledWith(row);
+    expect(vi.mocked(prisma.$transaction).mock.calls[0][0]).toContainEqual(row);
+  });
+
+  it("refuses a table it can't read, or one longer than a charter holds, before anything is saved: the rows it left out would be deleted", async () => {
+    const { prisma, risks } = await setup();
+    const tooMany = JSON.stringify(Array.from({ length: 51 }, (_, i) => ({ risk: `Risk ${i}` })));
+    for (const [json, message] of [["", /risks couldn't be read/], ["{not json", /risks couldn't be read/], ['{"risk":"x"}', /risks couldn't be read/], [tooMany, /At most 50 rows in risks/]] as const) {
+      expect(await updateInitiative(post(json))).toEqual({ error: expect.stringMatching(message) });
+    }
+    expect(m.update).not.toHaveBeenCalled();
+    expect(risks.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
 

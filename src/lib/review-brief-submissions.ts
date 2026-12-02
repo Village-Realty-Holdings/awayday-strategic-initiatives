@@ -6,7 +6,7 @@ import { lintReviewBrief, REVIEW_BRIEF_MAX_BYTES, type BriefSource, type Diagnos
 import { planReviewBrief } from "@/lib/review-brief-plan";
 import { loadBriefState } from "@/lib/review-brief-state";
 import { compareReviewBrief, type BriefComparison } from "@/lib/review-brief-compare";
-import { PERIOD_PATTERN } from "@/lib/review-model";
+import { PERIOD_PATTERN, futureMonthError } from "@/lib/review-model";
 import type { Actor } from "@/lib/review-edits";
 
 // Briefs sent in over MCP (or pasted on Admin › Review brief). Sending stores the brief for
@@ -61,6 +61,10 @@ export async function submitReviewBrief(actor: Actor, text: string, via: "MCP" |
   if (errors.length > 0 || !plan.period) return { ok: false, error: `The brief has ${errors.length || 1} error${errors.length === 1 ? "" : "s"}. Fix them and send it again.`, diagnostics };
 
   const period = plan.period;
+  // Sending a brief stores its month's review: a month that hasn't started is an admin's to start (see futureMonthError).
+  const started = (await prisma.reviewPeriod.findUnique({ where: { id: period }, select: { id: true } })) !== null;
+  const early = futureMonthError(period, { started, admin: actor.role === "admin" });
+  if (early) return { ok: false, error: early };
   const contentHash = createHash("sha256").update(text).digest("hex");
   await prisma.reviewPeriod.upsert({ where: { id: period }, create: { id: period, preparedBy: actor.name }, update: {} });
   const row = await prisma.reviewBriefSubmission.create({

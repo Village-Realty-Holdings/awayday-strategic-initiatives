@@ -13,6 +13,7 @@ import { parseDollars } from "@/lib/initiatives";
 import { initiativeOwnerMatches } from "@/lib/review-model";
 import { diffRows, parseDependencyRows, parseMilestoneRows, parseRiskRows, splitByWhen } from "@/lib/charter-rows";
 import * as edits from "@/lib/initiative-edits";
+import { CHARTER_RULES } from "@/lib/charter-export";
 import type { Table } from "@/lib/charter-import-plan";
 import { DRAFT_SWITCHED, saveCharterForm, siTarget, type SiTarget } from "@/lib/plan-draft-edits";
 import type { Actor } from "@/lib/review-edits";
@@ -48,52 +49,75 @@ function parseFields(fd: FormData) {
 // Dependencies are the DEPENDENCY action items; plain actions aren't touched.
 async function saveCharterRows(userId: string, initiativeId: string, fd: FormData) {
   const [risks, deps, milestones] = await Promise.all([
-    prisma.initiativeRisk.findMany({ where: { initiativeId }, select: { id: true } }),
-    prisma.initiativeActionItem.findMany({ where: { initiativeId, kind: "DEPENDENCY" }, select: { id: true } }),
-    prisma.initiativeMilestone.findMany({ where: { initiativeId }, select: { id: true } }),
+    prisma.initiativeRisk.findMany({ where: { initiativeId }, select: { id: true, risk: true, mitigation: true, owner: true, order: true } }),
+    prisma.initiativeActionItem.findMany({ where: { initiativeId, kind: "DEPENDENCY" }, select: { id: true, title: true, owner: true, dueAt: true, byWhen: true, order: true } }),
+    prisma.initiativeMilestone.findMany({ where: { initiativeId }, select: { id: true, title: true, owner: true, dueAt: true, order: true } }),
   ]);
   const ops = [];
-  // What each table gained and lost, for the audit row (who removed a risk, and when).
-  const tables: Record<string, { created: number; updated: number; removed: string[] }> = {};
+  // What each table gained, changed and lost, for the audit row (who removed which risk, and when).
+  const tables: Record<string, { created: number; updated: string[]; removed: { id: string; text: string }[] }> = {};
+  const same = (a: Record<string, unknown>, b: Record<string, unknown>) => Object.keys(b).every((k) => (a[k] instanceof Date ? (a[k] as Date).getTime() : (a[k] ?? null)) === (b[k] instanceof Date ? (b[k] as Date).getTime() : (b[k] ?? null)));
+  /** The rows of one table that really change, and what the audit says of it. */
+  function plan<S extends { id: string }, P extends { id?: string }>(name: string, stored: S[], posted: P[], data: (r: P) => Record<string, unknown>, text: (s: S) => string) {
+    const { create, update, remove } = diffRows(posted, stored.map((r) => r.id));
+    const byId = new Map(stored.map((r) => [r.id, r]));
+    const changed = update.filter((r) => !same(byId.get(r.id) as Record<string, unknown>, data(r)));
+    if (create.length > 0 || changed.length > 0 || remove.length > 0) tables[name] = { created: create.length, updated: changed.map((r) => r.id), removed: remove.map((id) => ({ id, text: text(byId.get(id)!).slice(0, 300) })) };
+    return { create, changed, remove };
+  }
 
   if (fd.has("risksJson")) {
     const posted = parseRiskRows(str(fd, "risksJson"));
-    const { create, update, remove } = diffRows(posted, risks.map((r) => r.id));
     const data = (r: (typeof posted)[number]) => ({ risk: r.risk, mitigation: r.mitigation || null, owner: r.owner || null, order: posted.indexOf(r) });
-    tables.risks = { created: create.length, updated: update.length, removed: remove };
-    ops.push(prisma.initiativeRisk.deleteMany({ where: { initiativeId, id: { in: remove } } }));
-    ops.push(...update.map((r) => prisma.initiativeRisk.update({ where: { id: r.id }, data: data(r) })));
+    const { create, changed, remove } = plan("risks", risks, posted, data, (r) => r.risk);
+    if (remove.length) ops.push(prisma.initiativeRisk.deleteMany({ where: { initiativeId, id: { in: remove } } }));
+    ops.push(...changed.map((r) => prisma.initiativeRisk.update({ where: { id: r.id }, data: data(r) })));
     if (create.length) ops.push(prisma.initiativeRisk.createMany({ data: create.map((r) => ({ initiativeId, ...data(r) })) }));
   }
 
   if (fd.has("dependenciesJson")) {
     const posted = parseDependencyRows(str(fd, "dependenciesJson"));
-    const { create, update, remove } = diffRows(posted, deps.map((r) => r.id));
     const data = (r: (typeof posted)[number]) => ({ title: r.need, owner: r.fromWhom, ...splitByWhen(r.byWhen), order: posted.indexOf(r) });
-    tables.dependencies = { created: create.length, updated: update.length, removed: remove };
-    ops.push(prisma.initiativeActionItem.deleteMany({ where: { initiativeId, kind: "DEPENDENCY", id: { in: remove } } }));
-    ops.push(...update.map((r) => prisma.initiativeActionItem.update({ where: { id: r.id }, data: data(r) })));
+    const { create, changed, remove } = plan("dependencies", deps, posted, data, (r) => r.title);
+    if (remove.length) ops.push(prisma.initiativeActionItem.deleteMany({ where: { initiativeId, kind: "DEPENDENCY", id: { in: remove } } }));
+    ops.push(...changed.map((r) => prisma.initiativeActionItem.update({ where: { id: r.id }, data: data(r) })));
     if (create.length) ops.push(prisma.initiativeActionItem.createMany({ data: create.map((r) => ({ initiativeId, kind: "DEPENDENCY", ...data(r) })) }));
   }
 
   if (fd.has("milestonesJson")) {
     const posted = parseMilestoneRows(str(fd, "milestonesJson"));
-    const { create, update, remove } = diffRows(posted, milestones.map((r) => r.id));
     const data = (r: (typeof posted)[number]) => ({
       title: r.title,
       owner: r.owner || null,
       dueAt: r.dueAt ? new Date(`${r.dueAt}T00:00:00.000Z`) : null,
       order: posted.indexOf(r),
     });
-    tables.milestones = { created: create.length, updated: update.length, removed: remove };
-    ops.push(prisma.initiativeMilestone.deleteMany({ where: { initiativeId, id: { in: remove } } }));
-    ops.push(...update.map((r) => prisma.initiativeMilestone.update({ where: { id: r.id }, data: data(r) })));
+    const { create, changed, remove } = plan("milestones", milestones, posted, data, (r) => r.title);
+    if (remove.length) ops.push(prisma.initiativeMilestone.deleteMany({ where: { initiativeId, id: { in: remove } } }));
+    ops.push(...changed.map((r) => prisma.initiativeMilestone.update({ where: { id: r.id }, data: data(r) })));
     if (create.length) ops.push(prisma.initiativeMilestone.createMany({ data: create.map((r) => ({ initiativeId, ...data(r) })) }));
   }
 
   if (ops.length === 0) return;
+  // The audit row in the same transaction: rows never change without it.
+  ops.push(prisma.auditLog.create({ data: { userId, action: "UPDATE", entity: "Initiative", entityId: initiativeId, after: { charterTables: tables } } }));
   await prisma.$transaction(ops);
-  if (Object.values(tables).some((t) => t.created > 0 || t.removed.length > 0 || t.updated > 0)) await audit(userId, "UPDATE", "Initiative", initiativeId, { after: { charterTables: tables } });
+}
+
+/** Why the form's posted tables can't be saved, or null: a table that can't be read, or is longer than a charter holds, is refused rather than read as fewer rows (the rows it left out would be deleted). */
+function postedTablesError(fd: FormData): string | null {
+  for (const [field, name] of [["risksJson", "risks"], ["dependenciesJson", "dependencies"], ["milestonesJson", "milestones"]] as const) {
+    if (!fd.has(field)) continue;
+    let raw: unknown = null;
+    try {
+      raw = JSON.parse(String(fd.get(field) ?? ""));
+    } catch {
+      raw = null;
+    }
+    if (!Array.isArray(raw)) return `The ${name} couldn't be read; nothing was saved.`;
+    if (raw.length > CHARTER_RULES.rowsMax) return `At most ${CHARTER_RULES.rowsMax} rows in ${name}; nothing was saved. Remove some on the initiative's page first.`;
+  }
+  return null;
 }
 
 // Form actions for the initiative pages. The edits themselves (permissions,
@@ -140,6 +164,8 @@ export async function updateInitiative(formData: FormData): Promise<Refused> {
   if (formData.has("draftShown")) return { error: target.kind === "error" ? target.error : DRAFT_SWITCHED };
   const session = await requireAppEditor();
   if (target.kind === "error") return { error: target.error };
+  const tables = postedTablesError(formData);
+  if (tables) return { error: tables };
   const result = await edits.updateInitiativeCharter(session.user, id, parseFields(formData), String(formData.get("updatedAt")));
   if (!result.ok) {
     // Optimistic concurrency: someone else saved since this form was loaded.

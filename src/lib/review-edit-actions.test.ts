@@ -417,6 +417,13 @@ describe("editMeasureValue", () => {
     expect(m.obsCreate).not.toHaveBeenCalled();
   });
 
+  it("refuses a month that hasn't started from an editor, so a value or status there can't open it for everyone", async () => {
+    m.session.user.role = "editor";
+    m.periodFindUnique.mockResolvedValue(null);
+    for (const fields of [{ value: "1" }, { pillarStatus: "AHEAD" }] as Record<string, string>[]) expect(await editMeasureValue(form({ periodId: "2099-12", areaId: "a1", ...fields }))).toMatchObject({ ok: false, error: expect.stringMatching(/December 2099 hasn't started/) });
+    expect(m.transaction).not.toHaveBeenCalled();
+  });
+
   it("refuses a published month, another plan's area, and an area without a KPI", async () => {
     m.periodFindUnique.mockResolvedValueOnce({ status: "PUBLISHED" });
     expect((await editMeasureValue(form({ periodId: "2026-10", areaId: "a1", value: "1" }))).ok).toBe(false);

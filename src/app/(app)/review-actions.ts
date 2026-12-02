@@ -37,6 +37,11 @@ export async function saveInitiativeUpdate(formData: FormData) {
   const initiativeId = String(formData.get("initiativeId") ?? "");
   const rawPeriod = str(formData, "reportingPeriod");
   const period = rawPeriod && PERIOD_PATTERN.test(rawPeriod) ? rawPeriod : null;
+  // The form always names its month. An update with none would skip the published-month lock and count as the SI's newest.
+  if (!period) {
+    await flash("Choose the month this update is for.", "error");
+    redirect(str(formData, "returnTo") === "initiative" && initiativeId ? `/initiatives/${initiativeId}` : "/inbox");
+  }
   const [initiative, review] = await Promise.all([
     prisma.initiative.findUnique({
       where: { id: initiativeId },
@@ -59,8 +64,9 @@ export async function saveInitiativeUpdate(formData: FormData) {
   const created = await recordSiUpdate({
     initiativeId,
     status,
-    update: str(formData, "update"),
-    pathForward: str(formData, "pathForward"),
+    // Bounded as the same update is over MCP (review-edits.ts addSiUpdate).
+    update: str(formData, "update")?.slice(0, 10_000) ?? null,
+    pathForward: str(formData, "pathForward")?.slice(0, 10_000) ?? null,
     reportingPeriod: period,
     updatedBy: session.user.name,
   });
