@@ -37,6 +37,15 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
   const mapping = deck.mapping as DeckMapping;
   // While the plan draft is on, the deck's proposals go into it (PR P5).
   const inDraft = await loadDeckDraftView(deck);
+  if (inDraft?.error)
+    return (
+      <div className={PAGE_FRAME}>
+        <PageHeader title={deck.fileName} description="Charter deck review" />
+        <p role="alert" className="mt-4 text-sm text-destructive">
+          The plan draft can&apos;t be read, so this deck can&apos;t be reviewed against it: {inDraft.error}
+        </p>
+      </div>
+    );
   if (inDraft) return <DraftDeckReview deck={deck} content={content} mapping={mapping} view={inDraft} show={rawShow} ai={(await getAiFeatures()).available} />;
   // AI items are the plan draft's: the review against live neither shows nor applies them.
   const parsed = deck.items.filter((i) => i.origin !== "AI");

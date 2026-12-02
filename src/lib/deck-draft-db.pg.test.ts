@@ -328,8 +328,13 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
     const id = await own([charter(4, "Widget coaching", { target: "T-20" })], { 4: si(1) });
     const key = `${si(1)}:quantTarget`;
     const shown = await seen([key], id);
+    const revision = async () => (await db.planDraft.findUniqueOrThrow({ where: { id: draftId } })).revision;
+    const before = await revision();
     expect(await deckDb.rejectDeckItems(bob, { ...shown, decision: "REJECT" })).toMatchObject({ ok: true });
     expect(await deckDb.rejectDeckItems(admin, { ...(await seen([key], id)), decision: "CLEAR" })).toMatchObject({ ok: true });
+    expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+    // None of these changed the draft, so its revision (which open Changes lists watch) hasn't moved.
+    expect(await revision()).toBe(before);
     const audits = await db.auditLog.findMany({ where: { entity: "DeckExtraction", entityId: id }, orderBy: { createdAt: "asc" } });
     expect(audits.map((a) => a.before)).toMatchObject([{ items: [{ key, decision: null, decidedBy: null }] }, { items: [{ key, decision: "REJECT", decidedBy: "Bob Admin" }] }]);
 

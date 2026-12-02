@@ -41,6 +41,9 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/plan/draft/changes",
   useRouter: () => ({ refresh: () => {} }),
 }));
+// AI features on: a redo of an AI-inferred change asks (the real switch is a shared row that the AI fill tests flip).
+vi.mock("@/lib/ai-features", () => ({ getAiFeatures: async () => ({ available: true, reason: null }) }));
+
 // The session guards as src/lib/session.ts has them, for whoever is signed in.
 vi.mock("@/lib/session", async () => {
   const { hasApp } = await import("@/lib/apps");
@@ -607,11 +610,17 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       expect(await drafts.undoDraftChanges(people.admin, draftId, [gone.id])).toMatchObject({ ok: true });
       expect(await offered(back.id)).toBe("free");
       expect(await drafts.undoDraftChanges(people.admin, draftId, [back.id])).toMatchObject({ ok: true });
-      // Undoing an edit to a retired SI back to what is published is fine.
+      // With an edit still on it (baseline 49) the SI can't be retired: the edit could never be published.
       const last = (await open())[0];
-      await retire();
-      expect(await offered(last.id)).toBe("free");
+      const refused = await drafts.addDraftChanges(people.admin, draftId, [{ entity: "INITIATIVE", key: si(1), field: "retire", before: none, after: { retiredAt: "2026-11-24", retiredReason: "Done." }, expectedBefore: none }], { source: "MANUAL" });
+      expect(refused).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(`${si(1)} has unpublished changes in the draft (baseline)`) });
+      expect(await drafts.redoDraftChange(people.admin, draftId, gone.id)).toMatchObject({ ok: false, error: expect.stringContaining("has unpublished changes in the draft") });
+      // Once the edit is undone it can, and the draft publishes.
       expect(await drafts.undoDraftChanges(people.admin, draftId, [last.id])).toMatchObject({ ok: true });
+      await retire();
+      const { previewPublish } = await import("./plan-publish-db");
+      const p = await previewPublish(people.admin, draftId);
+      expect(p.ok ? p.preview.errors.filter((e) => e.includes(si(1))) : p.error).toEqual([]);
     });
 
     it("leaves redoing a deck's change to admins, so nobody else overturns a rejection", async () => {

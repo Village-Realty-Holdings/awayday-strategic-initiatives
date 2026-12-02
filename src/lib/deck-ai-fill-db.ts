@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { AI_MODEL, complete } from "@/lib/ai";
-import { AiBudgetExceededError } from "@/lib/ai-budget";
+import { AiBudgetExceededError, assertAiBudget } from "@/lib/ai-budget";
 import { getAiFeatures } from "@/lib/ai-features";
 import { chargeAiCall } from "@/lib/ai-rate-limit";
 import { audit } from "@/lib/audit";
@@ -41,6 +41,8 @@ const NO_FILE = "This deck's file isn't kept in the app (it was uploaded as a Sh
 const FILE_GONE = "This deck's stored file can't be read. Upload the deck again to fill its gaps with AI.";
 const CALL_FAILED = "Claude could not be reached. Try again later.";
 const UNREADABLE = "Claude's answer couldn't be read.";
+/** Some calls' answers couldn't be read; the others' finds are stored. */
+const unreadableSome = (n: number, calls: number) => `Claude's answer couldn't be read for ${n} of the ${calls} calls; the slides they covered stay blank. Fill gaps again to retry them.`;
 
 /** `stopped`: why the run ended before its last call; what it found by then is stored. */
 export type AiFillRun = { calls: number; items: number; dropped: number; stopped: string | null };
@@ -60,13 +62,13 @@ async function readSlides(deck: { storageKey: string | null; contentHash: string
   }
 }
 
-/** One call to Claude for one batch of gaps: the fills that passed the checks, how many didn't, and why the run stops when the answer can't be read. */
-async function askBatch(actor: Actor, gaps: readonly Gap[], slides: ReadonlyMap<number, Slide>): Promise<{ fills: AiFill[]; dropped: number; stopped: string | null }> {
+/** One call to Claude for one batch of gaps: the fills that passed the checks, how many didn't, and `unreadable` when the answer couldn't be read at all. */
+async function askBatch(actor: Actor, gaps: readonly Gap[], slides: ReadonlyMap<number, Slide>): Promise<{ fills: AiFill[]; dropped: number; stopped: string | null; unreadable?: boolean }> {
   const { system, user } = buildFillPrompt(gaps, slides);
   // No retries: each call was charged to the rate limit once.
   const answer = parseFillResponse(await complete({ system, user, maxTokens: MAX_OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS, maxRetries: 0, context: { module: "INITIATIVES", feature: "deck-ai-fill", userId: actor.id } }));
   // An answer that isn't the JSON asked for (cut off, say) gives nothing: the checks never saw a value.
-  if (!answer.ok) return { fills: [], dropped: 0, stopped: UNREADABLE };
+  if (!answer.ok) return { fills: [], dropped: 0, stopped: null, unreadable: true };
   const { kept, dropped } = checkFills(answer.fills, gaps, slides);
   const at = new Date().toISOString();
   return { fills: kept.map((f) => ({ ...f, model: AI_MODEL, at })), dropped: dropped.length + answer.dropped.length, stopped: null };
@@ -129,9 +131,20 @@ export async function fillDeckGaps(actor: Actor, id: unknown, bucket?: Bucket): 
   };
 
   let stopped: string | null = null;
+  let unreadable = 0;
   for (const batch of batchGaps(gaps)) {
-    // Before each call: the switch may have gone off, and each call counts against the shared limit.
-    stopped = (await off()) ?? (await chargeAiCall(actor.id));
+    // Before each call: the switch may have gone off, the month's budget may be spent (checked before the charge, so a
+    // call that is never made isn't counted), and each call counts against the shared limit.
+    stopped = await off();
+    if (!stopped) {
+      try {
+        await assertAiBudget();
+      } catch (e) {
+        if (!(e instanceof AiBudgetExceededError)) throw e;
+        stopped = e.message;
+      }
+    }
+    stopped ??= await chargeAiCall(actor.id);
     if (stopped) break;
     let answer: Awaited<ReturnType<typeof askBatch>>;
     try {
@@ -151,10 +164,13 @@ export async function fillDeckGaps(actor: Actor, id: unknown, bucket?: Bucket): 
     if (!saved.ok) return run.items > 0 ? { ...saved, error: `${saved.error} The ${run.items} AI ${run.items === 1 ? "value" : "values"} found before that ${run.items === 1 ? "is" : "are"} saved.` } : saved;
     run.items += saved.items;
     run.dropped += answer.dropped;
+    // An answer that can't be read (cut off, or prose) loses its own batch only: the batches are worked out the same
+    // way every run, so stopping here would keep every later slide from ever being asked.
+    if (answer.unreadable) unreadable++;
     stopped = answer.stopped;
     if (stopped) break;
   }
   // Nothing was asked: a refusal, not a run.
   if (run.calls === 0) return { ok: false, error: stopped ?? CALL_FAILED, status: 429 };
-  return { ok: true, ...run, stopped };
+  return { ok: true, ...run, stopped: stopped ?? (unreadable === 0 ? null : run.calls === 1 ? UNREADABLE : unreadableSome(unreadable, run.calls)) };
 }

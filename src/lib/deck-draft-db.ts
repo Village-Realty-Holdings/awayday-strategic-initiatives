@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { deckLabels, NEW_SI, type DeckContent, type DeckMapping, type StoredPlan } from "@/lib/deck-charters";
 import { isAiKey, isProposal, isWaiting, itemToken, namesRetirement, PROPOSES, proposalState, quoteNote, retireChange, retiringCode, sameProposal, storedFromState, type Proposal } from "@/lib/deck-draft";
 import { DECK_SELECT, deckChanges, readDeckInDraft, refreshInDraft, type DeckInDraft, type DeckRow } from "@/lib/deck-draft-plan";
-import { activeDraft, addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, run, undoChangesIn, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
+import { activeDraft, addChangesIn, DraftRefused, hold, loadDraft, MAX_CHANGES_PER_CALL, run, undoChangesIn, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
 import { loadDraftAccess } from "@/lib/plan-draft-access";
 import { getAiFeatures } from "@/lib/ai-features";
 import { prisma } from "@/lib/prisma";
@@ -47,7 +47,8 @@ export async function withDeck<T extends object>(actor: Actor, id: unknown, work
     if (!(await loadDraftAccess(tx, actor, draft?.plan.id ?? "")).admin) throw new DraftRefused(FORBIDDEN, 403);
     if (typeof id !== "string" || !id) throw new DraftRefused("Not found.", 404);
     if (!draft) throw new DraftRefused("The plan draft is switched off.", 403);
-    await lock(tx, draft.draftId);
+    // Held, not bumped: a comparison or a rejection changes nothing in the draft, and an accept or undo bumps the revision itself.
+    await hold(tx, draft.draftId);
     // The deck's row is locked too, while it is open: a discard (which doesn't
     // take the draft's lock) lands before this and refuses it, or waits for it.
     const { count } = await tx.deckExtraction.updateMany({ where: { id, status: { in: OPEN } }, data: { updatedAt: new Date() } });
@@ -197,7 +198,14 @@ export function undoDeckItem(actor: Actor, input: { id: unknown; key: unknown; c
     // A published change isn't among the draft's own any more, so the undo below wouldn't find it.
     const change = await tx.planChange.findUnique({ where: { id: item.changeId }, select: { releaseId: true } });
     if (change?.releaseId) throw new DraftRefused("That change is published; restore an earlier version instead.");
-    const { ids } = await undoChangesIn(tx, actor, draftId, [item.changeId]);
+    let ids: string[];
+    try {
+      ({ ids } = await undoChangesIn(tx, actor, draftId, [item.changeId]));
+    } catch (e) {
+      // This page undoes one proposal's change; the ones that depend on it are undone together on the Changes list.
+      if (e instanceof DraftRefused && e.conflict?.cascade) throw new DraftRefused(`${e.message} The plan draft's Changes list undoes them together.`, e.status, e.conflict);
+      throw e;
+    }
     await refreshInDraft(tx, deck.id, draftId, actor.name, { aiOn });
     return { undone: ids.length };
   });
@@ -272,6 +280,8 @@ export async function deckWaiting(db: Tx, decks: readonly { id: string; planCode
 }
 
 export type DeckDraftView = {
+  /** The draft can't be read (its message): the page says so, and nothing can be decided. */
+  error?: string;
   draftId: string;
   sis: StoredPlan["sis"];
   areas: StoredPlan["areas"];
@@ -286,7 +296,13 @@ export async function loadDeckDraftView(deck: { id: string; planCode: string; st
     async (tx) => {
       const draft = await deckDraft(tx);
       if (!draft || draft.plan.code !== deck.planCode) return null;
-      const stored = await draftStoredPlan(tx, draft);
+      let stored: StoredPlan;
+      try {
+        stored = await draftStoredPlan(tx, draft);
+      } catch (e) {
+        if (e instanceof DraftRefused) return { error: e.message, draftId: draft.draftId, sis: [], areas: [], changes: {} };
+        throw e;
+      }
       const changes = await deckChanges(tx, deck.id, draft.draftId);
       return { draftId: draft.draftId, sis: stored.sis, areas: stored.areas, changes: Object.fromEntries(changes.map((c) => [c.id, c.undone ? "undone" : c.released ? "published" : "active"])) };
     },

@@ -78,6 +78,8 @@ const db = vi.hoisted(() => {
   return { state, tx, $transaction };
 });
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: db.$transaction } }));
+const ai = vi.hoisted(() => ({ available: true }));
+vi.mock("@/lib/ai-features", () => ({ getAiFeatures: async () => ai }));
 
 import { MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, addDraftChanges, loadDraft, redoDraftChange, stepBackDraft, undoDraftChanges, type NewChange, type Tx } from "./plan-draft-db";
 
@@ -360,6 +362,39 @@ describe("undo, step back and redo", () => {
     // Still loads, so undo and publish stay possible.
     expect((await loadDraft(t, "d1"))!.changes.filter((c) => !c.undone)).toHaveLength(MAX_OPEN_CHANGES);
     expect(await undoDraftChanges(admin, "d1", last.ok ? last.ids : [])).toMatchObject({ ok: true });
+  });
+
+  it("won't redo an AI-inferred change while AI features are off, as the deck page won't accept one", async () => {
+    const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "DECK", deck: { extractionId: "x1", itemKey: "ai:TEST-SI-001:name", slide: 3 }, aiInferred: true });
+    const plain = await addDraftChanges(admin, "d1", [name("TEST-SI-002", "Alpha two", "A2")], { source: "MANUAL" });
+    const ids = [r.ok ? r.ids[0] : "", plain.ok ? plain.ids[0] : ""];
+    await undoDraftChanges(admin, "d1", ids);
+    ai.available = false;
+    try {
+      expect(await redoDraftChange(admin, "d1", ids[0])).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/AI features are off/) });
+      expect(await redoDraftChange(admin, "d1", ids[1])).toMatchObject({ ok: true });
+    } finally {
+      ai.available = true;
+    }
+    expect(await redoDraftChange(admin, "d1", ids[0])).toMatchObject({ ok: true });
+  });
+
+  it("won't retire an SI over edits the draft holds for it: they could never be published", async () => {
+    const none = { retiredAt: null, retiredReason: null };
+    const retire: NewChange = { entity: "INITIATIVE", key: "TEST-SI-001", field: "retire", before: none, after: { retiredAt: "2026-11-24", retiredReason: "Merged." }, expectedBefore: none };
+    const edit = await addDraftChanges(editor, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" });
+    expect(await addDraftChanges(admin, "d1", [retire], { source: "DECK" })).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/TEST-SI-001 has unpublished changes in the draft \(name\).*Undo them, or publish them first/) });
+    expect(active()).toHaveLength(1);
+    // With its values set back in the same call (as a restore does), or once the edit is undone, it retires.
+    expect(await addDraftChanges(admin, "d1", [retire, name("TEST-SI-001", "A1", "Alpha one")], { source: "RESTORE" })).toMatchObject({ ok: true });
+    await stepBackDraft(admin, "d1", 0);
+    expect(active()).toHaveLength(0);
+    const alone = await addDraftChanges(admin, "d1", [retire], { source: "DECK" });
+    expect(alone).toMatchObject({ ok: true });
+    // A redo of the retirement meets the same rule.
+    await undoDraftChanges(admin, "d1", alone.ok ? alone.ids : []);
+    expect(await redoDraftChange(editor, "d1", edit.ok ? edit.ids[0] : "")).toMatchObject({ ok: true });
+    expect(await redoDraftChange(admin, "d1", alone.ok ? alone.ids[0] : "")).toMatchObject({ ok: false, error: expect.stringMatching(/has unpublished changes in the draft \(name\)/) });
   });
 
   it("moves a deck item onto the redone copy of its change, along a chain of redos", async () => {

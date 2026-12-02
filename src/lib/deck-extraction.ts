@@ -26,7 +26,7 @@ import {
   type StoredPlan,
 } from "@/lib/deck-charters";
 import { deckDraft, draftStoredPlan, mapDeckSlide, refreshDeckDraft, rejectDeckItems, type MapInput } from "@/lib/deck-draft-db";
-import { DraftRefused, planDraftEnabled } from "@/lib/plan-draft-db";
+import { activeDraft, DraftRefused, planDraftEnabled } from "@/lib/plan-draft-db";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -48,6 +48,9 @@ export const DECK_TYPE = "application/vnd.openxmlformats-officedocument.presenta
 const FORBIDDEN = "Only admins can review charter decks.";
 const IN_DRAFT = "This deck's proposals are in the plan draft.";
 const NO_LIVE_APPLY = "The plan draft is on: accept the deck's proposals into the draft, then publish it. Nothing was written.";
+const NO_DRAFT_YET = "The plan draft is on, but the active plan has no draft yet (engineering runs its version 1 backfill first), so this deck can't be applied here or accepted into a draft. Nothing was written.";
+/** Why a deck can't be applied live while the setting is on: its proposals go into the draft, when the active plan has one. */
+const noLiveApply = async (db: Tx) => ((await activeDraft(db)) ? NO_LIVE_APPLY : NO_DRAFT_YET);
 
 export type DeckResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status?: number };
 type Decided = Map<string, "APPROVE" | "REJECT">;
@@ -536,7 +539,7 @@ export async function applyDeck(actor: Actor, id: unknown): Promise<DeckResult<{
     },
   });
   if (!ex) return { ok: false, error: "Not found.", status: 404 };
-  if (await planDraftEnabled(prisma)) return { ok: false, error: NO_LIVE_APPLY, status: 409 };
+  if (await planDraftEnabled(prisma)) return { ok: false, error: await prisma.$transaction((tx) => noLiveApply(tx)), status: 409 };
   if (ex.status !== "DRAFT") return { ok: false, error: ex.status === "IN_DRAFT" ? IN_DRAFT : "This deck review is closed.", status: 409 };
   const waiting = ex.items.filter((i) => ["DIFF", "NEW", "RETIRE"].includes(i.status) && !i.decision);
   if (waiting.length)
@@ -552,7 +555,7 @@ export async function applyDeck(actor: Actor, id: unknown): Promise<DeckResult<{
     outcome = await prisma.$transaction(
       async (tx) => {
         // Switched on since the check above: still never live.
-        if (await planDraftEnabled(tx)) return { error: NO_LIVE_APPLY };
+        if (await planDraftEnabled(tx)) return { error: await noLiveApply(tx) };
         const result = await planDeck(tx, ex, decided, actor.name);
         if (result.exportErrors.length)
           return {

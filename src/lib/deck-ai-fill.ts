@@ -160,7 +160,7 @@ export function buildFillPrompt(gaps: readonly Gap[], slides: ReadonlyMap<number
   for (const [n, list] of bySlide) {
     const slide = slides.get(n);
     if (!slide) continue;
-    const wanted = list.map((g) => `${g.field} (${AI_FILL_LABEL[g.field]}, at most ${fieldMax(g.field)} characters)`).join("; ");
+    const wanted = list.map((g) => `${g.field} (${AI_FILL_LABEL[g.field]}, at most ${Math.min(fieldMax(g.field), QUOTE_MAX)} characters)`).join("; ");
     parts.push(`<slide n="${n}">\n${escape(slideText(slide))}\n</slide>\n<wanted slide="${n}">${wanted}</wanted>`);
   }
   return { system: FILL_SYSTEM, user: parts.join("\n\n") };

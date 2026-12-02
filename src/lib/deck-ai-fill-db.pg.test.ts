@@ -318,12 +318,22 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
   };
   const widgets = (n: number) => ({ slide: n, field: "baseline", value: "12 widgets", quote: "We make 12 widgets." });
 
-  it("stops at an answer that was cut off and says so, with what the calls before it found; one count per call", async () => {
+  it("goes on past an answer it can't read, so an unreadable first batch never keeps the later slides from being asked", async () => {
+    const id = await twoCalls();
+    const me = await person();
+    mocks.create.mockResolvedValueOnce({ model: "m", usage: {}, content: [{ type: "text", text: "Here is what I found, in prose." }] });
+    says([widgets(19)]);
+    expect(await fill.fillDeckGaps(me, id)).toEqual({ ok: true, calls: 2, items: 1, dropped: 0, stopped: "Claude's answer couldn't be read for 1 of the 2 calls; the slides they covered stay blank. Fill gaps again to retry them." });
+    expect((await ai(id)).map((i) => i.key)).toEqual(["ai:slide19:baseline"]);
+    expect(JSON.parse((await db.setting.findUniqueOrThrow({ where: { key: `rl:ai:${me.id}` } })).value)).toMatchObject({ count: 2 });
+  });
+
+  it("says when an answer was cut off, with what the other calls found; one count per call", async () => {
     const id = await twoCalls();
     const me = await person();
     says([widgets(4)]);
     mocks.create.mockResolvedValueOnce({ model: "m", usage: {}, stop_reason: "max_tokens", content: [{ type: "text", text: JSON.stringify({ fills: [widgets(19), widgets(20)] }).slice(0, -40) }] });
-    expect(await fill.fillDeckGaps(me, id)).toEqual({ ok: true, calls: 2, items: 1, dropped: 0, stopped: "Claude's answer couldn't be read." });
+    expect(await fill.fillDeckGaps(me, id)).toEqual({ ok: true, calls: 2, items: 1, dropped: 0, stopped: "Claude's answer couldn't be read for 1 of the 2 calls; the slides they covered stay blank. Fill gaps again to retry them." });
     expect(JSON.parse((await db.setting.findUniqueOrThrow({ where: { key: `rl:ai:${me.id}` } })).value)).toMatchObject({ count: 2 });
     expect((await ai(id)).map((i) => i.key)).toEqual([`ai:${si(1)}:baseline`]);
   });

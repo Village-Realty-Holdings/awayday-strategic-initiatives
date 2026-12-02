@@ -395,6 +395,18 @@ export function retiredEdit(state: ImportSnapshot, changes: readonly (Target & {
 }
 
 /**
+ * The fields and tables of an SI that `state` holds different from the base
+ * version: what retiring it would leave in the draft with no way to publish
+ * (see retiredEdit). None for an SI the base doesn't have.
+ */
+export function editsSinceBase(state: ImportSnapshot, base: ImportSnapshot, code: string): string[] {
+  const d = own(state.sis, code);
+  const b = own(base.sis, code);
+  if (!d || !b) return [];
+  return [...DRAFT_SI_FIELDS.filter((f) => !sameValue(d.fields[f] ?? null, b.fields[f] ?? null)), ...TABLES.filter((t) => !sameValue(d.tables[t], b.tables[t]))];
+}
+
+/**
  * The code of an SI that undoing `ids` would leave retired with an edit not as
  * last published, or null. Undoing an edit checks what its field goes back to;
  * undoing a retirement's end checks every edit the SI still has.

@@ -114,6 +114,17 @@ export async function loadDraft(db: Tx, draftId: string): Promise<LoadedDraft | 
   return { draft: { ...draft, baseReleaseId: draft.baseReleaseId, closedSeq }, base, changes, state, problems };
 }
 
+/**
+ * Holds the draft's row for this transaction without moving its revision: for
+ * work that must not run beside a draft write but may write no change itself
+ * (a deck comparison, a rejection). Screens watch the revision to say "the
+ * draft changed"; a write that does add changes takes `lock` as well.
+ */
+export async function hold(tx: Tx, draftId: string): Promise<void> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "PlanDraft" WHERE "id" = ${draftId} FOR UPDATE`;
+  if (rows.length === 0) throw new DraftRefused("Not found.", 404);
+}
+
 /** Takes the draft's write lock (bumps its revision) and returns the next free seq. 404 when there is no such draft. */
 export async function lock(tx: Tx, draftId: string): Promise<{ revision: number; nextSeq: number }> {
   try {

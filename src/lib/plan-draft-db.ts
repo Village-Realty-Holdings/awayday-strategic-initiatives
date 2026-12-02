@@ -5,6 +5,7 @@ import {
   CHANGE_SOURCES,
   applyChange,
   checkStale,
+  editsSinceBase,
   openChanges,
   planRedo,
   planStepBack,
@@ -18,7 +19,9 @@ import {
   type DraftChange,
   type Target,
 } from "@/lib/plan-draft";
+import type { ImportSnapshot } from "@/lib/charter-import-plan";
 import { DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, planDraftEnabled, type Conflict, type Tx } from "@/lib/plan-draft-load";
+import { getAiFeatures } from "@/lib/ai-features";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -36,7 +39,7 @@ import type { Actor } from "@/lib/review-edits";
 // ---------------------------------------------------------------------------
 
 // Reading and locking live in plan-draft-load.ts (the CLI uses them too); re-exported here for the app.
-export { activeDraft, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, planDraftEnabled, type ActiveDraft, type Conflict, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
+export { activeDraft, DraftRefused, hold, loadDraft, lock, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, planDraftEnabled, type ActiveDraft, type Conflict, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
 export type DraftResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status: number; conflict?: Conflict };
 
@@ -65,6 +68,21 @@ function mustChange(a: DraftAccess, targets: readonly Target[]): void {
 export function refuseRetired(...args: Parameters<typeof retiredEdit>): void {
   const code = retiredEdit(...args);
   if (code) throw new DraftRefused(`${code} is retired in the draft; bring it back there before editing its charter.`);
+}
+
+/**
+ * Refuses a retirement of an SI the draft has edited: its edits could never be
+ * published (a publish writes a retired SI's retirement only), and whoever
+ * publishes would have to find and undo other people's changes one by one.
+ * `after`: the draft with the call's changes made (a restore sets the values
+ * back in the same batch, and passes).
+ */
+function mustRetireClean(after: ImportSnapshot, base: ImportSnapshot, changes: readonly Target[]): void {
+  for (const c of changes) {
+    if (c.entity !== "INITIATIVE" || c.field !== "retire") continue;
+    const edits = editsSinceBase(after, base, c.key);
+    if (edits.length > 0) throw new DraftRefused(`${c.key} has unpublished changes in the draft (${edits.join(", ")}), and a retired SI's values can't be published. Undo them, or publish them first; then retire it.`);
+  }
 }
 
 /** An undo is theirs to make: their own change, or one they could make now (each member of a batch, too). */
@@ -162,6 +180,7 @@ export async function addChangesIn(tx: Tx, actor: Actor, draftId: string, input:
     const problem = applyChange(trial, { ...c, before: c.expectedBefore });
     if (problem) throw new DraftRefused(problem, 409, { index });
   }
+  mustRetireClean(trial, loaded.base, input);
   const batchId = input.length > 1 || opts.batch ? newId() : null;
   const ids = input.map(() => newId());
   await tx.planChange.createMany({
@@ -266,6 +285,13 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
   if (!loaded.access.admin && members.some((m) => m.source === "RESTORE")) throw new DraftRefused("Only admins can restore a version, and redo a restore.", 403);
   if (!loaded.access.admin && members.some((m) => m.source === "DECK")) throw new DraftRefused("Only admins can accept a deck's proposals, and redo one.", 403);
   refuseRetired(loaded.state, plan.changes, loaded.base);
+  if (plan.changes.some((c) => c.field === "retire")) {
+    const after = structuredClone(loaded.state);
+    for (const c of plan.changes) applyChange(after, c);
+    mustRetireClean(after, loaded.base, plan.changes);
+  }
+  // AI features off (the switch, or no key): the deck page hides AI-inferred proposals and refuses to accept them, and so does a redo.
+  if (members.some((m) => m.aiInferred) && !(await getAiFeatures()).available) throw new DraftRefused("AI features are off, so an AI-inferred value can't be put back in the draft.");
   // Each copy keeps its member's provenance: the deck item, restored version, AI and assistant marks.
   const provenance = new Map(
     (

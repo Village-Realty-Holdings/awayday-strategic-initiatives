@@ -7,6 +7,9 @@ vi.mock("@/lib/prisma", async () => {
   return { prisma: new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.PLAN_DRAFT_TEST_DATABASE_URL }) }) };
 });
 
+// AI features on: a redo of an AI-inferred change asks (the real switch is a shared row that the AI fill tests flip).
+vi.mock("@/lib/ai-features", () => ({ getAiFeatures: async () => ({ available: true, reason: null }) }));
+
 // Publish and restore on a real, disposable Postgres with the migrations
 // applied. Skipped unless PLAN_DRAFT_TEST_DATABASE_URL is set (a local
 // container): never point it at a shared or production database (a publish
