@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ReviewView } from "./review-view";
 import type { ReviewPeriod, ReviewPlan } from "@/lib/review-data";
+import type { ReviewArea } from "@/lib/review-model";
 import type { ReviewedReport } from "@/lib/review-report-data";
 
 // An empty month: the page still renders every section shell, so the order of
@@ -50,9 +51,9 @@ const report = {
   counts: { metricsWithValues: 0, unlinkedMetrics: 0, populations: 0 },
 } as unknown as ReviewedReport;
 
-function render(month: ReviewPeriod = period) {
+function render(month: ReviewPeriod = period, withPlan: ReviewPlan = plan) {
   return renderToStaticMarkup(
-    <ReviewView plan={plan} period={month} periods={["2026-10"]} home="2026-10" report={report} today="2026-11-30" />,
+    <ReviewView plan={withPlan} period={month} periods={["2026-10"]} home="2026-10" report={report} today="2026-11-30" />,
   );
 }
 
@@ -83,12 +84,33 @@ describe("review page section order", () => {
     expect(html).not.toContain("Executive summary ·");
   });
 
-  it("lists the sections in the same order in the jump navigation", () => {
-    const html = render();
-    const nav = html.slice(html.indexOf('aria-label="On this page"'));
-    expect(nav.indexOf('href="#house"')).toBeLessThan(nav.indexOf('href="#summary"'));
-    expect(nav.indexOf('href="#summary"')).toBeLessThan(nav.indexOf('href="#financials"'));
-    expect(nav).not.toContain('href="#exec"');
+  it("links the sections the reviewed report links, in its order and words", () => {
+    const area = (code: string, name: string, kind: "VALUE_DRIVER" | "ENABLER", number: number | null): ReviewArea => ({
+      id: null, code, name, kind, number, goal: null, owner: null, ownerLine: null, measure: null, sis: [],
+    });
+    const areas = [
+      area("M&A", "M&A", "VALUE_DRIVER", 1),
+      area("GROW", "Grow New Units", "VALUE_DRIVER", 2),
+      area("RETENTION", "Owner Retention", "VALUE_DRIVER", 3),
+      area("TREVPAR", "TRevPAR Expansion", "VALUE_DRIVER", 4),
+      area("MARGIN", "Margin Expansion", "VALUE_DRIVER", 5),
+      area("TECH", "Tech & AI", "ENABLER", null),
+      area("GUEST", "Guest Experience", "ENABLER", null),
+    ];
+    const html = render(period, { ...plan, areas });
+    const start = html.indexOf('aria-label="On this page"');
+    const nav = html.slice(start, html.indexOf("</nav>", start));
+    const links = [...nav.matchAll(/href="#([^"]+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2].replace("&amp;", "&")]);
+    expect(links.map(([, label]) => label)).toEqual(["Summary", "Financials", "M&A", "New Units", "Retention", "TRevPAR", "Margin", "Guest", "Sources"]);
+    for (const [id] of links) expect(html, id).toContain(`id="${id}"`);
+  });
+
+  it("lists the finance files in Sources at the bottom, not in the header", () => {
+    const html = render({ ...period, sources: ["Flash P&L.xlsx"] });
+    const file = html.indexOf("Flash P&amp;L.xlsx");
+    expect(file).toBeGreaterThan(html.indexOf('id="sources"'));
+    expect(html.indexOf("Flash P&amp;L.xlsx", file + 1)).toBe(-1);
+    expect(html).not.toContain("Finance figures:");
   });
 });
 

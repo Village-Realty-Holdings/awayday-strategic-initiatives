@@ -34,6 +34,9 @@ import { isMixed, resolveDirection, ragToStatus, summarizeStatuses, KPI_STATUS_M
 import { formatMetricValue, markerMatchesKind, metricKind, parseNumber, parseTargetMarkers, primaryGoalMarker, targetMarkerLabel } from "@/lib/review-format";
 import { SummaryGantt } from "./summary-gantt";
 
+/** Short section-link names, as the reviewed monthly report words them. */
+const JUMP_LABEL: Record<string, string> = { GROW: "New Units", RETENTION: "Retention", TREVPAR: "TRevPAR", MARGIN: "Margin", GUEST: "Guest" };
+
 function anchor(area: ReviewArea): string {
   return `${area.kind === "ENABLER" ? "enabler" : "pillar"}-${area.code.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
@@ -572,15 +575,13 @@ export function ReviewView({
       </>
     );
   };
+  // The reviewed report's own section links: the pillars under their short names,
+  // and Guest Experience as the one enabler it links to.
   const jump: [string, string][] = [
-    ["#house", "Strategy house"],
     ["#summary", "Summary"],
     ["#financials", "Financials"],
-    ...pillars.map((a): [string, string] => [`#${anchor(a)}`, a.name]),
-    ...(hasBrandChurn ? [["#churn", "Brand churn"] as [string, string]] : []),
-    ...(enablers.length ? [["#enablers", "Enablers"] as [string, string]] : []),
-    ["#milestones", "Milestones"],
-    ["#asks", "Asks"],
+    ...pillars.map((a): [string, string] => [`#${anchor(a)}`, JUMP_LABEL[a.code] ?? a.name]),
+    ...enablers.filter((a) => a.code === "GUEST").map((a): [string, string] => [`#${anchor(a)}`, JUMP_LABEL[a.code] ?? a.name]),
     ["#sources", "Sources"],
   ];
 
@@ -644,7 +645,6 @@ export function ReviewView({
           {period.preparedBy ? ` · Prepared by ${period.preparedBy}` : ""}
           {period.meetingDate ? ` · ELT meeting ${fmtLong(period.meetingDate)}` : ""}
           {period.dataAsOf ? ` · Data as of ${fmtLong(period.dataAsOf)}` : " · No figures loaded for this month"}
-          {period.sources.length > 0 ? ` · Finance figures: ${period.sources.join(", ")}` : ""}
           {" · Highly confidential"}
         </p>
       </Editable>

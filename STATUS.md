@@ -1,5 +1,12 @@
 # Status
 
+## Local, not pushed: review header and section links (2026-12-02, branch `fix/review-nav-and-sources`, from `review/si-full` `c8cded4`)
+
+- The review's header no longer lists the finance files; they stay in **Sources** at the bottom.
+- The section links match the reviewed report: Summary, Financials, M&A, New Units, Retention,
+  TRevPAR, Margin, Guest, Sources. The other sections stay on the page without a link.
+- No schema, data, auth or KPI change. Not deployed.
+
 ## Local, not pushed: full review of the project, two rounds (2026-12-02, branch `review/si-full`, from `stable/si-p7` `bd79ba5`)
 
 - **Local only:** not pushed, not deployed, not reviewed by engineering, no data step
