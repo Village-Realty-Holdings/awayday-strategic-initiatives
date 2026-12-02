@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { complete } from "@/lib/ai";
 import { getAiFeatures } from "@/lib/ai-features";
+import { chargeAiCall } from "@/lib/ai-rate-limit";
 import { getActivePlan } from "@/lib/active-plan";
 import { REVIEW_BRIEF_GUIDE } from "@/lib/review-brief-guide";
 import { REVIEW_BRIEF_MAX_BYTES, type Diagnostic } from "@/lib/review-brief";
@@ -112,6 +113,9 @@ export async function readSourceValues(actor: Actor, versionId: unknown): Promis
     return { ok: false, error, status: 422, diagnostics };
   };
 
+  // Each Claude call counts against the shared AI rate limit (40 an hour per user).
+  const refused = await chargeAiCall(actor.id);
+  if (refused) return { ok: false, error: refused, status: 429 };
   let text: string;
   try {
     text = briefFromReply(await callModel(system, user, actor));
@@ -120,8 +124,8 @@ export async function readSourceValues(actor: Actor, versionId: unknown): Promis
   }
   const state = await loadBriefState(text);
   let result = lint(text, state);
-  if (result.errors.length) {
-    // One repair round: the same document, the brief and what the linter said.
+  // One repair round, if the rate limit allows it: the same document, the brief and what the linter said.
+  if (result.errors.length && !(await chargeAiCall(actor.id))) {
     try {
       const repaired = briefFromReply(
         await callModel(system, `${user}\n\n<brief>\n${text}\n</brief>\n\nThe brief above has these lint errors. Return the whole corrected brief; drop what cannot be fixed.\n${describe(result.errors)}`, actor),

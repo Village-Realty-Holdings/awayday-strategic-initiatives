@@ -290,6 +290,8 @@ function ChatPanel({ periodId }: { periodId: string }) {
               const e = JSON.parse(line.slice(6)) as ChatEvent;
               if (e.type === "text") setPending((p) => (p ? { ...p, text: p.text + e.text } : p));
               else if (e.type === "tool") setPending((p) => (p ? { ...p, tools: [...p.tools, e.label] } : p));
+              // A preamble before tool calls becomes a step line; only the final answer stays as text.
+              else if (e.type === "step") setPending((p) => (p ? { ...p, tools: p.text.trim() ? [...p.tools, p.text.trim().replace(/\s+/g, " ").slice(0, 140)] : p.tools, text: "" } : p));
               else if (e.type === "suggestions") suggested = true;
               else if (e.type === "error") setTurnError(e.error);
             }
