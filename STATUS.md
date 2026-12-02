@@ -1,6 +1,6 @@
 # Status
 
-## Local, not pushed: Back goes to the last screen (2026-12-02, branch `fix/back-to-last-screen`, from `master` `20508ad`)
+## Pushed to `master` 2026-12-02 (no PR): Back goes to the last screen (branch `fix/back-to-last-screen`, from `master` `20508ad`)
 
 - The page header's **Back** returns to the last screen visited in this tab (kept in
   `sessionStorage`), skipping a form once it is left. With no last screen it uses its fixed link.
