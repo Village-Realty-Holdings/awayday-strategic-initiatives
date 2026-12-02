@@ -10,6 +10,7 @@ import {
   periodLabel,
   previousMonth,
   groupItemsBySi,
+  futureMonthError,
   isNewestPeriod,
   updatePeriods,
   monthAfter,
@@ -263,6 +264,19 @@ describe("parseSoWhats", () => {
     expect(parseSoWhats("not json", scopes)).toEqual([]);
     expect(parseSoWhats('{"scope":"SUMMARY"}', scopes)).toEqual([]);
     expect(parseSoWhats(null, scopes)).toEqual([]);
+  });
+});
+
+describe("futureMonthError", () => {
+  const now = new Date("2026-12-02T10:00:00Z");
+  it("refuses a month that hasn't started, for anyone but an admin, until its review is started", () => {
+    expect(futureMonthError("2027-01", { started: false, admin: false }, now)).toMatch(/January 2027 hasn't started/);
+    expect(futureMonthError("2099-12", { started: false, admin: false }, now)).not.toBeNull();
+    expect(futureMonthError("2027-01", { started: true, admin: false }, now)).toBeNull();
+    expect(futureMonthError("2027-01", { started: false, admin: true }, now)).toBeNull();
+  });
+  it("takes this month and earlier ones as before", () => {
+    for (const month of ["2026-12", "2026-11", "2025-01"]) expect(futureMonthError(month, { started: false, admin: false }, now)).toBeNull();
   });
 });
 

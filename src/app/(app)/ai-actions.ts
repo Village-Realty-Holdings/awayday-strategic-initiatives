@@ -98,7 +98,9 @@ export async function draftFromName(name: string, cim: string): Promise<AiResult
     if (!ai.available) return { ok: false, error: ai.reason ?? "AI features are unavailable." };
     const throttled = await aiThrottle(session.user.id);
     if (throttled) return throttled;
-    if (!name.trim()) return { ok: false, error: "Enter an initiative name first." };
+    if (typeof name !== "string" || !name.trim()) return { ok: false, error: "Enter an initiative name first." };
+    // A name and a driver, not a document: an action takes megabytes, and every character here is billed.
+    if (name.length > 200 || String(cim ?? "").length > 200) return { ok: false, error: "The name and the CIM driver take up to 200 characters each." };
 
     const text = await complete({
       system: HOUSE_STYLE,

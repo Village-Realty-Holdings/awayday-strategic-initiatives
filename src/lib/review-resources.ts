@@ -79,7 +79,7 @@ export async function loadResources(period: string): Promise<ResourcesData> {
           originalFileId: latest.originalFileId,
           submittedBy: latest.submittedBy,
           createdAt: latest.createdAt.toISOString(),
-          hasMarkdown: latest.markdownChars > 0,
+          hasMarkdown: latest.hasMarkdown,
           valuesFrom: latest.valuesFrom,
           valuesError: latest.valuesError,
         },

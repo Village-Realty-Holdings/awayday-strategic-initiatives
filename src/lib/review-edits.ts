@@ -8,7 +8,7 @@ import { MANUAL_MEASURE_IDENTITY, MANUAL_SOURCE_CATEGORY } from "@/lib/review-kp
 import { selectPrimaryMeasure } from "@/lib/primary-measure";
 import { parseStatus } from "@/lib/initiatives";
 import { canEdit } from "@/lib/roles";
-import { initiativeOwnerMatches, isApprovedPillarStatus, isoDay, normalizeSoWhats, parseIsoDay, PERIOD_PATTERN, reviewSoWhatScopeList } from "@/lib/review-model";
+import { futureMonthError, initiativeOwnerMatches, isApprovedPillarStatus, isoDay, normalizeSoWhats, parseIsoDay, PERIOD_PATTERN, reviewSoWhatScopeList } from "@/lib/review-model";
 import { recordSiUpdate } from "@/lib/si-updates";
 import { retiredUpdateError } from "@/lib/retirement";
 import { appNow } from "@/lib/clock";
@@ -43,6 +43,12 @@ async function isPublished(id: string): Promise<boolean> {
   return row?.status === "PUBLISHED";
 }
 
+/** See futureMonthError: `started` is whether the month's review is stored. */
+const notStarted = (actor: Actor, id: string, started: boolean): { ok: false; error: string } | null => {
+  const error = futureMonthError(id, { started, admin: actor.role === "admin" });
+  return error ? { ok: false, error } : null;
+};
+
 const trimmed = (v: string | null | undefined, max: number) => v?.trim().slice(0, max) || null;
 
 // ---------------------------------------------------------------------------
@@ -68,6 +74,8 @@ export async function updateReviewDetails(actor: Actor, input: ReviewDetailsInpu
     select: { status: true, preparedBy: true, meetingDate: true, updatesDueDate: true, dataAsOf: true },
   });
   if (existing?.status === "PUBLISHED") return LOCKED;
+  const early = notStarted(actor, id, existing !== null);
+  if (early) return early;
   const day = (v: string | null | undefined, current: Date | null | undefined) => (v === undefined ? (current ?? null) : parseIsoDay(v));
   const fields = {
     preparedBy: input.preparedBy === undefined ? (existing?.preparedBy ?? null) : trimmed(input.preparedBy, 120),
@@ -116,6 +124,8 @@ export async function setSoWhats(actor: Actor, input: { periodId: string; scope:
     select: { status: true, soWhats: { where: { scope }, orderBy: { order: "asc" }, select: { headline: true, tone: true } } },
   });
   if (existing?.status === "PUBLISHED") return LOCKED;
+  const early = notStarted(actor, id, existing !== null);
+  if (early) return early;
   const plan = await getReviewPlan(id);
   // The summary, the financial bridge and one scope per area of the active plan.
   // A scope outside that list is refused rather than stored where nothing reads it.
@@ -157,7 +167,10 @@ export async function addSiUpdate(
   if (!canEdit(actor.role) && !initiativeOwnerMatches({ ownerUserId: initiative.ownerUserId ?? null, teamLead: initiative.teamLead ?? null }, actor)) {
     return { ok: false, error: "Only admins, editors and the SI's lead can update it." };
   }
-  if (await isPublished(id)) return LOCKED;
+  const review = await prisma.reviewPeriod.findUnique({ where: { id }, select: { status: true } });
+  if (review?.status === "PUBLISHED") return LOCKED;
+  const early = notStarted(actor, id, review !== null);
+  if (early) return early;
   // A retired SI takes updates only for months it was live in.
   const retired = retiredUpdateError(initiative.retiredAt, id, appNow());
   if (retired) return { ok: false, error: retired };

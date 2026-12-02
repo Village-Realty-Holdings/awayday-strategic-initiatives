@@ -212,7 +212,8 @@ export type SourceVersionSummary = {
   valuesFrom: string | null;
   valuesError: string | null;
   markdownFrom: string;
-  markdownChars: number;
+  /** Whether it has Markdown, and values (who stated them is `valuesFrom`); the text itself is read with getSourceVersion. */
+  hasMarkdown: boolean;
   hasValues: boolean;
   note: string | null;
   via: string;
@@ -221,7 +222,8 @@ export type SourceVersionSummary = {
 };
 export type SubmittedSourceSummary = { id: string; title: string; kind: string; priority: number; createdBy: string | null; createdAt: Date; versions: SourceVersionSummary[] };
 
-const VERSION_SUMMARY = { id: true, version: true, periodId: true, fileName: true, originalFileId: true, markdownFrom: true, valuesFrom: true, valuesError: true, markdown: true, values: true, note: true, via: true, submittedBy: true, createdAt: true } as const;
+// Without the Markdown and the values themselves: a list of every Resource's versions read megabytes of text only to say whether there was any.
+const VERSION_SUMMARY = { id: true, version: true, periodId: true, fileName: true, originalFileId: true, markdownFrom: true, valuesFrom: true, valuesError: true, note: true, via: true, submittedBy: true, createdAt: true } as const;
 
 /** Resources with a version for the month, by priority, each with that month's versions (newest first), without the Markdown text. All months when period is null. */
 export async function listSubmittedSources(period: string | null): Promise<SubmittedSourceSummary[]> {
@@ -242,7 +244,7 @@ export async function listSubmittedSources(period: string | null): Promise<Submi
   });
   return rows.map((s) => ({
     ...s,
-    versions: s.versions.map(({ markdown, values, ...v }) => ({ ...v, markdownChars: markdown?.length ?? 0, hasValues: values !== null })),
+    versions: s.versions.map((v) => ({ ...v, hasMarkdown: v.markdownFrom !== "none", hasValues: v.valuesFrom !== null })),
   }));
 }
 

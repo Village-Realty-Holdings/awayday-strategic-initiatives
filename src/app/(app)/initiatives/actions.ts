@@ -46,18 +46,21 @@ function parseFields(fd: FormData) {
 // rows missing from the post are deleted. A table the form didn't post is left
 // alone. Milestone completion and dependency status are kept on update.
 // Dependencies are the DEPENDENCY action items; plain actions aren't touched.
-async function saveCharterRows(initiativeId: string, fd: FormData) {
+async function saveCharterRows(userId: string, initiativeId: string, fd: FormData) {
   const [risks, deps, milestones] = await Promise.all([
     prisma.initiativeRisk.findMany({ where: { initiativeId }, select: { id: true } }),
     prisma.initiativeActionItem.findMany({ where: { initiativeId, kind: "DEPENDENCY" }, select: { id: true } }),
     prisma.initiativeMilestone.findMany({ where: { initiativeId }, select: { id: true } }),
   ]);
   const ops = [];
+  // What each table gained and lost, for the audit row (who removed a risk, and when).
+  const tables: Record<string, { created: number; updated: number; removed: string[] }> = {};
 
   if (fd.has("risksJson")) {
     const posted = parseRiskRows(str(fd, "risksJson"));
     const { create, update, remove } = diffRows(posted, risks.map((r) => r.id));
     const data = (r: (typeof posted)[number]) => ({ risk: r.risk, mitigation: r.mitigation || null, owner: r.owner || null, order: posted.indexOf(r) });
+    tables.risks = { created: create.length, updated: update.length, removed: remove };
     ops.push(prisma.initiativeRisk.deleteMany({ where: { initiativeId, id: { in: remove } } }));
     ops.push(...update.map((r) => prisma.initiativeRisk.update({ where: { id: r.id }, data: data(r) })));
     if (create.length) ops.push(prisma.initiativeRisk.createMany({ data: create.map((r) => ({ initiativeId, ...data(r) })) }));
@@ -67,6 +70,7 @@ async function saveCharterRows(initiativeId: string, fd: FormData) {
     const posted = parseDependencyRows(str(fd, "dependenciesJson"));
     const { create, update, remove } = diffRows(posted, deps.map((r) => r.id));
     const data = (r: (typeof posted)[number]) => ({ title: r.need, owner: r.fromWhom, ...splitByWhen(r.byWhen), order: posted.indexOf(r) });
+    tables.dependencies = { created: create.length, updated: update.length, removed: remove };
     ops.push(prisma.initiativeActionItem.deleteMany({ where: { initiativeId, kind: "DEPENDENCY", id: { in: remove } } }));
     ops.push(...update.map((r) => prisma.initiativeActionItem.update({ where: { id: r.id }, data: data(r) })));
     if (create.length) ops.push(prisma.initiativeActionItem.createMany({ data: create.map((r) => ({ initiativeId, kind: "DEPENDENCY", ...data(r) })) }));
@@ -81,12 +85,15 @@ async function saveCharterRows(initiativeId: string, fd: FormData) {
       dueAt: r.dueAt ? new Date(`${r.dueAt}T00:00:00.000Z`) : null,
       order: posted.indexOf(r),
     });
+    tables.milestones = { created: create.length, updated: update.length, removed: remove };
     ops.push(prisma.initiativeMilestone.deleteMany({ where: { initiativeId, id: { in: remove } } }));
     ops.push(...update.map((r) => prisma.initiativeMilestone.update({ where: { id: r.id }, data: data(r) })));
     if (create.length) ops.push(prisma.initiativeMilestone.createMany({ data: create.map((r) => ({ initiativeId, ...data(r) })) }));
   }
 
-  if (ops.length) await prisma.$transaction(ops);
+  if (ops.length === 0) return;
+  await prisma.$transaction(ops);
+  if (Object.values(tables).some((t) => t.created > 0 || t.removed.length > 0 || t.updated > 0)) await audit(userId, "UPDATE", "Initiative", initiativeId, { after: { charterTables: tables } });
 }
 
 // Form actions for the initiative pages. The edits themselves (permissions,
@@ -139,7 +146,7 @@ export async function updateInitiative(formData: FormData): Promise<Refused> {
     if (result.reason === "conflict") redirect(`/admin/initiatives/${id}/edit?conflict=1`);
     redirect("/admin/initiatives");
   }
-  await saveCharterRows(id, formData);
+  await saveCharterRows(session.user.id, id, formData);
   revalidatePath("/admin/initiatives");
   revalidatePath(`/initiatives/${id}`);
   await flash("Initiative saved");
@@ -155,7 +162,7 @@ export async function createInitiative(formData: FormData) {
     ...parseFields(formData),
   });
   if (!result.ok) redirect(`/admin/initiatives/new?error=${result.reason ?? "code"}`);
-  await saveCharterRows(result.id!, formData);
+  await saveCharterRows(session.user.id, result.id!, formData);
   revalidatePath("/admin/initiatives");
   await flash("Initiative created");
   redirect(`/initiatives/${result.id}`);

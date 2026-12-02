@@ -11,6 +11,7 @@ import { getReviewPlan } from "@/lib/review-data";
 import { requireAdmin, requireApp, canEdit } from "@/lib/session";
 import {
   BELOW_LINE_STATUSES,
+  futureMonthError,
   initiativeOwnerMatches,
   isoDay,
   parseIsoDay,
@@ -47,8 +48,8 @@ export async function saveInitiativeUpdate(formData: FormData) {
   if (!canEdit(session.user.role) && !initiativeOwnerMatches(initiative, session.user)) redirect("/inbox");
   // A published review is final: its month takes no more updates, for anyone.
   if (review?.status === "PUBLISHED") redirect(str(formData, "returnTo") === "initiative" ? `/initiatives/${initiativeId}` : `/inbox?period=${period}`);
-  // A retired SI takes updates only for months it was live in.
-  const retired = retiredUpdateError(initiative.retiredAt, period, appNow());
+  // A retired SI takes updates only for months it was live in; a month that hasn't started, only once an admin started its review.
+  const retired = retiredUpdateError(initiative.retiredAt, period, appNow()) ?? (period ? futureMonthError(period, { started: review !== null, admin: session.user.role === "admin" }) : null);
   if (retired) {
     await flash(retired, "error");
     redirect(str(formData, "returnTo") === "initiative" ? `/initiatives/${initiativeId}` : `/inbox${period ? `?period=${period}` : ""}`);

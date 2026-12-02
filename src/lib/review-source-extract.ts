@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { complete } from "@/lib/ai";
+import { doc } from "@/lib/assistant-core";
 import { getAiFeatures } from "@/lib/ai-features";
 import { chargeAiCall } from "@/lib/ai-rate-limit";
 import { getActivePlan } from "@/lib/active-plan";
@@ -105,7 +106,8 @@ export async function readSourceValues(actor: Actor, versionId: unknown): Promis
     catalog: catalogText(catalog),
   });
   const markdown = v.markdown.slice(0, EXTRACT_MAX_CHARS);
-  const user = `<document name="${v.fileName.replace(/"/g, "'")}">\n${markdown}\n</document>`;
+  // As a document, like every other text handed to the model: the Markdown can't close its own tag and carry on as instructions.
+  const user = doc(v.fileName, markdown);
 
   const fail = async (error: string, diagnostics?: Diagnostic[]): Promise<ExtractResult> => {
     await prisma.reviewSourceVersion.update({ where: { id: v.id }, data: { valuesError: error.slice(0, 2000) } });

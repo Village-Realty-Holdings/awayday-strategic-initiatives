@@ -88,6 +88,13 @@ describe("AI features switch", () => {
     expect(m.complete).toHaveBeenCalledTimes(1);
   });
 
+  it("takes a name and a driver for a draft, not a document: longer input is refused before the model is called", async () => {
+    expect(await draftFromName("x".repeat(201), "")).toMatchObject({ ok: false, error: expect.stringMatching(/up to 200 characters/) });
+    expect(await draftFromName("New SI", "y".repeat(201))).toMatchObject({ ok: false });
+    expect(m.complete).not.toHaveBeenCalled();
+    expect(await draftFromName("New SI", "Grow new units")).toMatchObject({ ok: true });
+  });
+
   it("scopes Ask by the session's role, not the question", async () => {
     const { buildAskContext } = await import("@/lib/ask");
     m.role = "viewer";

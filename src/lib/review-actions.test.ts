@@ -102,6 +102,20 @@ describe("saveInitiativeUpdate", () => {
     expect(m.recordSiUpdate).not.toHaveBeenCalled();
   });
 
+  it("refuses a month that hasn't started unless an admin started its review: one such update would become everyone's home month", async () => {
+    m.initiativeFindUnique.mockResolvedValue({ id: "i1", ownerUserId: null, teamLead: "Kyle Sullivan" });
+    for (const role of ["user", "editor"]) {
+      m.session.user.role = role;
+      m.periodFindUnique.mockResolvedValue(null);
+      await expect(saveInitiativeUpdate(form({ initiativeId: "i1", status: "ON_TRACK", reportingPeriod: "2099-12" }))).rejects.toThrow("REDIRECT /inbox?period=2099-12");
+    }
+    expect(m.recordSiUpdate).not.toHaveBeenCalled();
+    // Started by an admin, it takes the update.
+    m.periodFindUnique.mockResolvedValue({ status: "DRAFT" });
+    await saveInitiativeUpdate(form({ initiativeId: "i1", status: "ON_TRACK", reportingPeriod: "2099-12" }));
+    expect(m.recordSiUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses someone who isn't the lead and can't edit", async () => {
     m.initiativeFindUnique.mockResolvedValue({ id: "i2", ownerUserId: null, teamLead: "Curt Stark" });
     await expect(saveInitiativeUpdate(form({ initiativeId: "i2", status: "ON_TRACK" }))).rejects.toThrow("REDIRECT /inbox");

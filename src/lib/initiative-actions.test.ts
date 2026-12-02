@@ -67,6 +67,23 @@ describe("updateInitiative", () => {
   });
 });
 
+describe("the charter's tables on the form", () => {
+  it("audits what each table gained and lost, with who did it", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const { audit } = await import("@/lib/audit");
+    const updatedAt = new Date("2026-11-01T00:00:00Z");
+    m.findUnique.mockResolvedValue({ id: "i1", updatedAt });
+    m.update.mockResolvedValue({ id: "i1" });
+    vi.mocked(prisma.initiativeRisk.findMany).mockResolvedValueOnce([{ id: "riskrow0001" }, { id: "riskrow0002" }] as never);
+    const risks = { findMany: prisma.initiativeRisk.findMany, deleteMany: vi.fn(), update: vi.fn(), createMany: vi.fn() };
+    Object.assign(prisma.initiativeRisk, risks);
+    const fd = form({ id: "i1", updatedAt: updatedAt.toISOString(), name: "Renamed", risksJson: JSON.stringify([{ id: "riskrow0001", risk: "Kept", mitigation: "", owner: "" }, { risk: "New", mitigation: "", owner: "" }]) });
+    await expect(updateInitiative(fd)).rejects.toThrow("REDIRECT /initiatives/i1");
+    expect(risks.deleteMany).toHaveBeenCalledWith({ where: { initiativeId: "i1", id: { in: ["riskrow0002"] } } });
+    expect(audit).toHaveBeenCalledWith("u-ed", "UPDATE", "Initiative", "i1", { after: { charterTables: { risks: { created: 1, updated: 1, removed: ["riskrow0002"] } } } });
+  });
+});
+
 describe("createInitiative", () => {
   it("files a new SI under its driver and area, with neutral scoring and no status", async () => {
     m.findUnique.mockResolvedValue(null);

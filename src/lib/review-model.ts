@@ -439,6 +439,18 @@ export function groupItemsBySi<T extends { siId: string; done: boolean; pastDue:
   return [...groups.entries()].map(([siId, group]) => ({ siId, items: group })).sort((a, b) => rank(a.items) - rank(b.items));
 }
 
+/**
+ * Why a write to this month is refused for this person, or null. A month that
+ * hasn't started takes writes only once an admin has started its review: the
+ * newest month with any update or stored review becomes everyone's home month
+ * and each SI's current status, so one update filed under a far month by a
+ * lead or an editor would move both, with nothing in the app to take it back.
+ */
+export function futureMonthError(period: string, opts: { started: boolean; admin: boolean }, now: Date = appNow()): string | null {
+  if (opts.started || opts.admin || period <= todayIso(now).slice(0, 7)) return null;
+  return `${periodLabel(period)} hasn't started. An admin starts a month's review before it takes updates.`;
+}
+
 /** Whether a month's update is the SI's newest, so its status is the current one. Free-text legacy periods don't count. */
 export function isNewestPeriod(period: string | null, others: readonly (string | null)[]): boolean {
   if (!period) return true;
