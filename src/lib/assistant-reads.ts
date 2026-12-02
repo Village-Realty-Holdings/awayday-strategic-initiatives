@@ -118,10 +118,10 @@ export function userText(text: string, attachments: readonly ChatAttachment[]): 
   return `${text}\n\nAttached (read them with read_resource / read_review):\n${list}`;
 }
 
-/** A stored thread's last messages as the panel shows them, oldest first. */
-export async function loadMessages(threadId: string): Promise<ChatMessageView[]> {
+/** A stored thread's last messages as the panel shows them, oldest first; without their attachments for someone who may not read documents (now). */
+export async function loadMessages(threadId: string, documents: boolean): Promise<ChatMessageView[]> {
   const rows = await prisma.reviewChatMessage.findMany({ where: { threadId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 100, select: { id: true, role: true, text: true, attachments: true, createdAt: true } });
-  return rows.reverse().map((m) => ({ id: m.id, role: m.role === "assistant" ? "assistant" : "user", text: m.text, attachments: attachmentsOf(m.attachments), createdAt: m.createdAt.toISOString() }));
+  return rows.reverse().map((m) => ({ id: m.id, role: m.role === "assistant" ? "assistant" : "user", text: m.text, attachments: documents ? attachmentsOf(m.attachments) : [], createdAt: m.createdAt.toISOString() }));
 }
 
 /** What the @ picker offers: Resource versions (newest first) and review months. */

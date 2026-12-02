@@ -37,6 +37,9 @@ export type StoredMessage = { role: string; text: string; toolTrace?: unknown };
 /** The rule the system prompt carries about replayed history. */
 export const HISTORY_RULE = "- Earlier turns' tool results are summarized as [tools: …] lines; don't retract a claim only because its full result isn't shown. Don't narrate tool calls: answer once, after reading.";
 
+/** What one model round may run and bring back: past either, its other tool calls are refused, and the model can ask again in its next round. */
+export const ROUND_LIMITS = { toolCalls: 12, resultChars: 400_000 } as const;
+
 const TRACE_MAX = 20;
 const SUMMARY_MAX = 200;
 
@@ -239,8 +242,14 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
       said = "";
       roundText = "";
       const results: Anthropic.ToolResultBlockParam[] = [];
+      let chars = 0;
       for (const block of msg.content) {
         if (block.type !== "tool_use") continue;
+        const over = results.length >= ROUND_LIMITS.toolCalls ? `at most ${ROUND_LIMITS.toolCalls} tool calls in one step` : chars >= ROUND_LIMITS.resultChars ? "the results of this step are too long already" : null;
+        if (over) {
+          results.push({ type: "tool_result", tool_use_id: block.id, content: `Not run: ${over}. Call it again in your next step.`, is_error: true });
+          continue;
+        }
         o.emit({ type: "tool", name: block.name, label: o.toolLabel(block.name) });
         const out = await o.runTool(block.name, (block.input ?? {}) as Record<string, unknown>).catch((e: unknown): ToolOut => ({ text: `The tool failed: ${e instanceof Error ? e.message.slice(0, 300) : "unknown error"}`, error: true }));
         if (out.suggestions) {
@@ -248,6 +257,7 @@ export async function runAssistantTurn(o: TurnOptions): Promise<TurnResult> {
           o.emit({ type: "suggestions", count: out.suggestions });
         }
         staged += out.staged ?? 0;
+        chars += out.text.length;
         trace.push({ tool: block.name, summary: (out.trace ?? defaultSummary(out)).slice(0, SUMMARY_MAX), ...(out.error ? { error: true } : {}) });
         results.push({ type: "tool_result", tool_use_id: block.id, content: out.text, is_error: out.error ?? false });
       }

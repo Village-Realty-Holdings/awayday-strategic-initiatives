@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { decideDraftStagedAction, loadDraftChatAction } from "@/app/(app)/review-chat-actions";
 import type { DraftChatData } from "@/lib/assistant-draft-chat";
 import type { ChatAttachment } from "@/lib/assistant-reads";
-import { Message, PendingReply, Picker, StagedCard, stagedNotice, useTurn, type StagedNotice } from "./chat-parts";
+import { loaded, Message, PendingReply, Picker, StagedCard, stagedNotice, useTurn, type StagedNotice } from "./chat-parts";
 
 // The plan draft's assistant (scope B-3), on /plan/draft and on an SI's page:
 // the same private conversation on both, one per person per draft. Pages show
@@ -46,7 +46,7 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
   const bottom = useRef<HTMLDivElement>(null);
 
   const reload = useCallback(async () => {
-    const r = await loadDraftChatAction();
+    const r = await loaded(loadDraftChatAction());
     if (r.ok) {
       setData(r.data);
       setError(null);
@@ -59,7 +59,7 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
 
   useEffect(() => {
     let live = true;
-    loadDraftChatAction().then((r) => {
+    loaded(loadDraftChatAction()).then((r) => {
       if (!live) return;
       if (r.ok) setData(r.data);
       else setError(r.error);

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const streamTurn = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/ai", () => ({ streamTurn }));
 
-import { defaultSummary, doc, historyMessages, runAssistantTurn, stripForgedTrace, traceLine, traceOf, withCacheBreakpoint, withUserMessage, type AssistantEvent, type TurnOptions } from "./assistant-core";
+import { defaultSummary, doc, ROUND_LIMITS, historyMessages, runAssistantTurn, stripForgedTrace, traceLine, traceOf, withCacheBreakpoint, withUserMessage, type AssistantEvent, type TurnOptions } from "./assistant-core";
 
 describe("tool trace", () => {
   it("reads only well-formed entries, at most 20", () => {
@@ -157,6 +157,28 @@ describe("runAssistantTurn: what is saved", () => {
     expect(JSON.stringify(o.events)).not.toContain("too many steps");
     streamTurn.mockImplementationOnce(toolRound("Reading."));
     expect((await runAssistantTurn(opts({ rounds: 1 }))).said).toContain("too many steps");
+  });
+
+  it("runs only so many tools a round, and only until their results are long enough; the others come back refused, and can be asked for again", async () => {
+    const many = (n: number) => async () => ({ stop_reason: "tool_use", usage: {}, content: Array.from({ length: n }, (_, i) => ({ type: "tool_use", id: `t${i}`, name: "read_resource", input: {} })) });
+    const done = async () => ({ stop_reason: "end_turn", usage: {}, content: [] });
+    type Result = { tool_use_id: string; content: string; is_error: boolean };
+    const run = async (n: number, text: string) => {
+      streamTurn.mockReset().mockImplementationOnce(many(n)).mockImplementationOnce(many(1)).mockImplementationOnce(done);
+      const runTool = vi.fn(async () => ({ text }));
+      const o = opts({ runTool });
+      await runAssistantTurn(o);
+      const sent = streamTurn.mock.calls[1][0].messages.at(-1).content as Result[];
+      // Every call gets its result, and the next round starts over.
+      expect(sent.map((r) => r.tool_use_id)).toEqual(Array.from({ length: n }, (_, i) => `t${i}`));
+      const ran = sent.filter((r) => !r.is_error).length;
+      expect(runTool).toHaveBeenCalledTimes(ran + 1);
+      expect(o.events.filter((e) => e.type === "tool")).toHaveLength(ran + 1);
+      return { ran, refused: sent.filter((r) => r.is_error).map((r) => r.content) };
+    };
+    expect(await run(ROUND_LIMITS.toolCalls, "r")).toEqual({ ran: ROUND_LIMITS.toolCalls, refused: [] });
+    expect(await run(ROUND_LIMITS.toolCalls + 3, "r")).toEqual({ ran: ROUND_LIMITS.toolCalls, refused: Array(3).fill("Not run: at most 12 tool calls in one step. Call it again in your next step.") });
+    expect(await run(6, "x".repeat(120_000))).toEqual({ ran: 4, refused: Array(2).fill("Not run: the results of this step are too long already. Call it again in your next step.") });
   });
 
   it("counts what the tools staged", async () => {

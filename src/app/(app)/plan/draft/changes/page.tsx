@@ -194,7 +194,7 @@ function ConfirmPanel({ confirm, hidden, cancel }: { confirm: Confirm; hidden: R
   );
 }
 
-function ChangeRow({ row, label, actions, hidden, f }: ChangeList["rows"][number] & { hidden: Record<string, string>; f: Filters }) {
+function ChangeRow({ row, label, actions, basis, hidden, f }: ChangeList["rows"][number] & { hidden: Record<string, string>; f: Filters }) {
   const state = stateOf(row);
   const short = [showValue(row.before), showValue(row.after)];
   const full = [fullValue(row.before, 8000, row.field), fullValue(row.after, 8000, row.field)];
@@ -226,6 +226,7 @@ function ChangeRow({ row, label, actions, hidden, f }: ChangeList["rows"][number
         </details>
       )}
       {row.note && <p className="text-xs text-ink-muted [overflow-wrap:anywhere]">{row.note}</p>}
+      {basis && <p className="text-xs text-ink-muted [overflow-wrap:anywhere]">Basis: {basis}</p>}
       <div className="flex flex-wrap items-center gap-3 text-note text-ink-faint">
         <span>{when(row.createdAt)}{row.createdBy ? ` · ${row.createdBy}` : ""}</span>
         {actions.undo === "free" && (

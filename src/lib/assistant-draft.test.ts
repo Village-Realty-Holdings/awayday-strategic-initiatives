@@ -4,7 +4,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/ai", () => ({ aiConfigured: () => true }));
 
 import type { ImportSnapshot } from "./charter-import-plan";
-import { stagedKey, stagedLabel, stagedTarget, stageRefusal } from "./assistant-draft";
+import { hiddenText, publicBasis, stagedKey, stagedLabel, stagedTarget, stageRefusal } from "./assistant-draft";
 import { mayReadDocuments, mayStage, mayUseAssistant, type DraftAccess } from "./plan-draft-access";
 import type { Target } from "./plan-draft";
 
@@ -53,12 +53,23 @@ describe("stageRefusal: what the assistant may change for each person", () => {
 
   it("refuses characters the card would not show as they are stored", () => {
     const no = (t: Target, after: unknown) => stageRefusal(WHO.admin, state)({ ...t, after });
-    for (const c of [0x202a, 0x202e, 0x2066, 0x2069, 0x200b, 0x200d, 0x200f, 0xfeff, 0xad, 0x2060, 0x2028, 0x85, 0x3164, 0xe0041]) {
+    for (const c of [0x202a, 0x202e, 0x2066, 0x2069, 0x200b, 0x200d, 0x200f, 0xfeff, 0xad, 0x2060, 0x2028, 0x85, 0x3164, 0xe0041, 0xfffc, 0x16fe4, 0x1d159, 0x13441, 0x13442, 0x13437]) {
       const code = `U+${c.toString(16).toUpperCase().padStart(4, "0")}`;
       expect([code, no(charter, `a${String.fromCodePoint(c)}b`)]).toEqual([code, expect.stringContaining(`invisible or text-direction character (${code})`)]);
       expect([code, no({ ...charter, field: "risks" }, [{ risk: "R", mitigation: null, owner: `O${String.fromCodePoint(c)}` }])]).toEqual([code, expect.stringContaining(code)]);
     }
-    for (const fine of ["Ünïcode — “quoted” €5", "line\nbreak\ttab", "⚠\uFE0F 😀", "中文"]) expect([fine, no(charter, fine)]).toEqual([fine, null]);
+    for (const fine of ["Ünïcode — “quoted” €5", "line\nbreak\ttab", "⚠\uFE0F 😀", "⚠\uFE0E", "👍🏽\uFE0F", "1\uFE0F", "中文"]) expect([fine, no(charter, fine)]).toEqual([fine, null]);
+    // A variation selector is an emoji's own, one right after it: not a run of them, nor alone between blanks or letters.
+    for (const bad of ["⚠\uFE0F\uFE0F", "⚠\uFE0E\uFE0F", `⚠${"\uFE0F".repeat(50)}`, "a\uFE0Fb", "\uFE0F", "a \uFE0F b", "\u00a0\uFE0F".repeat(5)]) expect([bad, no(charter, bad)]).toEqual([bad, expect.stringMatching(/character \(U\+FE0[EF]\)/)]);
+    expect(no(charter, `a${String.fromCodePoint(0x1d159).repeat(30)}b`)).toContain("U+1D159");
+  });
+
+  it("finds them in time linear in the text", () => {
+    for (const s of ["⚠\uFE0F".repeat(100_000), "\u00a0 ".repeat(100_000), "😀".repeat(100_000), "\n \u00a0".repeat(100_000)]) {
+      const from = performance.now();
+      hiddenText(s);
+      expect([s.slice(0, 3), performance.now() - from < 2000]).toEqual([s.slice(0, 3), true]);
+    }
   });
 
   it("refuses long runs of blanks and of blank lines, which would push a value's end out of view", () => {
@@ -105,6 +116,12 @@ describe("a staged row's label", () => {
     const label = stagedLabel({ base: long, changes: [], state: long })({ ...charter, field: "quantTarget" });
     expect(label).toMatch(/^P+… › SI-1, N+… › FY27 target \+ stretch$/);
     expect(label.length).toBeLessThanOrEqual(300);
+  });
+});
+
+describe("what everyone reads of a change's basis", () => {
+  it("is never which Resource it was", () => {
+    expect(["user asked", null, 'Resource: "Pack" v3 [v1]', "Pack v3 [v1]", "User asked"].map(publicBasis)).toEqual(["user asked", "none", "a Resource", "a Resource", "a Resource"]);
   });
 });
 

@@ -1,8 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { TABLES, type ImportSnapshot, type Table } from "@/lib/charter-import-plan";
-import { cutTo } from "@/lib/assistant-diff";
 import { FIELD_LABEL } from "@/lib/deck-charters";
-import { mayChange, mayUndo, type DraftAccess } from "@/lib/plan-draft-access";
+import { mayChange, mayReadDocuments, mayUndo, type DraftAccess } from "@/lib/plan-draft-access";
 import { isTable, planStepBack, planUndo, openChanges, retiredByUndo, retiredEdit, type ChangeSource, type DraftChange, type Entity } from "@/lib/plan-draft";
 import { loadDraft, MAX_CHANGES_PER_CALL, MAX_OPEN_CHANGES, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
@@ -108,18 +107,20 @@ const COLUMN_NAME = Object.values(COLUMNS).flatMap((c) => Object.values(c)).join
 const AMBIGUOUS = new RegExp(`^["—]|[⏎\\u2800\\u2044\\u2215\\u2571\\u27CB\\u29F8\\uFF0F]|(^|\\s)/(\\s|$)|(?:${COLUMN_NAME})\\s*[:\\u02D0\\u02F8\\u05C3\\u2236\\uA789\\uFE13\\uFE55\\uFF1A]`, "i");
 
 /** One cell: blank as "—", a line break as "⏎". One that could pass for either, or for the next column, is quoted. */
-function cell(v: unknown, max: number): string {
+function cell(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
   if (s.trim() === "") return "—";
-  const text = AMBIGUOUS.test(s) ? JSON.stringify(s) : s.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, "⏎");
-  return cutTo(text, max, (n) => `… [cut, ${n} characters]`);
+  return AMBIGUOUS.test(s) ? JSON.stringify(s) : s.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, "⏎");
 }
 
-/** A table's rows, one line each with every column named: two rows read the same only when they are the same. `cellMax` cuts long cells, saying so. */
-export function rowLines(table: Table, value: unknown, cellMax = Infinity): string[] {
+/** A table's rows, each with every column named: one line each when joined with " / ", and two read the same only when they are the same. */
+export function rowCells(table: Table, value: unknown): { label: string; text: string }[][] {
   if (!Array.isArray(value)) return [];
-  return value.map((row: Record<string, unknown> | null) => Object.entries(COLUMNS[table]).map(([c, label]) => `${label}: ${cell(row?.[c], cellMax)}`).join(" / "));
+  return value.map((row: Record<string, unknown> | null) => Object.entries(COLUMNS[table]).map(([c, label]) => ({ label, text: cell(row?.[c]) })));
 }
+
+export const rowLine = (cells: readonly { label: string; text: string }[]): string => cells.map((c) => `${c.label}: ${c.text}`).join(" / ");
+export const rowLines = (table: Table, value: unknown): string[] => rowCells(table, value).map(rowLine);
 
 /** Text that reads "(blank)" itself, quoted, so it isn't taken for a cleared field. */
 export const literalBlank = (s: string): string => (s.replace(/["\\]/g, "").trim().toLowerCase() === "(blank)" ? JSON.stringify(s) : s);
@@ -160,9 +161,22 @@ export function targetLabel(r: { id: string; entity: string; targetKey: string; 
 }
 
 const text = (v: unknown) => (typeof v === "string" ? v : v === null || v === undefined ? "" : JSON.stringify(v));
-export function matchesText(r: Row, label: { pillar: string | null; subject: string; field: string }, q: string): boolean {
-  const hay = [label.pillar, label.subject, label.field, r.targetKey, r.createdBy, r.note, text(r.before), text(r.after)].join("\n").toLowerCase();
+export function matchesText(r: Row, label: { pillar: string | null; subject: string; field: string }, q: string, basis: string | null = null): boolean {
+  const hay = [basis, label.pillar, label.subject, label.field, r.targetKey, r.createdBy, r.note, text(r.before), text(r.after)].join("\n").toLowerCase();
   return hay.includes(q.toLowerCase());
+}
+
+/** The one basis of an assistant's change that isn't a Resource. */
+export const USER_ASKED = "user asked";
+/** A Resource basis as people read it: without the id that ends it. */
+export const basisWithoutId = (basis: string): string => basis.replace(/^(Resource: ".*" v\d+) \[[^\]]*\]$/, "$1");
+
+/** The Resource each of these changes relies on, from the row the assistant staged; only for someone who may read Resources (a note never says which). */
+async function resourceBases(db: Tx, access: DraftAccess, rows: readonly Row[]): Promise<ReadonlyMap<string, string>> {
+  const ids = rows.filter((r) => r.source === "ASSISTANT").map((r) => r.id);
+  if (!mayReadDocuments(access) || ids.length === 0) return new Map();
+  const staged = await db.reviewChatStagedChange.findMany({ where: { changeId: { in: ids }, status: "added", basis: { not: USER_ASKED } }, take: ids.length, select: { changeId: true, basis: true } });
+  return new Map(staged.flatMap((s) => (s.changeId && s.basis ? [[s.changeId, basisWithoutId(s.basis)] as const] : [])));
 }
 
 /** `undo` "too-many": it takes more later changes with it than one undo may. */
@@ -193,7 +207,7 @@ export function rowActions(a: DraftAccess, { state, base, changes }: Pick<Loaded
 
 export type ChangeList = {
   loaded: LoadedDraft;
-  rows: { row: Row; label: ReturnType<typeof targetLabel>; actions: RowActions }[];
+  rows: { row: Row; label: ReturnType<typeof targetLabel>; actions: RowActions; /** The Resource it relies on, for who may read it. */ basis: string | null }[];
   total: number;
   pages: number;
   /** A text search stopped at SEARCH_ROWS. */
@@ -216,7 +230,9 @@ export async function loadChangeList(db: Tx, draftId: string, planCode: string, 
   if (f.q) {
     const all = await find(0, SEARCH_ROWS + 1);
     cut = all.length > SEARCH_ROWS;
-    const hits = all.slice(0, SEARCH_ROWS).filter((r) => matchesText(r, targetLabel(r, loaded, names), f.q!));
+    // A title matches only for those it is shown to.
+    const bases = await resourceBases(db, access, all);
+    const hits = all.slice(0, SEARCH_ROWS).filter((r) => matchesText(r, targetLabel(r, loaded, names), f.q!, bases.get(r.id)));
     total = hits.length;
     page = hits.slice((f.page - 1) * PAGE_SIZE, f.page * PAGE_SIZE);
   } else {
@@ -225,10 +241,11 @@ export async function loadChangeList(db: Tx, draftId: string, planCode: string, 
   }
   const people = await makersNamed(db, { draftId }, 200);
   const actions = rowActions(access, loaded, await makers(db, draftId));
+  const bases = await resourceBases(db, access, page);
   const byId = new Map(loaded.changes.map((c) => [c.id, c]));
   const rows = page.map((row) => {
     const c = byId.get(row.id);
-    return { row, label: targetLabel(row, loaded, names), actions: c ? actions(c) : NO_ACTIONS };
+    return { row, label: targetLabel(row, loaded, names), actions: c ? actions(c) : NO_ACTIONS, basis: bases.get(row.id) ?? null };
   });
   return { loaded, rows, total, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)), cut, people, nextSeq: loaded.draft.nextSeq };
 }

@@ -265,7 +265,15 @@ describe.skipIf(!url)("the assistant and the plan draft on real Postgres", () =>
       const all = Array.from({ length: 40 }, (_, i) => long(i + 1));
       await setRisks(all);
       const out = await propose([item({ field: "risks", value: all.map((r, i) => (i === 29 ? long(30, "Kim Lead") : r)) })]);
-      expect(diffLines(out.text)).toEqual([expect.stringMatching(/− Risk: Risk 30 x+… \[cut, 408 characters\] .* Owner: Lee Lead$/), expect.stringMatching(/\+ Risk: Risk 30 x+… \[cut, 408 characters\] .* Owner: Kim Lead$/)]);
+      expect(diffLines(out.text)).toEqual([expect.stringMatching(/− Risk: Risk 30 x+… \[cut, characters 1–300 of 408\] .* Owner: Lee Lead$/), expect.stringMatching(/\+ Risk: Risk 30 x+… \[cut, characters 1–300 of 408\] .* Owner: Kim Lead$/)]);
+      // A long cell that changed late is shown around the change, also when another row went before it.
+      for (const kept of [all, all.slice(1)]) {
+        const late = (end: string) => risk({ risk: `Risk 30 ${"x".repeat(400)}${end}` });
+        await setRisks(all.map((r, i) => (i === 29 ? late("OLD END") : r)));
+        const lines = diffLines((await propose([item({ field: "risks", value: kept.map((r) => (r === all[29] ? late("NEW END") : r)) })])).text).slice(-2);
+        expect(lines).toEqual([expect.stringMatching(/^ {4}− Risk: …x+OLD END \[cut, characters \d+–415 of 415\] \/ Mitigation: —/), expect.stringMatching(/^ {4}\+ Risk: …x+NEW END \[cut, characters \d+–415 of 415\] \/ Mitigation: —/)]);
+      }
+      await setRisks(all);
       const every = await propose([item({ field: "risks", value: all.map((_, i) => long(i + 1, "Kim Lead")) })]);
       expect(every.text).toMatch(/\[diff cut at 4000 of \d+ characters; the card shows it all\]/);
       // And long text: a change after its first 4000 characters is one.
@@ -390,12 +398,14 @@ describe.skipIf(!url)("the assistant and the plan draft on real Postgres", () =>
       const changes = await open();
       expect(changes.map((c) => [c.field, c.before, c.after, c.source, c.createdById, c.createdBy, c.assistantMessageId, c.note])).toEqual([
         ["baseline", "10", "11", "ASSISTANT", admin.id, admin.name, messageId, "It moved. (Basis: user asked)"],
-        ["quantTarget", "20", "25", "ASSISTANT", admin.id, admin.name, messageId, `It moved. (Basis: Resource: "Pack" v3 [${versionId}])`],
+        ["quantTarget", "20", "25", "ASSISTANT", admin.id, admin.name, messageId, "It moved. (Basis: a Resource)"],
       ]);
       const batch = changes[0].batchId;
       expect(batch).toBeTruthy();
       expect(changes[1].batchId).toBe(batch);
       expect((await rows("added")).map((r) => r.changeId)).toEqual(changes.map((c) => c.id));
+      // The note is everyone's to read; which Resource it was stays with the staged row.
+      expect((await rows("added")).map((r) => r.basis)).toEqual(["user asked", `Resource: "Pack" v3 [${versionId}]`]);
       const logs = await audits("PlanChange");
       expect(logs).toHaveLength(1);
       expect(logs[0]).toMatchObject({ action: "CREATE", userId: admin.id, entityId: batch, after: { via: "assistant", thread: threadId, batch, source: "ASSISTANT", draftId } });

@@ -56,7 +56,6 @@ describe("labels", () => {
     // So is a column's own name, whatever its colon, and a slash's look-alikes and the braille blank.
     for (const risk of ["A Owner: C", "A owner : C", "A OWNER\uFF1A C", "A Owner\u2236 C", "A Due: 2027", "A \u2215 B", "A\u2044B", "A \uFF0F B", "A \u29F8 B", "A\u2800/\u2800B", "\u2800"]) expect(rowLines("risks", [{ risk }])).toEqual([`Risk: ${JSON.stringify(risk)} / Mitigation: — / Owner: —`]);
     for (const risk of ["Ownership: C", "and/or", "The owner is C"]) expect(rowLines("risks", [{ risk }])).toEqual([`Risk: ${risk} / Mitigation: — / Owner: —`]);
-    expect(rowLines("risks", [{ risk: "x".repeat(20), owner: "O" }], 5)).toEqual(["Risk: xxxxx… [cut, 20 characters] / Mitigation: — / Owner: O"]);
     expect(fullValue([], 8000, "risks")).toBe("(no rows)");
     expect(fullValue("text", 8000, "name")).toBe("text");
   });

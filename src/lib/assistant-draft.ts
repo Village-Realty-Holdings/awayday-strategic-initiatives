@@ -2,10 +2,10 @@ import { getAiFeatures } from "@/lib/ai-features";
 import { cutTo } from "@/lib/assistant-diff";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { mayStage, mayUseAssistant, loadDraftAccess, type DraftAccess, type Surface } from "@/lib/plan-draft-access";
+import { mayReadDocuments, mayStage, mayUseAssistant, loadDraftAccess, type DraftAccess, type Surface } from "@/lib/plan-draft-access";
 import { applyChange, checkStale, retiredEdit, SI_ACTIONS, validateChange, valueAt, type DraftChange, type Target } from "@/lib/plan-draft";
 import { activeDraft, addChangesIn, DraftRefused, lastSetBy, loadDraft, lock, NothingToDo, run, type ActiveDraft, type LoadedDraft, type NewChange, type Tx } from "@/lib/plan-draft-db";
-import { fieldLabel, fullValue, namesAt, targetLabel } from "@/lib/plan-draft-list";
+import { basisWithoutId, fieldLabel, fullValue, namesAt, targetLabel, USER_ASKED } from "@/lib/plan-draft-list";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -60,9 +60,10 @@ export async function assistantDraft(actor: Actor, surface: Surface = "month"): 
 const threadsOf = (surface: Surface, draftId: string): Prisma.ReviewChatThreadWhereInput => (surface === "draft" ? { draftId } : { periodId: { not: null } });
 
 // Characters that show as nothing, or turn the text around them (the C1 controls, every format and default-ignorable
-// character, the line and paragraph separators): with one, the card could show other text than it would add. An emoji's
-// variation selectors stay.
-const HIDDEN = /[\u0080-\u009f\u2028\u2029\p{Cf}]|(?![\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
+// character, the line and paragraph separators, and symbols drawn as a blank: the object replacement character, the
+// Khitan filler, the null notehead and the hieroglyph blanks): with one, the card could show other text than it would
+// add. An emoji's own variation selector stays, one, right after it.
+const HIDDEN = /[\u0080-\u009f\u2028\u2029\uFFFC\u{16FE4}\u{1D159}\u{13441}\u{13442}\p{Cf}]|(?<!\p{Emoji})[\uFE0E\uFE0F]|(?![\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
 const codePoint = (c: string) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
 
 // Blanks that take room but show as nothing, and what could push a value's end out of the card's view with them.
@@ -133,8 +134,11 @@ const LABEL_NAME = 120;
 
 /** A Resource as a change's basis: quoted, so no title can pass for "user asked" or another version. Its id ends it, for the audit trail. */
 export const resourceBasis = (v: { id: string; version: number; source: { title: string } }): string => `Resource: ${JSON.stringify(visible(cutTo(v.source.title, LABEL_NAME, () => "…")))} v${v.version} [${v.id}]`;
-/** The basis as the card shows it: without the id. */
-const shownBasis = (basis: string): string => visible(basis.replace(/^(Resource: ".*" v\d+) \[[^\]]*\]$/, "$1"));
+/** The basis as the card and the Changes list show it: without the id. */
+const shownBasis = (basis: string): string => visible(basisWithoutId(basis));
+
+/** The basis for whoever may not read Resources: never which one. The change's note says this, since everyone with the app reads it; the staged row keeps the whole. */
+export const publicBasis = (basis: string | null): string => (basis === USER_ASKED ? USER_ASKED : basis ? "a Resource" : "none");
 
 // --- The Staged changes card ------------------------------------------------------------
 
@@ -158,12 +162,13 @@ export async function loadStaged(actor: Actor, threadId: string, surface: Surfac
   if (!loaded) return null;
   const rows = (await prisma.reviewChatStagedChange.findMany({ where: { threadId, status: "open", targetKey: { startsWith: prefix(draft.plan.code) }, thread: { userId: actor.id, ...threadsOf(surface, draft.draftId) } }, orderBy: oldestFirst, take: STAGED_LIMITS.open, select: OPEN_SELECT })) as StagedRow[];
   const label = stagedLabel(loaded);
+  const basisFor = mayReadDocuments(draft.access) ? (b: string | null) => shownBasis(b ?? "") : publicBasis;
   return {
     planCode: draft.plan.code,
     rows: rows.flatMap((r) => {
       const t = stagedTarget(draft.plan.code, r);
       // In full: what the person adds is what they were shown.
-      return t ? [{ id: r.id, label: label(t), before: fullValue(r.before, STAGED_LIMITS.valueChars * 2, t.field), after: fullValue(r.after, STAGED_LIMITS.valueChars * 2, t.field), reason: r.reason, basis: shownBasis(r.basis ?? ""), createdAt: r.createdAt.toISOString() }] : [];
+      return t ? [{ id: r.id, label: label(t), before: fullValue(r.before, STAGED_LIMITS.valueChars * 2, t.field), after: fullValue(r.after, STAGED_LIMITS.valueChars * 2, t.field), reason: r.reason, basis: basisFor(r.basis), createdAt: r.createdAt.toISOString() }] : [];
     }),
   };
 }
@@ -236,7 +241,7 @@ export async function addStaged(actor: Actor, rawIds: unknown, surface: Surface 
         const set = await lastSetBy(tx, loaded.changes as DraftChange[], t);
         conflicts.push({ id: r.id, label: label(t), current: fullValue(stale.current, 2000, t.field), by: set?.by ? visible(set.by) : null, at: set?.at.toISOString() ?? null });
       }
-      changes.push({ ...t, before: r.before ?? null, after: r.after ?? null, expectedBefore: r.before ?? null, assistantMessageId: r.messageId, note: `${r.reason} (Basis: ${r.basis ?? "none"})` });
+      changes.push({ ...t, before: r.before ?? null, after: r.after ?? null, expectedBefore: r.before ?? null, assistantMessageId: r.messageId, note: `${r.reason} (Basis: ${publicBasis(r.basis)})` });
     }
     // Rolled back, so the draft's revision (which other screens watch) doesn't move: nothing in the draft changed.
     if (conflicts.length > 0) throw new NothingToDo({ added: 0, planCode: draft.plan.code, threadId, conflicts });

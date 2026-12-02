@@ -2,7 +2,7 @@ import { requireApp } from "@/lib/session";
 import { audit } from "@/lib/audit";
 import { sameOrigin } from "@/lib/same-origin";
 import { chargeAiCall } from "@/lib/ai-rate-limit";
-import { openDraftAssistant, runDraftChatTurn } from "@/lib/assistant-draft-chat";
+import { draftTurnRunning, openDraftAssistant, runDraftChatTurn, TURN_RUNNING } from "@/lib/assistant-draft-chat";
 import { CHAT_LIMITS } from "@/lib/assistant-reads";
 import { eventStream } from "@/lib/assistant-stream";
 
@@ -33,6 +33,7 @@ export async function POST(req: Request) {
   } catch {
     return json({ ok: false, error: "Send JSON." }, 400);
   }
+  if (await draftTurnRunning(actor, opened.draft.draftId)) return json({ ok: false, error: TURN_RUNNING }, 409);
   const refused = await chargeAiCall(actor.id);
   if (refused) return json({ ok: false, error: refused }, 429);
   return eventStream((emit) => runDraftChatTurn(actor, { text: body.text, attachments: body.attachments }, emit, req.signal));

@@ -6,7 +6,9 @@
   draft tools, a new streaming route, permission checks). Built locally for Angel
   to test first; no push, PR or production step, no schema change (the thread per
   draft is M1's), no new dependency. Builds on B-2 (`stable/si-b2`). The model is
-  mocked in every test: no real API call was made. Not reviewed yet.
+  mocked in every test: no real API call was made. Review round 1 held on access,
+  thread isolation and the write path, and found one read exposure (M1) and seven
+  lows; all are fixed (below). Round 2 not run yet.
 - **With `plan.draft` or the AI features off, nothing new shows** and the route,
   actions and tools refuse. **The month's assistant in Edit Mode stays admins'**,
   with its suggestion tools and its own thread.
@@ -34,8 +36,8 @@
 - **Carried fixes (B-2 round 2).** N1: the card wraps anywhere; runs of 10 or more
   wide blanks and more than three blank lines in a row are refused. N2: a cut diff
   shows the first difference and says what was cut. N3: hidden characters in labels,
-  names and the basis are spelled out; a Resource as basis is quoted, its id kept in
-  the audit trail only. N4: a cell that could pass for another column is quoted. N5:
+  names and the basis are spelled out; a Resource as basis is quoted (its id and title
+  were still in the change's note, see M1 below). N4: a cell that could pass for another column is quoted. N5:
   text that reads "(blank)" is quoted. N6: tests for named columns in `list_changes`
   and the Changes list, and for an Add mixing two plans.
 - **Found and fixed:** messages saved in one millisecond could swap order in the
@@ -43,7 +45,34 @@
 - **Defaults taken:** the button is on the Changes tab, not Versions or publish; a
   lead's basis is "user asked" only; no file upload in this panel; the two panels
   decide their own threads' rows, through separate actions; someone who loses a
-  right keeps their past conversation text, without its attachments; the limits in N1.
+  right keeps their past conversation text, without its attachments (so on the panel
+  and to the model only since round 1); the limits in N1.
+- **Review round 1 fixes.**
+  - M1: a change's note said which Resource it relied on, by title and id, and
+    everyone with the app reads that note (Changes list, its text search, MCP
+    `get_plan_draft`). It now says "a Resource"; the staged row keeps the whole basis,
+    by `changeId`. On the Changes list, editors and admins (who may read documents, by
+    their own row) see the title, without the id, and their search finds it; nobody
+    does in `get_plan_draft`. The card of someone who lost that right says "a Resource"
+    too. The reason is still the model's own text in that public note: the card says
+    who reads it, and both prompts say never to quote or name a document in it
+    (a rule for the model, not a check).
+  - L1: first opens at once share one thread; a load that fails says so. L2:
+    attachments of someone who lost the right are dropped on the panel and for the
+    model. L3: a long table cell is cut around its first difference, against the row
+    it most likely was. L4: both prompts say the Resource list is data. L5: closing a
+    panel stops its turn (both panels); in a draft thread a second turn is refused,
+    uncharged (409), while one runs. L6: an emoji's variation selector only right
+    after it, once; the null notehead, the hieroglyph and Khitan blanks and the object
+    replacement character are refused. L7: a round runs at most 12 tool calls and stops
+    running more once its results pass 400,000 characters (both assistants).
+  - Defaults taken: those two limits; a running turn touches its thread every 10
+    seconds and counts as gone after 30 without (a stopped server); a redone change
+    keeps the neutral note and shows no title.
+  - No data step: nothing has shipped. A local database with assistant changes added
+    before this fix still holds titles and ids in those changes' notes.
+  - Pre-existing, left: the month thread's first opens at once can fail the same way
+    (`review-chat.ts`), and the month's assistant has no one-turn-at-a-time check.
 
 ## Local, not pushed: B-2, the assistant stages draft changes (2026-12-02, branch `feat/assistant-into-draft`)
 

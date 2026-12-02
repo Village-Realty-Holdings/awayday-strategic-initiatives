@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Loader2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,7 @@ export function StagedCard({ staged, notice, deciding, decide }: { staged: Stage
           </div>
         </div>
       )}
+      {rows.length > 0 && <p className="text-micro text-ink-muted">Once added, each reason is visible to everyone who can see the draft.</p>}
       {rows.map((r) => (
         <StagedRow key={r.id} r={r} deciding={deciding} decide={decide} />
       ))}
@@ -104,12 +105,16 @@ function StagedRow({ r, deciding, decide }: { r: StagedView; deciding: boolean; 
 /** A tool label (shown with "…" while it runs) or a preamble step (plain text). */
 export type Pending = { text: string; tools: { label: string; step?: true }[] } | null;
 
-/** One assistant turn at a time against a streaming route: sending, the reply as it comes, and Stop. `onDone` reloads the thread; it is told whether the turn suggested anything. */
+/** A load of the thread; one that fails on the way (no answer, a server error) comes back as a refusal, so the panel says so. */
+export const loaded = <T extends { ok: boolean }>(load: Promise<T>): Promise<T | { ok: false; error: string }> => load.catch(() => ({ ok: false, error: "The conversation could not be loaded. Close the panel and open it again." }));
+
+/** One assistant turn at a time against a streaming route: sending, the reply as it comes, and Stop. `onDone` reloads the thread; it is told whether the turn suggested anything. Closing the panel stops the turn. */
 export function useTurn(url: string, onDone: (suggested: boolean) => Promise<void>) {
   const [pending, setPending] = useState<Pending>(null);
   const [local, setLocal] = useState<ChatMessageView[]>([]);
   const [turnError, setTurnError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  useEffect(() => () => abort.current?.abort(), []);
 
   const send = useCallback(
     async (message: string, attachments: ChatAttachment[]): Promise<void> => {

@@ -3,15 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   requireApp: vi.fn(async (): Promise<{ user: object }> => ({ user: { id: "u1", name: "Lee", email: "l@x", role: "user" } })),
   audit: vi.fn(),
-  open: vi.fn(async (): Promise<object> => ({ ok: true, draft: {} })),
+  open: vi.fn(async (): Promise<object> => ({ ok: true, draft: { draftId: "d1" } })),
   rate: vi.fn(async () => ({ allowed: true, retryAfterSec: 0 })),
   turn: vi.fn(),
+  running: vi.fn(async () => false),
 }));
 vi.mock("@/lib/session", () => ({ requireApp: m.requireApp }));
 vi.mock("@/lib/audit", () => ({ audit: m.audit }));
 vi.mock("@/lib/rate-limit", () => ({ rateLimit: m.rate }));
 vi.mock("@/lib/assistant-reads", () => ({ CHAT_LIMITS: { textChars: 8000 } }));
-vi.mock("@/lib/assistant-draft-chat", () => ({ openDraftAssistant: m.open, runDraftChatTurn: m.turn }));
+vi.mock("@/lib/assistant-draft-chat", () => ({ openDraftAssistant: m.open, runDraftChatTurn: m.turn, draftTurnRunning: m.running, TURN_RUNNING: "Still working." }));
 
 import { POST } from "./route";
 
@@ -46,6 +47,14 @@ describe("POST /api/assistant/draft", () => {
     expect((await call()).status).toBe(429);
     expect(m.rate).toHaveBeenCalledWith("ai:u1", 40, 3_600_000);
     expect(m.turn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second turn while one runs, without charging", async () => {
+    m.running.mockResolvedValueOnce(true);
+    const res = await call();
+    expect([res.status, await res.json()]).toEqual([409, { ok: false, error: "Still working." }]);
+    expect(m.running).toHaveBeenCalledWith({ id: "u1", name: "Lee", role: "user" }, "d1");
+    expect([m.rate, m.turn].map((f) => f.mock.calls.length)).toEqual([0, 0]);
   });
 
   it("streams the turn's events, as the signed-in person, whatever the body says", async () => {
