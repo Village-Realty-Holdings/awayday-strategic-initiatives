@@ -591,13 +591,13 @@ export function ReviewView({
       </>
     );
   };
-  // The reviewed report's own section links: the pillars under their short names,
-  // and Guest Experience as the one enabler it links to.
+  // Section links: the pillars under their short names, then every enabler in
+  // page order (Tech & AI, Talent, Finance, Marketing, Guest).
   const jump: [string, string][] = [
     ["#summary", "Summary"],
     ["#financials", "Financials"],
     ...pillars.map((a): [string, string] => [`#${anchor(a)}`, JUMP_LABEL[a.code] ?? a.name]),
-    ...enablers.filter((a) => a.code === "GUEST").map((a): [string, string] => [`#${anchor(a)}`, JUMP_LABEL[a.code] ?? a.name]),
+    ...enablers.map((a): [string, string] => [`#${anchor(a)}`, JUMP_LABEL[a.code] ?? a.name]),
     ["#sources", "Sources"],
   ];
 
