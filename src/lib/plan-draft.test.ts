@@ -409,6 +409,20 @@ describe("restoreChanges", () => {
     ]);
   });
 
+  it("fills a same-day draft retirement that has no reason", () => {
+    const draft = base();
+    draft.sis["TEST-SI-003"].retiredReason = "  ";
+    expect(restoreChanges(draft, base(), { number: 1, effectiveDate: "2026-12-05" }).changes).toEqual([
+      { entity: "INITIATIVE", key: "TEST-SI-003", field: "retire", before: { retiredAt: "2026-10-01", retiredReason: "  " }, after: { retiredAt: "2026-10-01", retiredReason: "Done" } },
+    ]);
+    const version = base();
+    version.sis["TEST-SI-003"].retiredReason = null;
+    draft.sis["TEST-SI-003"].retiredReason = null;
+    expect(restoreChanges(draft, version, { number: 1, effectiveDate: "2026-12-05" }).changes).toEqual([
+      { entity: "INITIATIVE", key: "TEST-SI-003", field: "retire", before: { retiredAt: "2026-10-01", retiredReason: null }, after: { retiredAt: "2026-10-01", retiredReason: "Restored to version 1." } },
+    ]);
+  });
+
   it("reports a version value the draft would refuse instead of restoring it", () => {
     const version = base();
     version.sis["TEST-SI-001"].fields.quantTarget = "x".repeat(600);
@@ -425,8 +439,10 @@ describe("restoreChanges", () => {
     expect(problems).toEqual([]);
     expect(changes).toEqual([{ entity: "INITIATIVE", key: "TEST-SI-002", field: "retire", before: { retiredAt: null, retiredReason: null }, after: { retiredAt: "2026-09-01", retiredReason: "Restored to version 2." } }]);
     expect(validateChange(changes[0])).toBeNull();
-    // A draft SI already retired the same way gives no change.
-    expect(restoreChanges(version, version, { number: 2, effectiveDate: "2026-12-05" }).changes).toEqual([]);
+    // A draft SI retired the same day without a reason gets one too (the export requires it).
+    expect(restoreChanges(version, version, { number: 2, effectiveDate: "2026-12-05" }).changes).toEqual([
+      { entity: "INITIATIVE", key: "TEST-SI-002", field: "retire", before: { retiredAt: "2026-09-01", retiredReason: null }, after: { retiredAt: "2026-09-01", retiredReason: "Restored to version 2." } },
+    ]);
   });
 
   it("refuses a version 1 snapshot, which would bring back every retired SI", () => {

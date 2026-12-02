@@ -218,7 +218,7 @@ describe("undo, step back and redo", () => {
   });
 
   it("redoes an undone batch at the end with its sources, and refuses when the field moved on", async () => {
-    const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1"), name("TEST-SI-002", "Alpha two", "A2")], { source: "DECK" });
+    const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1"), name("TEST-SI-002", "Alpha two", "A2")], { source: "DECK", deck: { extractionId: "x1", itemKey: "slide-3", slide: 3 }, aiInferred: true });
     const ids = r.ok ? r.ids : [];
     await undoDraftChanges(admin, "d1", [ids[0]]);
     const redo = await redoDraftChange(admin, "d1", ids[0]);
@@ -227,6 +227,10 @@ describe("undo, step back and redo", () => {
     expect(copies.map((c) => [c.seq, c.targetKey, c.after, c.source])).toEqual([
       [3, "TEST-SI-001", "A1", "DECK"],
       [4, "TEST-SI-002", "A2", "DECK"],
+    ]);
+    expect(copies.map((c) => [c.deckExtractionId, c.deckItemKey, c.deckSlide, c.aiInferred])).toEqual([
+      ["x1", "slide-3", 3, true],
+      ["x1", "slide-3", 3, true],
     ]);
     expect(copies[0].batchId).toBe(copies[1].batchId);
     expect(copies[0].batchId).not.toBe(db.state.changes[0].batchId);

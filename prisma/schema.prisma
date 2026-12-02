@@ -1459,6 +1459,7 @@ model ReviewChatThread {
   // A month's thread has a period; a plan-draft thread has a draft instead.
   periodId    String?
   period      ReviewPeriod?            @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  // Exactly one of periodId / draftId is set (check constraint ReviewChatThread_one_context in the migration).
   draftId     String?
   userId      String
   user        User                     @relation(fields: [userId], references: [id], onDelete: Cascade)

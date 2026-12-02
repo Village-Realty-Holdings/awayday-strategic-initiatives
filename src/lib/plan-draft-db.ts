@@ -263,10 +263,20 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
   const original = loaded.changes.find((c) => c.id === id)!;
   // The same members, in the same order, as planRedo returns: each copy keeps its member's source.
   const members = original.batchId ? loaded.changes.filter((x) => x.batchId === original.batchId && x.undone && x.releaseId === null).sort((a, b) => a.seq - b.seq) : [original];
+  // Each copy keeps its member's provenance: the deck item, restored version, AI and assistant marks.
+  const provenance = new Map(
+    (
+      await tx.planChange.findMany({
+        where: { draftId, id: { in: members.map((m) => m.id) } },
+        select: { id: true, deckExtractionId: true, deckItemKey: true, deckSlide: true, restoredFromReleaseId: true, aiInferred: true, assistantMessageId: true },
+      })
+    ).map(({ id: rowId, ...rest }) => [rowId, rest]),
+  );
   const batchId = plan.batch ? newId() : null;
   const ids = plan.changes.map(() => newId());
   await tx.planChange.createMany({
     data: plan.changes.map((c, i) => ({
+      ...(members[i] ? provenance.get(members[i].id) : undefined),
       id: ids[i],
       draftId,
       seq: loaded.nextSeq + i,

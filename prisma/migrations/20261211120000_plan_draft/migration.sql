@@ -129,6 +129,11 @@ CREATE INDEX "ReviewChatStagedChange_threadId_status_idx" ON "ReviewChatStagedCh
 -- CreateIndex
 CREATE UNIQUE INDEX "ReviewChatThread_draftId_userId_key" ON "ReviewChatThread"("draftId", "userId");
 
+-- A chat belongs to exactly one context: a review month or the plan draft.
+-- Existing rows all have a periodId and no draftId, so they satisfy it.
+-- (Prisma does not model check constraints; this one is kept by hand.)
+ALTER TABLE "ReviewChatThread" ADD CONSTRAINT "ReviewChatThread_one_context" CHECK (("periodId" IS NULL) <> ("draftId" IS NULL));
+
 -- AddForeignKey
 ALTER TABLE "PlanDraft" ADD CONSTRAINT "PlanDraft_planVersionId_fkey" FOREIGN KEY ("planVersionId") REFERENCES "PlanVersion"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 

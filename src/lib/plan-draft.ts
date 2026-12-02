@@ -433,12 +433,13 @@ export function diffSnapshots(from: ImportSnapshot, to: ImportSnapshot, retire: 
       if (!a.retiredAt) changes.push({ entity: "INITIATIVE", key: code, field: "retire", before, after: { ...retire } });
       continue;
     }
-    // Retired on the same day in both: the draft's reason stands. A retirement
-    // recorded without a reason gets the restore's, so the change can be published.
+    // Retired on the same day in both: the draft's reason stands, if it has one.
+    // A retirement without a reason gets the version's, or else the restore's,
+    // so the change can be published.
     const after = retirementOf(b);
     if (after.retiredAt && !after.retiredReason?.trim()) after.retiredReason = retire.retiredReason;
-    const sameDay = before.retiredAt !== null && before.retiredAt === after.retiredAt;
-    if (!sameDay && !sameValue(retirementOf(a), retirementOf(b)) && !sameValue(before, after)) changes.push({ entity: "INITIATIVE", key: code, field: after.retiredAt ? "retire" : "unretire", before, after });
+    const keepDraft = before.retiredAt !== null && before.retiredAt === after.retiredAt && !!before.retiredReason?.trim();
+    if (!keepDraft && !sameValue(before, after)) changes.push({ entity: "INITIATIVE", key: code, field: after.retiredAt ? "retire" : "unretire", before, after });
     for (const field of DRAFT_SI_FIELDS) {
       const x = a.fields[field] ?? null;
       const y = b.fields[field] ?? null;
