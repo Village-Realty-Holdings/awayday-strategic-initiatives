@@ -782,15 +782,6 @@ html[data-theme="dark"] .strategy-house__values {
   }
 }
 
-/* "Hide empty KPIs" on the review: KPIs with no value are hidden while the
-   button is pressed. Edit mode always shows them, so they can be filled. */
-.review-page:has([data-empty-kpi-toggle][aria-pressed="true"]):not(:has(.edit-target)) [data-empty-kpi] {
-  display: none;
-}
-.review-page:has([data-empty-kpi-toggle][aria-pressed="true"]):not(:has(.edit-target)) [data-empty-kpi] + [data-editable] {
-  grid-column: 1 / -1;
-}
-
 /* Gauge labels need horizontal room: below ~40rem of track they are replaced by
    the compact legend, so a narrow card never clips a value or stacks two labels.
    The legend is screen-reader-only on wide screens and visible on narrow ones. */

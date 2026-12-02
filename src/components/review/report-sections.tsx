@@ -62,7 +62,7 @@ function Cell({
 
 const HEAD_LABELS = ["Actual", "vs budget", "vs prior year"] as const;
 
-type Entry = { kind: "group"; id: string; label: string; empty: boolean } | { kind: "row"; row: ReportTableRow };
+type Entry = { kind: "group"; id: string; label: string } | { kind: "row"; row: ReportTableRow };
 
 /**
  * The reviewed report's comparison table: one actual plus two deltas for the
@@ -87,7 +87,7 @@ export function ComparisonTable({
 }) {
   const entries: Entry[] = groups
     ? groups.flatMap((group) => [
-        { kind: "group" as const, id: group.id, label: group.label, empty: group.rows.every(isEmptyRow) },
+        { kind: "group" as const, id: group.id, label: group.label },
         ...group.rows.map((row) => ({ kind: "row" as const, row })),
       ])
     : (rows ?? []).map((row) => ({ kind: "row" as const, row }));
@@ -125,13 +125,13 @@ export function ComparisonTable({
           <tbody>
             {entries.map((entry) =>
               entry.kind === "group" ? (
-                <tr key={`group-${entry.id}`} data-empty-kpi={entry.empty ? "" : undefined} className="bg-surface-2">
+                <tr key={`group-${entry.id}`} className="bg-surface-2">
                   <th scope="rowgroup" colSpan={7} className="px-3 py-1.5 text-left text-micro font-semibold uppercase tracking-eyebrow text-ink-faint">
                     {entry.label}
                   </th>
                 </tr>
               ) : (
-                <tr key={entry.row.id} data-empty-kpi={isEmptyRow(entry.row) ? "" : undefined} className={`border-t border-border/70 ${entry.row.emphasis ? "font-semibold text-ink" : "text-ink-muted"}`}>
+                <tr key={entry.row.id} className={`border-t border-border/70 ${entry.row.emphasis ? "font-semibold text-ink" : "text-ink-muted"}`}>
                   <th scope="row" className="whitespace-normal px-3 py-1.5 text-left font-medium text-ink">
                     {entry.row.label}
                   </th>
@@ -191,11 +191,6 @@ export function ComparisonTable({
   );
 }
 
-/** A row with no actual for the month or the year to date. */
-function isEmptyRow(row: ReportTableRow): boolean {
-  return row.monthActual.display === null && row.ytdActual.display === null;
-}
-
 /** The four headline cards the reviewed report opens with. */
 export function ExecSummary({ cards, monthName }: { cards: ExecCard[]; monthName: string }) {
   return (
@@ -205,7 +200,7 @@ export function ExecSummary({ cards, monthName }: { cards: ExecCard[]; monthName
         const reading = resolveDirection(card.higherIsBetter, card.metricName ?? card.title);
         const tone = card.value ? deltaTone(card.delta.value, reading, card.delta.against) : null;
         return (
-          <Card key={card.id} className="gap-1.5 p-4" data-exec-card={card.id} data-empty-kpi={card.value ? undefined : ""}>
+          <Card key={card.id} className="gap-1.5 p-4" data-exec-card={card.id}>
             <div className="flex flex-wrap items-baseline justify-between gap-1">
               <p className="text-note font-semibold uppercase tracking-eyebrow text-ink-faint">{card.title}</p>
               <Badge variant={card.metricName ? "secondary" : "outline"}>{card.scopeLabel}</Badge>

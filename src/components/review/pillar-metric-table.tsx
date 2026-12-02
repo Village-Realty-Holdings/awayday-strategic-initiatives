@@ -18,8 +18,6 @@ type Column = {
 // The reviewed report's column order. A column shows only when at least one row
 // in the pillar has a value in it, so a pillar with no budgets loaded does not
 // carry an empty budget column.
-const VALUE_KEYS = ["month", "ytd", "ltm"] as const;
-
 const COLUMNS: Column[] = [
   { key: "month", header: (month) => month, align: "right" },
   { key: "monthBudget", header: (month) => `${month} budget`, align: "right" },
@@ -83,7 +81,7 @@ export function PillarMetricTable({ scorecard, monthName }: { scorecard: PillarS
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id} data-empty-kpi={VALUE_KEYS.some((key) => cellText(row.columns?.[key] ?? null)) ? undefined : ""} className="border-t border-border/60 text-ink-muted">
+                <tr key={row.id} className="border-t border-border/60 text-ink-muted">
                   <th scope="row" className="whitespace-normal px-2 py-1.5 text-left font-medium text-ink">
                     {row.label}
                     {multipleScopes && row.scopeLabel && <span className="block text-note font-normal text-ink-faint">{row.scopeLabel}</span>}
@@ -115,7 +113,7 @@ export function PillarMetricTable({ scorecard, monthName }: { scorecard: PillarS
         <p className="mt-2 text-note text-ink-faint">
           {multipleScopes ? `Populations: ${scorecard.scopeLabels.join(", ")}. ` : ""}
           Each row&apos;s figures come from one population. Goal columns repeat what the measure&apos;s target text states.
-          {missing.length > 0 && <span data-empty-kpi="">{` Expected but not set up yet: ${missing.join(", ")}.`}</span>}
+          {missing.length > 0 && ` Expected but not set up yet: ${missing.join(", ")}.`}
         </p>
       )}
     </div>

@@ -32,7 +32,6 @@ import { KpiStatusBadge, MixedPerformanceChip } from "./kpi-status-badge";
 import { inferGaugeFormat, looksLikeDifferentQuantity, suggestDomain, type GaugeSpec } from "@/lib/kpi-gauge";
 import { isMixed, resolveDirection, ragToStatus, summarizeStatuses, KPI_STATUS_META, type KpiStatus, type StatusTone } from "@/lib/kpi-status";
 import { formatMetricValue, markerMatchesKind, metricKind, parseNumber, parseTargetMarkers, primaryGoalMarker, targetMarkerLabel } from "@/lib/review-format";
-import { EmptyKpiToggle } from "./empty-kpi-toggle";
 import { SummaryGantt } from "./summary-gantt";
 
 /** Short section-link names, as the reviewed monthly report words them. */
@@ -292,7 +291,6 @@ function AreaSection({
         <>
           {(area.measure || area.goal) && (
             <div className="mt-4 grid gap-4 border-y border-border/70 py-4 md:grid-cols-[minmax(0,16rem)_1fr]">
-              <div data-empty-kpi={area.measure?.value ? undefined : ""}>
               <EditableMeasure area={area} periodId={periodId} periodLabel={periodLabel}>
                 <p className="text-note text-ink-faint">Measure · {area.measure?.name || "not set"}</p>
                 <p
@@ -335,7 +333,6 @@ function AreaSection({
                   </p>
                 )}
               </EditableMeasure>
-              </div>
               <EditableArea area={area} periodId={periodId} periodLabel={periodLabel} draft={draft}>
                 <dl className="grid gap-3 text-xs sm:grid-cols-2">
                   <div>
@@ -599,7 +596,7 @@ export function ReviewView({
   const values = plan.values.length > 0 && <div className="strategy-house__values">{plan.values.join(" · ")}</div>;
 
   const page = (
-    <div className="review-page mx-auto flex max-w-page flex-col gap-8">
+    <div className="mx-auto flex max-w-page flex-col gap-8">
       <PageHeader
         eyebrow="Awayday · Monthly Strategy Review"
         title={`${period.label} Strategy Review`}
@@ -608,7 +605,6 @@ export function ReviewView({
           <>
             <PeriodStatusBadge status={period.status} />
             <PeriodSwitcher periods={periods} current={period.id} home={home} />
-            <EmptyKpiToggle />
             {canEdit && <EditModeToggle />}
           </>
         }
@@ -795,7 +791,6 @@ export function ReviewView({
               ]}
               rows={withMeasure.map((a) => ({
                 id: a.code,
-                empty: !a.measure!.value && monthCellText(a.measure) === "—",
                 cells: {
                   area: a.name,
                   measure: `${a.measure!.name || "Not set"}${a.measure!.primary && a.measure!.primary !== "selected" ? " · no primary selected" : ""}`,
@@ -852,13 +847,13 @@ export function ReviewView({
         </div>
 
         {!hasTrend && (
-          <p data-empty-kpi="" className="mt-3 text-note text-ink-faint">
+          <p className="mt-3 text-note text-ink-faint">
             Historical series are not loaded for {period.label}. Expected identity: one approved actual per month — LTM for the LTM Pro Forma Lender EBITDA, year
             to date for Base Business Adjusted EBITDA, and monthly for AwayDNA TRevPAR. They appear here and in the TRevPAR pillar once those observations exist.
           </p>
         )}
         {!hasBrandChurn && (
-          <p data-empty-kpi="" className="mt-1 text-note text-ink-faint">
+          <p className="mt-1 text-note text-ink-faint">
             Brand-level churn is not loaded: no reviewed churn observation carries a brand in its entityId for {period.label}.
           </p>
         )}
