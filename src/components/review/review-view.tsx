@@ -621,7 +621,7 @@ export function ReviewView({
   ].filter((text): text is string => text !== null);
   const detailsLine = (
     <div data-review-scope={DETAILS_SCOPE} className="min-w-0">
-      <SuggestFor label="Review details" heading="the front matter: prepared_by, data_as_of, meeting_date" />
+      <SuggestFor label="Review details" heading="the front matter: prepared_by, data_as_of, meeting_date" factsOnly />
       <Editable
         label="review details"
         periodLocked

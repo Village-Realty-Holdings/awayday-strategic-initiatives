@@ -53,6 +53,16 @@ describe("the review assistant's buttons", () => {
     expect(suggestPrompt("M&A", "# Pillar M&A")).toContain("one section only: M&A (in a brief: # Pillar M&A)");
   });
 
+  it("asks for a suggestion to decide, not an answer, and never for a figure nobody states", () => {
+    const text = suggestPrompt("Summary", "# Summary");
+    expect(text).toContain("call suggest_changes or suggest_from_resources in this turn");
+    expect(text).toContain("state every item that should stay");
+    const facts = suggestPrompt("Review details", "the front matter", true);
+    expect(facts).toContain("only when a Resource states one that differs");
+    expect(facts).not.toContain("better wording");
+    for (const t of [text, facts]) expect(t).toContain("Use only figures the Resources or the review state");
+  });
+
   it("is nothing without the assistant around it", () => {
     expect(renderToStaticMarkup(<><AssistantButton /><SuggestFor label="Summary" heading="# Summary" /></>)).toBe("");
     expect(renderToStaticMarkup(<ReviewChatRoot periodId="2026-10"><AssistantButton /></ReviewChatRoot>)).toContain("AI assistant");

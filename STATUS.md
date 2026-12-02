@@ -8,7 +8,10 @@
   from the panel and from Claude; nothing is deleted, and suggestions and staged changes stay.
 - **Suggest** on each section the server takes suggestions for: details, reading notes, summary,
   financials, each pillar and enabler, data notes. It sends one message through the existing chat
-  (same route, rate limit, AI switch); the suggestion still waits for Accept. **Not covered:** the
+  (same route, rate limit, AI switch); the suggestion still waits for Accept. The request asks for a
+  suggestion to decide (rewording when the facts are right; details change only when a Resource
+  states another value), and the panel shows each open suggestion with Accept and Reject under the
+  conversation. **Not covered:** the
   strategy house and SI updates, which a review brief cannot state; that needs server work.
 - **Plan draft** left the sidebar; its pages and `plan.draft` work as before. SI leads (not editors)
   now reach it only from an SI's draft notice or by URL.

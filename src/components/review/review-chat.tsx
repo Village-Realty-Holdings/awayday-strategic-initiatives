@@ -174,12 +174,24 @@ export function AssistantButton() {
   );
 }
 
-/** What a section's Suggest button asks. `heading` is the section's in a review brief, which is what the server takes suggestions as. */
-export const suggestPrompt = (label: string, heading: string) =>
-  `Suggest an improvement to one section only: ${label} (in a brief: ${heading}). Read the month's Resources it relies on first, then suggest the change with a reason. Leave every other section out. If nothing should change, or no Resource supports a change, say so instead.`;
+/**
+ * What a section's Suggest button asks: a suggestion to accept or reject, not a
+ * discussion. `heading` is the section's in a review brief, which is what the
+ * server takes suggestions as. `factsOnly` sections (the details) hold dates and
+ * names, where rewording is not an improvement and a new value needs a source.
+ */
+export const suggestPrompt = (label: string, heading: string, factsOnly = false) =>
+  [
+    `Suggest an improvement to one section only: ${label} (in a brief: ${heading}). Leave every other section out.`,
+    "Read the month's Resources it relies on if you need them, then call suggest_changes or suggest_from_resources in this turn, with a reason, so that I can accept or reject it. Don't ask me anything and don't offer to suggest it later.",
+    factsOnly
+      ? "Suggest a value only when a Resource states one that differs from the review. If none does, say so in one line."
+      : "If the facts are already right, suggest better wording, order or length, or add a supported point that is missing. If the section is empty, draft it. A suggestion replaces the whole section, so state every item that should stay. If the tool says nothing would change, revise it and call it again. Only when nothing in the review or the Resources supports any text for an empty section, say so in one line.",
+    "Use only figures the Resources or the review state. Reply with one line after the suggestion is made.",
+  ].join(" ");
 
 /** A section's own Suggest button, in Edit Mode, for those who have the assistant. Its suggestion shows on the section, to accept or reject. */
-export function SuggestFor({ label, heading }: { label: string; heading: string }) {
+export function SuggestFor({ label, heading, factsOnly = false }: { label: string; heading: string; factsOnly?: boolean }) {
   const chat = useContext(ChatContext);
   const { editing, locked } = useEditMode();
   // The assistant suggests nothing in a published month.
@@ -194,7 +206,7 @@ export function SuggestFor({ label, heading }: { label: string; heading: string 
         disabled={chat.ask !== null}
         onClick={() => {
           chat.setOpen(true);
-          chat.setAsk(suggestPrompt(label, heading));
+          chat.setAsk(suggestPrompt(label, heading, factsOnly));
         }}
       >
         <Sparkles size={12} aria-hidden /> Suggest
@@ -271,7 +283,7 @@ function SuggestionCard({ s, compact = false }: { s: SuggestionView; compact?: b
         </div>
       </div>
       {!compact && s.before && <p className="mt-1 whitespace-pre-wrap text-ink-muted line-through decoration-ink-faint">{s.before}</p>}
-      <p className={cn("whitespace-pre-wrap", compact ? "mt-1 line-clamp-3" : "mt-1")}>{s.after}</p>
+      <p className={cn("mt-1 whitespace-pre-wrap", compact && "max-h-48 overflow-y-auto")}>{s.after}</p>
       <p className="mt-1 text-micro text-ink-muted">
         {s.reason}
         {s.basis ? ` · ${s.basis}` : ""}
@@ -338,7 +350,7 @@ function ChatPanel({ periodId }: { periodId: string }) {
   const messages = useMemo(() => [...(data?.messages ?? []), ...local], [data, local]);
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, pending?.text]);
+  }, [messages.length, pending?.text, data?.suggestions.length]);
 
   const send = useCallback(
     (message: string) => {
@@ -371,7 +383,6 @@ function ChatPanel({ periodId }: { periodId: string }) {
     });
 
   const open = data?.suggestions.filter((s) => s.status === "open") ?? [];
-  const unscoped = open.filter((s) => !s.scope || !document.querySelector(`[data-review-scope="${CSS.escape(s.scope)}"]`));
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -434,30 +445,7 @@ function ChatPanel({ periodId }: { periodId: string }) {
               onAsk={(t) => send(t)}
             />
 
-            {open.length > 0 && (
-              <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-ink">
-                    {open.length} suggestion{open.length === 1 ? "" : "s"} on the review
-                  </p>
-                  <div className="flex gap-1">
-                    <Button type="button" size="sm" className="h-7" disabled={deciding} onClick={() => decide(open.map((s) => s.id), "accept")}>
-                      Accept all
-                    </Button>
-                    <Button type="button" size="sm" variant="ghost" className="h-7" disabled={deciding} onClick={() => decide(open.map((s) => s.id), "reject")}>
-                      Reject all
-                    </Button>
-                  </div>
-                </div>
-                {unscoped.map((s) => (
-                  <SuggestionCard key={s.id} s={s} compact />
-                ))}
-                {notice && <p className="text-micro text-ink-muted">{notice}</p>}
-              </div>
-            )}
             <StagedCard staged={data.staged} notice={stagedNotice} deciding={deciding} decide={decideStaged} />
-
-            {open.length === 0 && notice && <p className="text-micro text-ink-muted">{notice}</p>}
 
             <ol className="flex flex-col gap-3" aria-label="Conversation">
               {messages.map((m) => (
@@ -470,6 +458,31 @@ function ChatPanel({ periodId }: { periodId: string }) {
                 {turnError}
               </p>
             )}
+            {open.length > 0 && (
+              <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-ink">
+                    {open.length} suggestion{open.length === 1 ? "" : "s"} to decide
+                  </p>
+                  {open.length > 1 && (
+                    <div className="flex gap-1">
+                      <Button type="button" size="sm" className="h-7" disabled={deciding} onClick={() => decide(open.map((s) => s.id), "accept")}>
+                        Accept all
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" className="h-7" disabled={deciding} onClick={() => decide(open.map((s) => s.id), "reject")}>
+                        Reject all
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                {/* Every one, so it can be decided here as well as on its section. */}
+                {open.map((s) => (
+                  <SuggestionCard key={s.id} s={s} compact />
+                ))}
+                {notice && <p className="text-micro text-ink-muted">{notice}</p>}
+              </div>
+            )}
+            {open.length === 0 && notice && <p className="text-micro text-ink-muted">{notice}</p>}
             <div ref={bottom} />
           </div>
         )}
