@@ -236,10 +236,10 @@ function readPillars(slide: Slide): DeckPillar[] {
   return out;
 }
 
-/** The end of the problem reported for a value dropped as markup; it follows the value's path ("siLead", "risks[0].owner"). */
 /** The problem reported for a charter slide skipped for having no initiative name. */
 export const NO_NAME = "Charter slide without an initiative name; skipped.";
 
+/** The end of the problem reported for a value dropped as markup; it follows the value's path ("siLead", "risks[0].owner"). */
 export const DROPPED_AS_MARKUP = "looks like markup or has control characters; it was left out.";
 
 /** Strings that fail the plain-text rule are dropped (and reported), never stored. */

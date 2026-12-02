@@ -70,15 +70,16 @@ export const fieldMax = (field: AiFillField) => CHARTER_RULES.initiative[field].
  * parser dropped as markup or control characters is left out on purpose.
  */
 export function findGaps(deck: DeckContent): Gap[] {
-  const scrubbed = new Set(deck.problems.filter((p) => p.message.endsWith(` ${DROPPED_AS_MARKUP}`)).map((p) => `${p.slide}:${p.message.slice(0, -DROPPED_AS_MARKUP.length - 1)}`));
+  // A slide where the parser dropped anything as markup gets no AI fill at all:
+  // the markup may span text boxes, so no part of that slide is safe to quote.
+  const tainted = new Set(deck.problems.filter((p) => p.message.endsWith(` ${DROPPED_AS_MARKUP}`)).map((p) => p.slide));
   const gaps: Gap[] = [];
   for (const c of deck.charters) {
-    for (const field of AI_FILL_FIELDS) {
-      if (c[field] === null && !scrubbed.has(`${c.slide}:${field}`)) gaps.push({ slide: c.slide, field, charter: c.name });
-    }
+    if (tainted.has(c.slide)) continue;
+    for (const field of AI_FILL_FIELDS) if (c[field] === null) gaps.push({ slide: c.slide, field, charter: c.name });
   }
   for (const p of deck.problems) {
-    if (p.message === NO_NAME && !scrubbed.has(`${p.slide}:name`)) gaps.push({ slide: p.slide, field: "name", charter: null });
+    if (p.message === NO_NAME && !tainted.has(p.slide)) gaps.push({ slide: p.slide, field: "name", charter: null });
   }
   return gaps.sort((a, b) => a.slide - b.slide);
 }
@@ -91,6 +92,9 @@ export function findGaps(deck: DeckContent): Gap[] {
  * another field. A quote must come from one box.
  */
 export function slideBlocks(slide: Slide): string[] {
+  // Markup split across text boxes: the whole slide is left out (findGaps asks nothing of it either).
+  const all = [...slide.shapes.map((s) => s.paragraphs.join("\n")), ...slide.tables.flatMap((t) => t.rows.map((r) => r.join(" | ")))];
+  if (!isPlainText(all.join("\n")) || !isPlainText([...all].reverse().join("\n"))) return [];
   const blocks = [
     ...slide.shapes.map((s) => ({ x: s.x, y: s.y, text: s.paragraphs.join("\n") })).filter((b) => isPlainText(b.text)),
     ...slide.tables.map((t) => ({ x: t.x, y: t.y, text: t.rows.map((r) => r.join(" | ")).filter(isPlainText).join("\n") })),
@@ -98,11 +102,11 @@ export function slideBlocks(slide: Slide): string[] {
   const out: string[] = [];
   let room = SLIDE_TEXT_MAX;
   for (const b of blocks) {
-    const text = b.text.trim().slice(0, room);
-    if (!text) continue;
+    // A box is never cut (a cut end would look like a word boundary); one that doesn't fit is left out.
+    const text = b.text.trim();
+    if (!text || text.length > room) continue;
     out.push(text);
     room -= text.length + 2;
-    if (room <= 0) break;
   }
   return out;
 }
@@ -181,21 +185,27 @@ export function parseFillResponse(text: string): { ok: true; fills: Fill[]; drop
 /** Whitespace collapsed and typographic quotes and dashes made plain, for comparing a quote with the slide. */
 export function normalise(s: string): string {
   return s
-    .replace(/[‘’‚′]/g, "'")
-    .replace(/[“”„″]/g, '"')
-    .replace(/[–—−]/g, "-")
-    .replace(/ /g, " ")
+    .normalize("NFC")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\u2018\u2019\u201a\u2032\uff07`\u00b4]/g, "'")
+    .replace(/[\u201c\u201d\u201e\u2033]/g, '"')
+    .replace(/[\p{Pd}\u2212\ufe63\uff0d]/gu, "-")
+    .replace(/\uff05/g, "%")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-// A number with its sign and leading point ("-5", ".15"); a range's dash ("5-10") is not a sign.
-const numbersIn = (s: string) => (normalise(s).match(/(?<![\p{L}\p{N}])-?\.?\d+(?:[.,]\d+)*/gu) ?? []).map((n) => n.replace(/,/g, ""));
+// Each number with what qualifies it: a sign, bound or currency before it
+// ("-5", "<5", "±5", "(1.2", "$5"), and a percent, bracket, scale or unit
+// after it ("15%", "1.2)m", "5 million", "10 bps"). Digits grouped by spaces
+// ("1 000 000") are one number. A range's dash ("5-10") is not a sign.
+const NUMBER_PHRASE = /(?<![\p{L}\p{N}.,])((?:[-+±<>≤≥~(]|\p{Sc})*)(\d{1,3}(?: \d{3})+(?![\d.,])|\d+(?:[.,]\d+)*|\.\d+)((?: ?(?:%|‰|\)))*(?: ?(?:k|m|mm|bn|b|thousand|million|billion|trillion|bps|pts|x)(?![\p{L}\p{N}]))?)/giu;
+const numbersIn = (s: string) => [...normalise(s).matchAll(NUMBER_PHRASE)].map((m) => `${m[1]}${m[2]}${m[3]}`.replace(/ /g, "").toLowerCase());
 // Words, and any symbol other than ordinary punctuation (5% is not 5; (5), <5 and ‰ mean something too).
-const wordsIn = (s: string) => normalise(s).match(/[\p{L}\p{N}][\p{L}\p{N}'&-]*|[^\p{L}\p{N}\s.,;:'"!?]/gu) ?? [];
+const wordsIn = (s: string) => normalise(s).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'&-]*|[^\p{L}\p{N}\p{M}\s.,;:'"!?]/gu) ?? [];
 // Invisible characters (zero-width, bidi controls) can make a value read differently from what it is.
 const INVISIBLE = /[\p{Cf}\u2028\u2029]/u;
-const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{M}]/u.test(c);
 /** Does the text at `i` continue a word? A letter or digit, or an apostrophe or hyphen joining two (Jo-Ann, O'Brien). */
 const continues = (t: string, i: number, step: 1 | -1) => isWordChar(t[i]) || ((t[i] === "'" || t[i] === "-") && isWordChar(t[i + step]));
 
@@ -213,11 +223,11 @@ export function quotedOn(text: string, quote: string): boolean {
   return false;
 }
 
-/** Are `words` found in `within`, in this order (others may come between)? */
-function inOrder(words: readonly string[], within: readonly string[]): boolean {
-  let i = 0;
-  for (const w of within) if (i < words.length && w === words[i]) i++;
-  return i === words.length;
+/** Are `words` one unbroken run of `within` (the quote trimmed at its ends, nothing skipped)? */
+function runOf(words: readonly string[], within: readonly string[]): boolean {
+  if (words.length === 0) return true;
+  for (let i = 0; i + words.length <= within.length; i++) if (words.every((w, j) => within[i + j] === w)) return true;
+  return false;
 }
 
 /**
@@ -235,15 +245,15 @@ export function refuseFill(fill: Fill, wanted: ReadonlySet<string>, texts: Reado
   if (quote.length < QUOTE_MIN || quote.length > QUOTE_MAX) return "No usable quote.";
   if (!(texts.get(fill.slide) ?? []).some((box) => quotedOn(box, quote))) return "The quote is not on that slide word for word, in one text box.";
   const quoted = new Set(numbersIn(quote));
-  if (numbersIn(value).some((n) => !quoted.has(n))) return "A number in the value is not in the quote.";
-  // Every word, number and symbol of the value comes from the quote, in the
-  // quote's order: trimming passes; an added word ("million", "minus", "FY28")
-  // or a recombination ("costs up 5%" from "revenue up 5%, costs down") fails.
+  if (numbersIn(value).some((n) => !quoted.has(n))) return "A number in the value is not in the quote as the quote states it (sign, unit and scale included).";
+  // The value is one unbroken run of the quote's words, numbers and symbols:
+  // trimming the quote's ends passes; an added word ("million", "FY28") or a
+  // recombination ("revenue down 10%" from "revenue up 5%, costs down 10%") fails.
   const quoteWords = wordsIn(quote).map((w) => w.toLowerCase());
   const valueWords = wordsIn(value).map((w) => w.toLowerCase());
   const inQuote = new Set(quoteWords);
   if (valueWords.some((w) => !inQuote.has(w))) return "The value has words the quote doesn't.";
-  if (!inOrder(valueWords, quoteWords)) return "The value puts the quote's words in a different order.";
+  if (!runOf(valueWords, quoteWords)) return "The value is not one unbroken part of the quote.";
   if (PEOPLE.has(fill.field) || fill.field === "name") {
     // A name whole, in order and with the slide's capitals, not stitched from two people.
     if (!quotedOn(quote, value)) return "The name is not in the quote as the slide writes it.";
