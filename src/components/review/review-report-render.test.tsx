@@ -72,14 +72,39 @@ describe("report component rendering", () => {
     expect(html).toContain("No observation for this identity. Expected: YTD actual");
   });
 
-  it("renders the six comparison columns and an empty cell for missing data", () => {
+  it("renders the P&L's six columns as the reviewed report heads them, and an empty cell for missing data", () => {
     const table = buildReportRows(metrics, rows);
     const html = renderToStaticMarkup(<ComparisonTable rows={orderByCatalogue(table, BASE_BUSINESS_LINES)} monthName="October" />);
-    expect(html).toContain("vs budget");
-    expect(html).toContain("vs prior year");
-    expect(html).toContain("Year to date");
+    const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
+    expect(heads).toEqual(["Line", "Oct", "vs bud", "vs PY", "YTD", "vs bud", "vs PY"]);
     expect(html).toContain("Revenue");
+    expect(html).toContain("(1.2)");
     expect(html).toContain("—");
+    expect(html).toContain("Variances are signed so that a minus is worse for profit.");
+  });
+
+  it("renders the KPI table with the budget and PY values, not differences", () => {
+    const t = metric({ id: "t", name: "Paid Occupancy", unit: "%", displayFormat: "percent" });
+    const scope = { reportingScope: "USER_REVIEWED_REPORTED", entityScope: "REPORTED" } as const;
+    const loaded = buildReportRows([t], [
+      observation({ kpiId: "t", value: "30.3", ...scope }),
+      observation({ kpiId: "t", value: "31.8", comparisonBasis: "BUDGET", ...scope }),
+      observation({ kpiId: "t", value: "30.4", comparisonBasis: "PRIOR_YEAR", ...scope }),
+    ]);
+    const html = renderToStaticMarkup(<ComparisonTable groups={[{ id: "rate", label: "Rate", rows: loaded }]} monthName="October" variant="kpi" />);
+    const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
+    expect(heads).toEqual(["KPI", "Oct", "Budget", "PY", "YTD", "Budget", "PY"]);
+    const cells = [...html.matchAll(/<span class="tabular[^"]*"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1]);
+    expect(cells).toEqual(["30.3%", "31.8%", "30.4%"]);
+  });
+
+  it("shows a typed cell as typed, with no mark", () => {
+    const [row] = buildReportRows(metrics, rows);
+    const typed = { ...row, monthVsBudget: { display: "+5.7%", value: null, typed: { by: "Finance", tone: null, loaded: null } } };
+    const html = renderToStaticMarkup(<ComparisonTable rows={[typed]} monthName="October" />);
+    expect(html).toContain("+5.7%");
+    expect(html).not.toContain("†");
+    expect(html).toContain('title="Entered by Finance"');
   });
 
   it("renders a population's operating table with group headings", () => {

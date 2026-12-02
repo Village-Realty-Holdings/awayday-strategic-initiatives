@@ -17,7 +17,9 @@ import {
   scopesIn,
   scopeLabel,
   unlistedReportRows,
-  BASE_BUSINESS_LINES,
+  fillComparisonValues,
+  OPERATING_LINES,
+  profitAndLossRows,
   TREND_CHART_SPECS,
   type BrandChurn,
   type ExecCard,
@@ -214,8 +216,8 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
   // other reviewed population is a set of operating metric families. They are
   // never merged into a single table or metric identity.
   const tableCells = parseTableCells(tableCellRow?.value);
-  const sections: ReportSection[] = scopesIn(periodRows)
-    .map((scope): ReportSection | null => {
+  const populations = scopesIn(periodRows)
+    .map((scope) => {
       const base = scope.reportingScope === "BASE_BUSINESS";
       const id = base ? "base-business" : `reported-${scope.reportingScope.toLowerCase()}-${scope.entityScope.toLowerCase()}`;
       const own = periodRows.filter((row) => row.reportingScope === scope.reportingScope && (row.entityScope ?? "") === scope.entityScope && (row.entityId ?? null) === null);
@@ -224,13 +226,25 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
       const typed = tableCells[id] ?? {};
       const extra = unlistedReportRows(metrics, own, loaded);
       const rows = [...loaded, ...extra.filter((row) => typed[row.metricKey])]
-        .map((row) => applyTypedCells(row, typed[row.metricKey]))
+        .map((row) => fillComparisonValues(applyTypedCells(row, typed[row.metricKey])))
         .sort((a, b) => a.label.localeCompare(b.label));
-      const unlisted = extra.filter((row) => !typed[row.metricKey]);
-      if (base) return { id, scopeLabel: scopeLabel(scope), rows: orderByCatalogue(rows, BASE_BUSINESS_LINES), groups: [], kind: "base-business" as const, unlisted };
-      return { id, scopeLabel: scopeLabel(scope), rows, groups: groupReportRows(rows), kind: "operating" as const, unlisted };
+      return { scope, base, id, rows, unlisted: extra.filter((row) => !typed[row.metricKey]) };
     })
-    .filter((section): section is ReportSection => section !== null);
+    .filter((population) => population !== null);
+
+  // The tables show the reviewed report's lines only, in its order and words.
+  // The P&L takes its margin and support ratios from the reported population
+  // when Base Business has none; those rows stay editable in their own table.
+  const reported = populations.filter((p) => !p.base);
+  const pnl = populations.find((p) => p.base);
+  const pnlRows = pnl ? profitAndLossRows(pnl.rows, reported) : [];
+  const shownInPnl = new Set(pnlRows.flatMap((row) => (row.borrowedFrom ? [`${row.borrowedFrom}\u0000${row.metricKey}`] : [])));
+  const sections: ReportSection[] = populations.map((p): ReportSection => {
+    if (p.base) return { id: p.id, scopeLabel: scopeLabel(p.scope), rows: pnlRows, groups: [], kind: "base-business" as const, unlisted: p.unlisted };
+    const rows = orderByCatalogue(p.rows, OPERATING_LINES, { onlyListed: true });
+    const lent = p.rows.filter((row) => shownInPnl.has(`${p.id}\u0000${row.metricKey}`));
+    return { id: p.id, scopeLabel: scopeLabel(p.scope), rows, groups: groupReportRows(rows), kind: "operating" as const, unlisted: [...p.unlisted, ...lent] };
+  });
 
   const areaSeeds = new Map<string, { id: string; code: string; name: string }>();
   for (const def of defs) {

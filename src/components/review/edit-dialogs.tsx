@@ -481,7 +481,9 @@ const CELL_LABEL: Record<TableCell, string> = {
 
 /** A Financials table's cells, one line at a time. Only the cells that were changed are sent. */
 export function TableCellsEditor({ section, title, periodId, periodLabel }: { section: ReportSection; title: string; periodId: string; periodLabel: string }) {
-  const lines = [...section.rows, ...(section.unlisted ?? [])];
+  // A row shown here from another population (the P&L's margin lines) is edited
+  // in its own table, where its typed cells are kept.
+  const lines = [...section.rows.filter((row) => !row.borrowedFrom), ...(section.unlisted ?? [])];
   const cells = lines.flatMap((row) =>
     TABLE_CELLS.map((cell) => {
       const { display, typed } = row[cell];

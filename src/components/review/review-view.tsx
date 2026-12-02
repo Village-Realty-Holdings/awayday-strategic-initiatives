@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { ReviewPeriod, ReviewPlan } from "@/lib/review-data";
 import type { ReviewedReport } from "@/lib/review-report-data";
-import { areaMatches, BRAND_CHURN_AREA, chartAreaCode, type TrendChart } from "@/lib/review-report";
+import { approvedStatusWords, areaMatches, BRAND_CHURN_AREA, chartAreaCode, fy27CellText, goalCellText, pillarMeasureLabel, pillarShortName, splitTargetColumns, type TrendChart } from "@/lib/review-report";
 import { addDaysIso, DETAILS_SCOPE, FINANCIALS_SCOPE, fmtLong, NOT_CONFIGURED_LABEL, ragLabel, ragTone, NOTES_SCOPE, READING_SCOPE, STATUS_GAP_TEXT, SUMMARY_SCOPE, type Rag, type ReviewArea, type ReviewMeasure, type ReviewMilestone, type ReviewSecondaryFigure, type SoWhat } from "@/lib/review-model";
 import { AsksByLeaderToggle } from "./asks-by-leader";
 import { DataTable } from "./data-table";
@@ -105,6 +105,72 @@ export function MeasureStatus({ area, className }: { area: ReviewArea; className
     return <KpiStatusBadge status={status} tone={tone} label={wording} title={`${wording} — ${KPI_STATUS_META[status].meaning}`} className={className} />;
   }
   return <KpiStatusBadge status={status} tone={tone} className={className} />;
+}
+
+/** One line of "Where the pillars stand": a pillar's measure, or its second basis on the line below. */
+export type PillarTableLine = {
+  id: string;
+  pillar: string;
+  measure: string;
+  month: string;
+  ytd: string;
+  goal: string;
+  fy27: string;
+  status: ReactNode;
+};
+
+/**
+ * The pillars table as the reviewed report lays it out: each pillar with a
+ * loaded measure, its month and YTD figures, the 2026 goal and FY27 budget /
+ * stretch its target text states, and the status word of its approved status.
+ * A second basis (ex-OTA / reported) is its own line under the pillar, with the
+ * status the approved wording gives that basis. Areas with nothing loaded are
+ * left out. Every figure is a loaded value; nothing is typed in code.
+ */
+export function pillarTableLines(areas: readonly ReviewArea[], scorecards: ReviewedReport["scorecards"]): PillarTableLine[] {
+  const lines: PillarTableLine[] = [];
+  for (const area of areas) {
+    const measure = area.measure;
+    const ytd = measureValueText(measure);
+    if (!measure || ytd === null) continue;
+    const month = measure.basis !== "MONTHLY" && measure.monthValue ? formatMetricValue({ name: measure.name, displayFormat: measure.displayFormat ?? null, unit: measure.unit ?? null }, measure.monthValue) : "—";
+    const target = splitTargetColumns(measure.target);
+    const wording = measure.statusOverride ? measure.statusWording : null;
+    const words = approvedStatusWords(wording);
+    const title = (status: KpiStatus) => (wording ? `${wording} — ${KPI_STATUS_META[status].meaning}` : undefined);
+    lines.push({
+      id: area.code,
+      pillar: pillarShortName(area.name),
+      measure: pillarMeasureLabel(measure.name),
+      month: measure.basis === "MONTHLY" ? ytd : month,
+      ytd: measure.basis === "MONTHLY" ? "—" : `${ytd}${measure.basisLabel && measure.basisLabel !== "YTD" ? ` · ${measure.basisLabel}` : ""}`,
+      goal: goalCellText(target.goal2026) ?? "—",
+      fy27: fy27CellText(target.fy27) ?? "—",
+      status: words.primary ? (
+        <KpiStatusBadge status={words.primary} tone={PILLAR_TONE[measure.rag]} label={KPI_STATUS_META[words.primary].label} title={title(words.primary)} />
+      ) : (
+        <MeasureStatus area={area} />
+      ),
+    });
+    for (const figure of measure.secondary ?? []) {
+      const row = scorecards[area.code]?.rows.find((r) => r.metricName === figure.name);
+      const fromScorecard = (cell: "month" | "ytd") => row?.columns?.[cell].display ?? null;
+      const basis = (figure.basis ?? "YTD").toUpperCase();
+      const shown = secondaryValueText(figure);
+      const status = words.secondary;
+      lines.push({
+        id: `${area.code}-${figure.kpiId}`,
+        pillar: "",
+        measure: pillarMeasureLabel(figure.name),
+        month: fromScorecard("month") ?? (basis === "MONTHLY" ? shown : "—"),
+        ytd: fromScorecard("ytd") ?? (basis === "YTD" ? shown : "—"),
+        goal: "—",
+        fy27: "—",
+        status: status ? <KpiStatusBadge status={status} label={KPI_STATUS_META[status].label} title={title(status)} /> : "—",
+      });
+    }
+  }
+  return lines;
 }
 
 /** The measure's status in the shared vocabulary, for tones and so-whats. */
@@ -532,19 +598,7 @@ export function ReviewView({
     .flatMap((s) => s.milestones)
     .filter((m) => !m.done && m.date && m.date >= windowStart && m.date <= windowEnd)
     .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
-  const withMeasure = plan.areas.filter((a) => a.measure);
-  // The summary table's value column is headed with the basis its figures are
-  // read on (YTD for the October pillars), never with the month's name when the
-  // figures are year to date. A mixed set says "Latest" and each cell states its
-  // own basis instead.
-  const summaryBases = [...new Set(withMeasure.map((a) => a.measure?.basisLabel ?? period.monthName))];
-  const valueColumnLabel = summaryBases.length === 1 ? (summaryBases[0] ?? period.monthName) : "Latest";
-  // The month's own figure for a headline read on another basis, formatted the
-  // same way; a dash when the month's row is not stored or is the headline.
-  const monthCellText = (measure: ReviewMeasure | null | undefined): string => {
-    if (!measure || measure.basis === "MONTHLY" || !measure.monthValue) return "—";
-    return formatMetricValue({ name: measure.name, displayFormat: measure.displayFormat ?? null, unit: measure.unit ?? null }, measure.monthValue);
-  };
+  const pillarLines = pillarTableLines(plan.areas, report.scorecards);
   const statusTbd = sis.every((s) => !s.status);
   const hasTrend = report.charts.some((chart) => chart.series.some((series) => series.points.length > 0));
   // Charts and brand churn sit where the reviewed report puts them: the lender
@@ -806,37 +860,27 @@ export function ReviewView({
             : ""}
         </p>
         <h3 className="mb-3 mt-6 text-xs font-semibold text-ink">Where the pillars stand · {period.monthName}</h3>
-        {withMeasure.length > 0 ? (
+        {pillarLines.length > 0 ? (
           <Card className="gap-0 p-5">
             <DataTable
               minWidth="40rem"
               columns={[
-                { key: "area", label: "Pillar / enabler" },
+                { key: "pillar", label: "Pillar" },
                 { key: "measure", label: "Measure", align: "left" },
-                { key: "month", label: period.monthName, numeric: true },
-                { key: "value", label: valueColumnLabel, numeric: true },
-                { key: "target", label: "Target", align: "left" },
+                { key: "month", label: period.monthName.slice(0, 3), numeric: true },
+                { key: "ytd", label: "YTD", numeric: true },
+                { key: "goal", label: "2026 goal", numeric: true },
+                { key: "fy27", label: "FY27", numeric: true },
                 { key: "status", label: "Status", align: "left" },
               ]}
-              rows={withMeasure.map((a) => ({
-                id: a.code,
-                cells: {
-                  area: a.name,
-                  measure: `${a.measure!.name || "Not set"}${a.measure!.primary && a.measure!.primary !== "selected" ? " · no primary selected" : ""}`,
-                  month: monthCellText(a.measure),
-                  value: `${measureValueText(a.measure) ?? "—"}${a.measure!.basisLabel && a.measure!.basisLabel !== valueColumnLabel ? ` · ${a.measure!.basisLabel}` : ""}`,
-                  target: a.measure!.target || "Not set",
-                  status: <MeasureStatus area={a} />,
-                },
-              }))}
+              rows={pillarLines.map((line) => ({ id: line.id, cells: { ...line } }))}
             />
             <p className="mt-2 text-note text-ink-faint">
-              Status compares the measure with its own 2026 goal, on the basis the goal is stated — a year-to-date figure is never rated
-              against an annual goal using the month&apos;s number. SI status comes from owner updates; TBD means nothing entered.
+              Pillar status is judged against the 2026 goal; FY27 shows budget / stretch from the target each measure states.
             </p>
           </Card>
         ) : (
-          <NoDataNote>This plan has no leading measures per area yet.</NoDataNote>
+          <NoDataNote>No pillar measure has a value for {period.label} yet.</NoDataNote>
         )}
       </section>
 

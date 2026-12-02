@@ -7,8 +7,9 @@
 // (reportingScope + entityScope + timeBasis + comparisonBasis), and each table
 // section names the population it belongs to.
 
-import { formatDelta, formatMetricValue, metricKind, pairedBasisName, parseNumber, parseTargetMarkers, goalQuantityFor, primaryGoalMarker, quantityCompatibility, quantityOfKind, sameQuantity, type MetricKind } from "@/lib/review-format";
+import { formatDelta, formatMetricValue, formatValueForKind, metricKind, pairedBasisName, parseNumber, parseTargetMarkers, goalQuantityFor, primaryGoalMarker, quantityCompatibility, quantityOfKind, sameQuantity, type MetricKind } from "@/lib/review-format";
 import { parseApprovedPillarStatus } from "@/lib/review-model";
+import { KPI_STATUS_META, type KpiStatus } from "@/lib/kpi-status";
 
 // Formatters live in review-format.ts so client components can use them without
 // importing the Prisma-backed KPI module. Re-exported here for existing callers.
@@ -166,6 +167,20 @@ export type ReportTableRow = {
   ytdActual: ComparisonCell;
   ytdVsBudget: ComparisonCell;
   ytdVsPriorYear: ComparisonCell;
+  /**
+   * The comparison values themselves (not differences), for the KPI table's
+   * Budget and PY columns. Read from the loaded BUDGET and PRIOR_YEAR rows.
+   */
+  monthBudget: ComparisonCell;
+  monthPriorYear: ComparisonCell;
+  ytdBudget: ComparisonCell;
+  ytdPriorYear: ComparisonCell;
+  /**
+   * Set when the row is shown in another population's table (the P&L's margin
+   * lines come from the reported population). Its typed cells stay keyed to the
+   * section named here, which is the only table that edits them.
+   */
+  borrowedFrom?: string;
   target: string | null;
   /** Declared direction of this row's metric, when a mapping states one. */
   higherIsBetter?: boolean | null;
@@ -221,17 +236,25 @@ export function buildReportRows(metrics: readonly ReportMetric[], rows: readonly
       // section is honest about what the source said.
       if (!monthActual.display && !ytdActual.display) continue;
     }
+    const monthBudget = cell(metric, observationFor(own, metric.id, "MONTHLY", "BUDGET"));
+    const monthPriorYear = cell(metric, observationFor(own, metric.id, "MONTHLY", "PRIOR_YEAR"));
+    const ytdBudget = cell(metric, observationFor(own, metric.id, "YTD", "BUDGET"));
+    const ytdPriorYear = cell(metric, observationFor(own, metric.id, "YTD", "PRIOR_YEAR"));
     built.push({
       id: metric.metricKey,
       metricKey: metric.metricKey,
       label: metric.name,
       kind,
       monthActual,
-      monthVsBudget: deltaCell(kind, monthActual, cell(metric, observationFor(own, metric.id, "MONTHLY", "BUDGET"))),
-      monthVsPriorYear: deltaCell(kind, monthActual, cell(metric, observationFor(own, metric.id, "MONTHLY", "PRIOR_YEAR"))),
+      monthVsBudget: deltaCell(kind, monthActual, monthBudget),
+      monthVsPriorYear: deltaCell(kind, monthActual, monthPriorYear),
       ytdActual,
-      ytdVsBudget: deltaCell(kind, ytdActual, cell(metric, observationFor(own, metric.id, "YTD", "BUDGET"))),
-      ytdVsPriorYear: deltaCell(kind, ytdActual, cell(metric, observationFor(own, metric.id, "YTD", "PRIOR_YEAR"))),
+      ytdVsBudget: deltaCell(kind, ytdActual, ytdBudget),
+      ytdVsPriorYear: deltaCell(kind, ytdActual, ytdPriorYear),
+      monthBudget,
+      monthPriorYear,
+      ytdBudget,
+      ytdPriorYear,
       target: metric.target,
       higherIsBetter: metric.higherIsBetter,
       directionKey: directionKeyFor(metric),
@@ -261,6 +284,10 @@ export function unlistedReportRows(metrics: readonly ReportMetric[], rows: reado
       ytdActual: EMPTY_CELL,
       ytdVsBudget: EMPTY_CELL,
       ytdVsPriorYear: EMPTY_CELL,
+      monthBudget: EMPTY_CELL,
+      monthPriorYear: EMPTY_CELL,
+      ytdBudget: EMPTY_CELL,
+      ytdPriorYear: EMPTY_CELL,
       target: metric.target,
       higherIsBetter: metric.higherIsBetter,
       directionKey: directionKeyFor(metric),
@@ -271,7 +298,23 @@ export function unlistedReportRows(metrics: readonly ReportMetric[], rows: reado
 // Line catalogues — presentation order and canonical labels, never values
 // ---------------------------------------------------------------------------
 
-export type LineSpec = { id: string; label: string; aliases: string[]; emphasis?: boolean };
+/**
+ * How a line states its figures, when the reviewed report words them
+ * differently from the shared formatter: "millions" is a $M table ("25.2",
+ * "(17.0)"), "dollars-1dp" keeps one decimal ("$94.0"), "dollars-0dp" none
+ * ("$7,306"). Presentation only; the values are the loaded ones.
+ */
+export type LineFormat = "millions" | "dollars-1dp" | "dollars-0dp";
+
+export type LineSpec = {
+  id: string;
+  label: string;
+  aliases: string[];
+  emphasis?: boolean;
+  format?: LineFormat;
+  /** The P&L may show this line from the reported population when Base Business has none. */
+  borrow?: boolean;
+};
 
 function normalizeLabel(text: string): string {
   return text
@@ -299,7 +342,12 @@ function lineScore(rowLabel: string, spec: LineSpec): number {
  * Rows the catalogue doesn't know keep their own name and follow alphabetically,
  * so a new metric is never hidden.
  */
-export function orderByCatalogue(rows: readonly ReportTableRow[], catalogue: readonly LineSpec[]): ReportTableRow[] {
+export function orderByCatalogue(
+  rows: readonly ReportTableRow[],
+  catalogue: readonly LineSpec[],
+  /** Drop the rows the catalogue doesn't list, for a table that shows only the reviewed lines. */
+  options: { onlyListed?: boolean } = {},
+): ReportTableRow[] {
   // Best match wins globally, not in row order: an exact "Revenue" must claim the
   // Revenue line even when "Base Business Revenue" sorts first and matches weakly.
   const pairs: { row: ReportTableRow; spec: LineSpec; score: number }[] = [];
@@ -325,25 +373,137 @@ export function orderByCatalogue(rows: readonly ReportTableRow[], catalogue: rea
     .filter((spec) => assigned.has(spec.id))
     .map((spec) => {
       const { row } = assigned.get(spec.id)!;
-      return { ...row, label: spec.label, emphasis: spec.emphasis ?? row.emphasis };
+      return formatLine({ ...row, label: spec.label, emphasis: spec.emphasis ?? row.emphasis }, spec.format);
     });
+  if (options.onlyListed) return ordered;
   return [...ordered, ...unmatched.sort((a, b) => a.label.localeCompare(b.label))];
+}
+
+const VALUE_CELLS = ["monthActual", "ytdActual", "monthBudget", "monthPriorYear", "ytdBudget", "ytdPriorYear"] as const;
+
+function lineValueText(format: LineFormat, n: number): string {
+  switch (format) {
+    case "millions": {
+      const body = (Math.abs(n) / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      return n < 0 && body !== "0.0" ? `(${body})` : body;
+    }
+    case "dollars-1dp":
+      return `${n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`;
+    case "dollars-0dp":
+      return `${n < 0 ? "−" : ""}$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
+  }
+}
+
+/** A row's loaded values in its line's own format. Typed cells stay as they were typed. */
+export function formatLine(row: ReportTableRow, format: LineFormat | undefined): ReportTableRow {
+  if (!format) return row;
+  const out = { ...row };
+  for (const key of VALUE_CELLS) {
+    const c = row[key];
+    if (c.typed || c.value == null) continue;
+    out[key] = { ...c, display: lineValueText(format, c.value) };
+  }
+  return out;
+}
+
+/** A typed cell's text as a number: "13.0%" → 13, "−0.7 pt" → −0.7. */
+function cellNumber(c: ComparisonCell): number | null {
+  if (c.value != null) return c.value;
+  if (!c.display) return null;
+  return parseNumber(c.display.replace(/\s*pts?$/i, ""));
+}
+
+const COMPARISONS = [
+  { value: "monthBudget", delta: "monthVsBudget", actual: "monthActual" },
+  { value: "monthPriorYear", delta: "monthVsPriorYear", actual: "monthActual" },
+  { value: "ytdBudget", delta: "ytdVsBudget", actual: "ytdActual" },
+  { value: "ytdPriorYear", delta: "ytdVsPriorYear", actual: "ytdActual" },
+] as const;
+
+/**
+ * Budget and PY values for a row whose comparison was typed as a difference
+ * only: the value is the actual less the difference ("13.0%" and "−0.7 pt" give
+ * 13.7%). Only a difference in the actual's own quantity is used — points for a
+ * percentage, an amount for an amount — never a relative "+5.7%". The cell keeps
+ * the typist's name, so the hover text still says where it came from.
+ */
+export function fillComparisonValues(row: ReportTableRow): ReportTableRow {
+  const out = { ...row };
+  for (const { value, delta, actual } of COMPARISONS) {
+    if (row[value].display) continue;
+    const d = row[delta];
+    const a = row[actual];
+    if (!d.typed && !a.typed) continue;
+    const text = d.display ?? "";
+    const sameQuantity = row.kind === "percent" ? /pts?$/i.test(text.trim()) : !/%$/.test(text.trim());
+    const actualN = cellNumber(a);
+    const deltaN = cellNumber(d);
+    if (!sameQuantity || actualN == null || deltaN == null) continue;
+    const n = Number((actualN - deltaN).toFixed(6));
+    const by = d.typed?.by ?? a.typed?.by ?? "";
+    out[value] = { display: formatValueForKind(row.kind, n), value: n, typed: { by: `${by}; worked out from the typed actual and difference`, tone: null, loaded: null } };
+  }
+  return out;
 }
 
 /** The Base Business P&L lines, in the order Finance reports them. */
 export const BASE_BUSINESS_LINES: LineSpec[] = [
-  { id: "revenue", label: "Revenue", aliases: ["revenue", "total revenue", "base business revenue"] },
-  { id: "cost-of-sales", label: "Cost of sales", aliases: ["cost of sales", "cost of revenue", "cost of goods sold", "cogs"] },
-  { id: "shop-opex", label: "Shop opex", aliases: ["shop opex", "shop operating expenses", "shop operating expense"] },
-  { id: "shop-noi", label: "Shop NOI", aliases: ["shop noi", "shop net operating income"], emphasis: true },
-  { id: "supportco", label: "SupportCo", aliases: ["supportco", "support co", "support company", "support costs", "support cost"], emphasis: false },
-  { id: "business-development", label: "Business development", aliases: ["business development", "bd expense", "business development expense"] },
-  { id: "interest-income", label: "Interest income", aliases: ["interest income"] },
-  { id: "adjusted-ebitda", label: "Adj. EBITDA", aliases: ["adjusted ebitda", "adj ebitda"], emphasis: true },
-  { id: "shop-noi-margin", label: "Shop NOI margin (reported basis)", aliases: ["shop noi margin reported basis", "shop noi margin reported", "shop noi margin"] },
-  { id: "shop-noi-margin-ex-ota", label: "Shop NOI margin (ex-OTA basis)", aliases: ["shop noi margin ex ota basis", "shop noi margin ex ota", "shop noi margin excluding ota"] },
-  { id: "support-cost-pct", label: "Support % of revenue", aliases: ["support cost as % of revenue", "support cost percentage", "support cost as percentage of revenue", "support costs as % of revenue"] },
+  { id: "revenue", label: "Revenue", aliases: ["revenue", "total revenue", "base business revenue"], format: "millions" },
+  { id: "cost-of-sales", label: "Cost of sales", aliases: ["cost of sales", "cost of revenue", "cost of goods sold", "cogs"], format: "millions" },
+  { id: "shop-opex", label: "Shop opex", aliases: ["shop opex", "shop operating expenses", "shop operating expense"], format: "millions" },
+  { id: "shop-noi", label: "Shop NOI", aliases: ["shop noi", "shop net operating income"], emphasis: true, format: "millions" },
+  { id: "supportco", label: "SupportCo", aliases: ["supportco", "support co", "support company", "support costs", "support cost"], emphasis: false, format: "millions" },
+  { id: "business-development", label: "Business development", aliases: ["business development", "bd expense", "business development expense"], format: "millions" },
+  { id: "interest-income", label: "Interest income", aliases: ["interest income"], format: "millions" },
+  { id: "adjusted-ebitda", label: "Adj. EBITDA", aliases: ["adjusted ebitda", "adj ebitda"], emphasis: true, format: "millions" },
+  { id: "shop-noi-margin", label: "Shop NOI margin (reported basis)", aliases: ["shop noi margin reported basis", "shop noi margin reported", "shop noi margin"], borrow: true },
+  { id: "shop-noi-margin-ex-ota", label: "Shop NOI margin (ex-OTA basis)", aliases: ["shop noi margin ex ota basis", "shop noi margin ex ota", "shop noi margin excluding ota"], borrow: true },
+  {
+    id: "support-cost-pct",
+    label: "Support % of revenue",
+    aliases: ["support cost as % of revenue", "support cost percentage", "support cost as percentage of revenue", "support costs as % of revenue", "support cost / revenue"],
+    borrow: true,
+  },
 ];
+
+/**
+ * The reviewed report's KPI table, in its order and words. Only these lines are
+ * shown; each still sits under its family header (OPERATING_GROUPS), which the
+ * labels below are worded to match.
+ */
+export const OPERATING_LINES: LineSpec[] = [
+  { id: "trevpar-reported", label: "TRevPAR (reported, incl. OTA pass-through)", aliases: ["trevpar reported"], format: "dollars-1dp" },
+  { id: "trevpar-ex-ota", label: "TRevPAR ex-OTA (pass-through removed)", aliases: ["trevpar ex ota"], format: "dollars-1dp" },
+  { id: "adr", label: "ADR", aliases: ["adr", "adr user reviewed report"], format: "dollars-1dp" },
+  { id: "occupancy", label: "Occupancy", aliases: ["paid occupancy"] },
+  { id: "gbv", label: "GBV ($M)", aliases: ["gross booking value"], format: "millions" },
+  { id: "take-rate", label: "Take rate", aliases: ["take rate"] },
+  { id: "average-units", label: "Average units", aliases: ["average units finance", "average units"] },
+  { id: "unit-adds", label: "Unit adds (Finance basis, incl. tuck-ins)", aliases: ["unit adds finance including tuck ins"] },
+  { id: "organic-unit-adds", label: "Organic unit adds (Finance basis)", aliases: ["organic unit adds finance"] },
+  { id: "annualized-churn", label: "Annualized churn", aliases: ["annualized unit churn finance", "annualized unit churn"] },
+  { id: "ttm-churn", label: "TTM churn", aliases: ["ttm unit churn ares pack", "ttm unit churn"] },
+  { id: "cash-cac", label: "Cash CAC (excl. SMQ, tuck-ins)", aliases: ["cash cac excluding smq and tuck ins"], format: "dollars-0dp" },
+];
+
+/**
+ * The P&L lines, in order: Base Business's own rows, then any `borrow` line it
+ * lacks taken from the reported population (the margin and support ratios are
+ * loaded there). A borrowed row says where it came from in `borrowedFrom`.
+ */
+export function profitAndLossRows(base: readonly ReportTableRow[], reported: readonly { id: string; rows: readonly ReportTableRow[] }[]): ReportTableRow[] {
+  const own = orderByCatalogue(base, BASE_BUSINESS_LINES, { onlyListed: true });
+  const have = new Set(own.map((row) => row.label));
+  const missing = BASE_BUSINESS_LINES.filter((spec) => spec.borrow && !have.has(spec.label));
+  const borrowed: ReportTableRow[] = [];
+  for (const section of reported) {
+    const wanted = missing.filter((spec) => !borrowed.some((row) => row.label === spec.label));
+    if (wanted.length === 0) break;
+    for (const row of orderByCatalogue(section.rows, wanted, { onlyListed: true })) borrowed.push({ ...row, borrowedFrom: section.id });
+  }
+  const at = (row: ReportTableRow) => BASE_BUSINESS_LINES.findIndex((spec) => spec.label === row.label);
+  return [...own, ...borrowed].sort((a, b) => at(a) - at(b));
+}
 
 // ---------------------------------------------------------------------------
 // Operating KPI families
@@ -838,6 +998,85 @@ export function splitTargetColumns(target: string | null | undefined): TargetCol
   }
   const join = (parts: string[]) => (parts.length > 0 ? parts.join(" · ") : null);
   return { goal2026: join(goal), fy27: join(fy27), otherTarget: join(other) };
+}
+
+/** One stated figure in target text: "$23M", "<12%", "+0.7 pt", "4.65". */
+const TARGET_FIGURE = /[<>≤≥+−-]?\$?\d[\d,]*(?:\.\d+)?(?:%|[MKB]\b|\s?pts?\b)?/g;
+
+function targetFigures(text: string): string[] {
+  // Year names ("FY27", "2026") are labels, not figures.
+  const cleaned = text.replace(/\bfy\s*-?\d+\b/gi, " ").replace(/\b20\d\d\b/g, " ");
+  return cleaned.match(TARGET_FIGURE) ?? [];
+}
+
+/** The 2026 goal column of the pillars table: the goal's figure alone ("+0.7 pt ex-OTA" → "+0.7 pt"). */
+export function goalCellText(goal2026: string | null | undefined): string | null {
+  return goal2026 ? (targetFigures(goal2026)[0] ?? null) : null;
+}
+
+/**
+ * The FY27 column of the pillars table: budget / stretch ("12% · 11% stretch" →
+ * "12% / 11%"). A parenthetical that isn't the stretch ("(1/3 tuck-ins)") is a
+ * note on the figure, not a second figure, and is left out.
+ */
+export function fy27CellText(fy27: string | null | undefined): string | null {
+  if (!fy27) return null;
+  const text = fy27.replace(/\(([^)]*)\)/g, (_, inner: string) => (/stretch/i.test(inner) ? ` ${inner} ` : " "));
+  const figures = targetFigures(text).slice(0, 2);
+  return figures.length > 0 ? figures.join(" / ") : null;
+}
+
+/**
+ * The first status the vocabulary knows inside a piece of approved wording:
+ * "October under budget and PY" → under_budget, "behind on reported basis" →
+ * behind. Null when the wording names none.
+ */
+export function statusInWording(text: string | null | undefined): KpiStatus | null {
+  const lower = (text ?? "").toLowerCase();
+  let best: { status: KpiStatus; at: number } | null = null;
+  for (const [status, meta] of Object.entries(KPI_STATUS_META) as [KpiStatus, (typeof KPI_STATUS_META)[KpiStatus]][]) {
+    if (status === "no_data") continue;
+    const match = new RegExp(`\\b${meta.label.toLowerCase()}\\b`).exec(lower);
+    if (match && (!best || match.index < best.at)) best = { status, at: match.index };
+  }
+  return best?.status ?? null;
+}
+
+/**
+ * An approved pillar wording split into the pillar's own status word and the
+ * one its second line states: "On goal ex-OTA · behind reported" gives on_goal
+ * for the primary measure and behind for the other basis.
+ */
+export function approvedStatusWords(wording: string | null | undefined): { primary: KpiStatus | null; secondary: KpiStatus | null } {
+  const [first, ...rest] = (wording ?? "").split(/\s+·\s+/);
+  return { primary: statusInWording(first), secondary: rest.length > 0 ? statusInWording(rest.join(" · ")) : null };
+}
+
+/** The pillars table's measure names, as the reviewed report words them. */
+export const PILLAR_MEASURE_LINES: LineSpec[] = [
+  { id: "acquired-ebitda", label: "Acquired EBITDA", aliases: ["acquired ebitda"] },
+  { id: "bd-unit-adds", label: "BD unit adds (BD Master)", aliases: ["bd unit adds"] },
+  { id: "annualized-churn", label: "Unit churn, annualized", aliases: ["annualized unit churn"] },
+  { id: "trevpar-growth-reported", label: "TRevPAR growth vs PY, reported", aliases: ["trevpar growth vs py reported"] },
+  { id: "trevpar-growth-ex-ota", label: "TRevPAR growth vs PY, ex-OTA", aliases: ["trevpar growth vs py ex ota"] },
+  { id: "margin-ex-ota", label: "Shop NOI margin vs PY, ex-OTA", aliases: ["shop noi margin vs py ex ota"] },
+  { id: "margin-reported", label: "Shop NOI margin vs PY, reported", aliases: ["shop noi margin vs py reported"] },
+  { id: "review-score", label: "Review score (DOMO)", aliases: ["average guest review score"] },
+];
+
+/** A measure's name in the pillars table; a name the catalogue doesn't know is shown as it is. */
+export function pillarMeasureLabel(name: string): string {
+  let best: { label: string; score: number } | null = null;
+  for (const spec of PILLAR_MEASURE_LINES) {
+    const score = lineScore(name, spec);
+    if (score > 0 && (!best || score > best.score)) best = { label: spec.label, score };
+  }
+  return best?.label ?? name;
+}
+
+/** A pillar's short name in the pillars table: "TRevPAR Expansion" → "TRevPAR". */
+export function pillarShortName(name: string): string {
+  return name.replace(/\s+expansion$/i, "");
 }
 
 type ColumnTimeBasis = "MONTHLY" | "POINT_IN_TIME" | "YTD" | "LTM";

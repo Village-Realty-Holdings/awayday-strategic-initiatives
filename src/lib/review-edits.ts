@@ -451,7 +451,7 @@ export async function setTableCells(actor: Actor, input: { periodId: string; sec
   if (parsed.data.length === 0) return { ok: true, message: "Nothing changed." };
   const section = (await getReviewedReport(id)).sections.find((s) => s.id === input.sectionId);
   if (!section) return BAD_TABLE;
-  const metrics = new Set([...section.rows, ...(section.unlisted ?? [])].map((row) => row.metricKey));
+  const metrics = new Set([...section.rows.filter((row) => !row.borrowedFrom), ...(section.unlisted ?? [])].map((row) => row.metricKey));
 
   const key = tableCellsKey(id);
   const now = new Date().toISOString();

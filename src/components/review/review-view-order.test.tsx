@@ -111,6 +111,36 @@ describe("review page section order", () => {
     for (const [id] of links) expect(html, id).toContain(`id="${id}"`);
   });
 
+  it("lays out Where the pillars stand as the reviewed report does", () => {
+    const measured = (code: string, name: string, measure: Record<string, unknown> | null): ReviewArea =>
+      ({ id: null, code, name, kind: "VALUE_DRIVER", number: 1, goal: null, owner: null, ownerLine: null, sis: [], measure: measure && { displayFormat: null, unit: null, secondary: [], statusGap: null, ...measure } }) as unknown as ReviewArea;
+    const areas = [
+      measured("TREVPAR", "TRevPAR Expansion", {
+        name: "TRevPAR Growth vs PY (Reported)",
+        value: "4.1",
+        monthValue: "-0.9",
+        basis: "YTD",
+        basisLabel: "YTD",
+        unit: "%",
+        target: "2026 goal +3.3% reported · FY27 +1% · +3% stretch",
+        rag: "AMBER",
+        statusOverride: true,
+        statusWording: "On track reported · October under budget and PY",
+        secondary: [{ kpiId: "x", name: "TRevPAR Growth vs PY (Ex-OTA)", label: "ex-OTA", value: "0.6", basis: "YTD", basisLabel: "YTD", displayFormat: null, unit: "%" }],
+      }),
+      measured("TECH", "Tech & AI", { name: "Properties per FTE", value: null, monthValue: null, basis: null, basisLabel: "YTD", target: null, rag: "GREY", statusOverride: false, statusWording: null }),
+    ];
+    const html = render(period, { ...plan, areas });
+    const table = html.slice(html.indexOf("Where the pillars stand"), html.indexOf('id="financials"'));
+    const heads = [...table.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
+    expect(heads.slice(0, 7)).toEqual(["Pillar", "Measure", "Oct", "YTD", "2026 goal", "FY27", "Status"]);
+    for (const text of ["TRevPAR growth vs PY, reported", "+4.1%", "+3.3%", "+1% / +3%", "TRevPAR growth vs PY, ex-OTA", "+0.6%", "Under budget", "On track"]) {
+      expect(table, text).toContain(text);
+    }
+    expect(table).not.toContain("TRevPAR Expansion");
+    expect(table).not.toContain("Tech &amp; AI");
+  });
+
   it("puts the month's details in the page header, above Where to go", () => {
     const html = render({ ...period, preparedBy: "Strategy", dataAsOf: "2026-10-31" }, { ...plan, title: "FY27 plan" });
     const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
