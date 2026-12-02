@@ -17,7 +17,7 @@ guide them through building the monthly Strategy Review, with a back and forth t
 - **One priority list** (`ReviewSubmittedSource.priority`; SI App's rank is the setting `review.siAppPriority`). For each field, priority's
   pick is the highest-ranked source that states a value. **Accept all from priority** decides the fields with no decision; decided fields a newer
   source disagrees with are listed for the admin instead (never overwritten in bulk). The first-file auto-fill is gone.
-- **Review assistant** (Edit Mode, admins, only when AI is on): the AI button in the Edit Mode bar opens a private thread per admin per month
+- **Review assistant** (Edit Mode, admins, only when AI is on): the AI button in the review's header or the Edit Mode bar, or a section's Suggest button, opens a private thread per admin per month
   (`ReviewChatThread`, `ReviewChatMessage`; migration `20261207120000_review_chat`). It opens on the month's checklist (sources → values read →
   priority → exceptions → narrative → details → publish), computed from app data. Each turn Claude gets the review as Markdown, the checklist,
   the Resources list and open suggestions; tools read a resource's Markdown (as an untrusted `<document>`), another month's review, or the fields.

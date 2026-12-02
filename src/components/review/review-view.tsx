@@ -12,7 +12,8 @@ import type { ReviewDraft } from "@/lib/plan-draft-edits";
 import { DraftNotice } from "@/components/draft-notice";
 import { AreaEditor, type AreaDraft, ChartPointsEditor, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor, TableCellsEditor } from "./edit-dialogs";
 import { Editable, EditModeBar, EditModeProvider, EditModeToggle, EditOnly } from "./edit-mode";
-import { ChatToggle, ReviewChatRoot } from "./review-chat";
+import { DraftHistoryButton } from "./draft-history-button";
+import { AssistantButton, ChatToggle, ReviewChatRoot, SuggestFor } from "./review-chat";
 import { PeriodSwitcher } from "./period-switcher";
 import { NoDataNote, SectionTitle } from "./preview";
 import { PageHeader } from "@/components/shell/page-header";
@@ -257,6 +258,7 @@ function AreaSection({
   const summary = areaStatusSummary(scorecard);
   return (
     <Card id={anchor(area)} data-review-scope={area.code} className="scroll-mt-20 gap-0 p-5">
+      {area.id && <SuggestFor label={area.name} heading={`# ${isPillar ? "Pillar" : "Enabler"} ${area.code}`} />}
       <EditableArea area={area} periodId={periodId} periodLabel={periodLabel} draft={draft}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -494,6 +496,7 @@ export function ReviewView({
   aiAvailable = false,
   pillarLayout = DEFAULT_PILLAR_LAYOUT,
   draft = null,
+  history = null,
 }: {
   plan: ReviewPlan;
   period: ReviewPeriod;
@@ -512,6 +515,8 @@ export function ReviewView({
   pillarLayout?: PillarLayout;
   /** The plan draft, for editors while it is on: what is unpublished, and the pillar values its forms edit. */
   draft?: ReviewDraft | null;
+  /** The plan draft's lists, for Edit Mode's History and changes; null while the draft is off. */
+  history?: ReactNode;
 }) {
   const held = draft && draft.planId === plan.id ? draft : null;
   const areaDraft = (a: ReviewArea): AreaDraft | undefined => {
@@ -616,6 +621,7 @@ export function ReviewView({
   ].filter((text): text is string => text !== null);
   const detailsLine = (
     <div data-review-scope={DETAILS_SCOPE} className="min-w-0">
+      <SuggestFor label="Review details" heading="the front matter: prepared_by, data_as_of, meeting_date" />
       <Editable
         label="review details"
         periodLocked
@@ -652,6 +658,7 @@ export function ReviewView({
             <PeriodStatusBadge status={period.status} />
             <PeriodSwitcher periods={periods} current={period.id} home={home} />
             {canEdit && <EditModeToggle />}
+            <AssistantButton />
           </>
         }
       />
@@ -681,6 +688,7 @@ export function ReviewView({
       {statusTbd && <p className="-mt-4 text-xs text-ink-faint">No SI has a status yet. Owners set it in Inbox.</p>}
 
       <div data-review-scope={READING_SCOPE} className="scroll-mt-20">
+        <SuggestFor label="Reading notes" heading="# Reading" />
         <ReadingNotes items={period.reading} periodId={period.id} monthName={period.monthName} />
         <CitedSources keys={period.citations[READING_SCOPE]} sources={period.reviewSources} />
       </div>
@@ -767,6 +775,7 @@ export function ReviewView({
           where each pillar stands), then the financials and the pillars. */}
       <section id="summary" data-review-scope={SUMMARY_SCOPE} className="scroll-mt-20">
         <SectionTitle>Summary · {period.monthName}</SectionTitle>
+        <SuggestFor label="Summary" heading="# Summary" />
         <ExecSummary cards={report.execCards} monthName={period.monthName} />
         {/* The reviewed report puts its four "so what" bullets directly under the
             headline cards, and so does this page: the takeaways belong with the
@@ -835,6 +844,7 @@ export function ReviewView({
           KPI tables, then the lender EBITDA history beside the bridge so-whats. */}
       <section id="financials" data-review-scope={FINANCIALS_SCOPE} className="scroll-mt-20">
         <SectionTitle>{period.monthName} financials</SectionTitle>
+        <SuggestFor label="Financials" heading="# Financials" />
         {[...report.sections]
           .sort((x, y) => Number(y.kind === "base-business") - Number(x.kind === "base-business"))
           .map((section) => {
@@ -957,6 +967,7 @@ export function ReviewView({
         >
           Sources
         </SectionTitle>
+        <SuggestFor label="Data notes" heading="# Data notes" />
         <BriefSources sources={period.reviewSources} notes={period.notes} canDownload={canEdit} />
         <ul className="list-disc space-y-1.5 pl-4 text-xs text-ink-muted">
           {plan.sourceFileName && <li>{plan.sourceFileName} · pillars, targets, SIs and milestones</li>}
@@ -971,18 +982,19 @@ export function ReviewView({
   );
 
   if (!canEdit) return page;
+  const historyButton = history && <DraftHistoryButton>{history}</DraftHistoryButton>;
   return (
     <EditModeProvider locked={locked}>
       {canAuthor && aiAvailable ? (
         // Admins also get the review assistant: a chat that walks them through the month and suggests changes.
         <ReviewChatRoot periodId={period.id}>
           {page}
-          <EditModeBar periodId={period.id} periodLabel={period.label} canPublish={canAuthor} extra={<ChatToggle />} />
+          <EditModeBar periodId={period.id} periodLabel={period.label} canPublish={canAuthor} extra={<>{historyButton}<ChatToggle /></>} />
         </ReviewChatRoot>
       ) : (
         <>
           {page}
-          <EditModeBar periodId={period.id} periodLabel={period.label} canPublish={canAuthor} />
+          <EditModeBar periodId={period.id} periodLabel={period.label} canPublish={canAuthor} extra={historyButton} />
         </>
       )}
     </EditModeProvider>

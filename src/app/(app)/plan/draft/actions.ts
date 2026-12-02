@@ -75,6 +75,8 @@ const listPath = (fd: FormData, extra: Record<string, string> = {}) => {
 /** The person, once the form's draft is the active plan's (seqs and ids are one draft's own). */
 async function onDraft(fd: FormData, work: (actor: { id: string; name: string; role?: string | null }, draftId: string) => Promise<DraftResult>, done: (result: never) => string): Promise<void> {
   const { user } = await requireApp("initiatives");
+  // From Edit Mode's panel: the person stays on the review, which is read again.
+  const stay = fd.get("stay") === "1";
   const draft = await activeDraft(prisma as unknown as Tx);
   const draftId = String(fd.get("draftId") ?? "");
   const result: DraftResult = !draft || draft.draftId !== draftId ? { ok: false, error: "The plan draft isn't available any more. Reload the page.", status: 404 } : await work({ id: user.id, name: user.name ?? user.email ?? "User", role: user.role }, draftId);
@@ -83,11 +85,12 @@ async function onDraft(fd: FormData, work: (actor: { id: string; name: string; r
     const change = fd.get("change");
     if (result.conflict?.cascade && typeof change === "string") redirect(listPath(fd, { undo: change }));
     if (!draft) await back(LIST, result.error);
+    if (stay) return flash(result.error, "error");
     redirect(listPath(fd, { error: result.error.slice(0, 300) }));
   }
   await flash(done(result as never));
   revalidatePath("/", "layout");
-  redirect(listPath(fd));
+  if (!stay) redirect(listPath(fd));
 }
 
 const ids = (fd: FormData) => fd.getAll("id").map(String).slice(0, 5000);

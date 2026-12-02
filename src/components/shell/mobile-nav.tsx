@@ -17,7 +17,7 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
  * It is the same SidebarNav as the sidebar, so there is one source of navigation
  * truth. Settings, Admin and sign out are in the account menu at every width.
  */
-export function MobileNav({ ai = false, admin = false, draft = false }: { ai?: boolean; admin?: boolean; draft?: boolean }) {
+export function MobileNav({ ai = false, admin = false }: { ai?: boolean; admin?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -41,7 +41,7 @@ export function MobileNav({ ai = false, admin = false, draft = false }: { ai?: b
               if ((e.target as HTMLElement).closest("a")) setOpen(false);
             }}
           >
-            <SidebarNav ai={ai} admin={admin} draft={draft} />
+            <SidebarNav ai={ai} admin={admin} />
           </div>
         </div>
       </SheetContent>

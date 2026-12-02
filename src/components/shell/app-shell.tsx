@@ -18,7 +18,6 @@ export function AppShell({
   user,
   theme = DEFAULT_THEME_PREFERENCE,
   ai = false,
-  planDraft = false,
   children,
 }: {
   user: { name: string; email?: string | null; role?: string | null };
@@ -26,8 +25,6 @@ export function AppShell({
   theme?: ThemePreference;
   /** AI features are available (a key is set and an admin has not turned them off). */
   ai?: boolean;
-  /** The plan draft is on: its page is in the navigation. */
-  planDraft?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -47,7 +44,7 @@ export function AppShell({
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4">
-          <SidebarNav ai={ai} admin={user.role === "admin"} draft={planDraft} />
+          <SidebarNav ai={ai} admin={user.role === "admin"} />
         </div>
         {/* Settings and Admin live in the account menu (top right), not here. */}
         <SidebarWheel />
@@ -61,7 +58,7 @@ export function AppShell({
           className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1 sm:gap-3 sm:px-6"
         >
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <MobileNav ai={ai} admin={user.role === "admin"} draft={planDraft} />
+            <MobileNav ai={ai} admin={user.role === "admin"} />
             <Breadcrumbs />
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">

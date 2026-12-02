@@ -4,11 +4,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AiChat, Check, CircleCheck, Loader2, Paperclip, Send, StopCircle, X } from "@/components/icons";
+import { AiChat, Check, CircleCheck, Loader2, Paperclip, Send, Sparkles, StopCircle, Trash2, X } from "@/components/icons";
+import { ConfirmAction } from "@/components/confirm-action";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { decideStagedAction, decideSuggestionsAction, loadChatAction } from "@/app/(app)/review-chat-actions";
+import { clearChatAction, decideStagedAction, decideSuggestionsAction, loadChatAction } from "@/app/(app)/review-chat-actions";
 import { acceptPriorityAction } from "@/app/(app)/resources/actions";
 import type { ChatOptions } from "@/lib/assistant-reads";
 import type { ChatAttachment, ChatData, SuggestionView } from "@/lib/review-chat";
@@ -31,6 +32,9 @@ type Chat = {
   options: ChatOptions | null;
   error: string | null;
   reload: () => Promise<void>;
+  /** A section's Suggest button: what it asks, sent by the panel once it is free. */
+  ask: string | null;
+  setAsk: (text: string | null) => void;
   decide: (ids: string[], decision: "accept" | "reject") => void;
   decideStaged: (ids: string[], decision: "add" | "reject") => void;
   deciding: boolean;
@@ -44,7 +48,8 @@ const useChat = () => useContext(ChatContext)!;
 export function ReviewChatRoot({ periodId, children }: { periodId: string; children: ReactNode }) {
   const router = useRouter();
   const { editing } = useEditMode();
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
+  const [ask, setAsk] = useState<string | null>(null);
   const [data, setData] = useState<ChatData | null>(null);
   const [options, setOptions] = useState<ChatOptions | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +57,12 @@ export function ReviewChatRoot({ periodId, children }: { periodId: string; child
   const [stagedNotice, setStagedNotice] = useState<StagedNotice | null>(null);
   const [deciding, startDeciding] = useTransition();
   const shown = open && editing;
+  // A question still waiting is dropped with the panel: it never sends later, unasked.
+  if (ask !== null && !editing) setAsk(null);
+  const setOpen = useCallback((next: boolean) => {
+    setOpenState(next);
+    if (!next) setAsk(null);
+  }, []);
 
   const reload = useCallback(async () => {
     const r = await loadChatAction(periodId);
@@ -118,7 +129,7 @@ export function ReviewChatRoot({ periodId, children }: { periodId: string; child
     [reload, router],
   );
 
-  const value = useMemo<Chat>(() => ({ open, setOpen, data, options, error, reload, decide, decideStaged, deciding, notice, stagedNotice }), [open, data, options, error, reload, decide, decideStaged, deciding, notice, stagedNotice]);
+  const value = useMemo<Chat>(() => ({ open, setOpen, data, options, error, reload, ask, setAsk, decide, decideStaged, deciding, notice, stagedNotice }), [open, setOpen, data, options, error, reload, ask, decide, decideStaged, deciding, notice, stagedNotice]);
   return (
     <ChatContext.Provider value={value}>
       {children}
@@ -133,10 +144,62 @@ export function ChatToggle() {
   const { open, setOpen, data } = useChat();
   const waiting = (data?.suggestions.filter((s) => s.status === "open").length ?? 0) + (data?.staged?.rows.length ?? 0);
   return (
-    <Button type="button" variant={open ? "default" : "secondary"} size="sm" aria-pressed={open} aria-controls="review-chat" onClick={() => setOpen(!open)}>
-      <AiChat size={13} aria-hidden /> AI
+    <Button type="button" variant={open ? "default" : "accent"} size="sm" aria-pressed={open} aria-controls="review-chat" onClick={() => setOpen(!open)}>
+      <Sparkles size={14} aria-hidden /> AI assistant
       {waiting > 0 && <span className="rounded-full bg-gold px-1.5 text-micro font-semibold text-ink">{waiting}</span>}
     </Button>
+  );
+}
+
+/** The page header's AI button: opens the assistant, turning Edit Mode on. Only those who have the assistant see it. */
+export function AssistantButton() {
+  const chat = useContext(ChatContext);
+  const { editing, setEditing } = useEditMode();
+  if (!chat) return null;
+  const on = chat.open && editing;
+  return (
+    <Button
+      type="button"
+      variant={on ? "default" : "accent"}
+      size="sm"
+      aria-pressed={on}
+      aria-controls="review-chat"
+      onClick={() => {
+        if (!on) setEditing(true);
+        chat.setOpen(!on);
+      }}
+    >
+      <Sparkles size={14} aria-hidden /> AI assistant
+    </Button>
+  );
+}
+
+/** What a section's Suggest button asks. `heading` is the section's in a review brief, which is what the server takes suggestions as. */
+export const suggestPrompt = (label: string, heading: string) =>
+  `Suggest an improvement to one section only: ${label} (in a brief: ${heading}). Read the month's Resources it relies on first, then suggest the change with a reason. Leave every other section out. If nothing should change, or no Resource supports a change, say so instead.`;
+
+/** A section's own Suggest button, in Edit Mode, for those who have the assistant. Its suggestion shows on the section, to accept or reject. */
+export function SuggestFor({ label, heading }: { label: string; heading: string }) {
+  const chat = useContext(ChatContext);
+  const { editing, locked } = useEditMode();
+  // The assistant suggests nothing in a published month.
+  if (!chat || !editing || locked) return null;
+  return (
+    <div className="mb-2 flex justify-end">
+      <Button
+        type="button"
+        variant="accent"
+        size="xs"
+        aria-label={`Suggest an improvement: ${label}`}
+        disabled={chat.ask !== null}
+        onClick={() => {
+          chat.setOpen(true);
+          chat.setAsk(suggestPrompt(label, heading));
+        }}
+      >
+        <Sparkles size={12} aria-hidden /> Suggest
+      </Button>
+    </div>
   );
 }
 
@@ -242,7 +305,7 @@ function useEditBarHeight(): number {
 
 function ChatPanel({ periodId }: { periodId: string }) {
   const barHeight = useEditBarHeight();
-  const { data, options, error, reload, setOpen, notice, decide, deciding, decideStaged, stagedNotice } = useChat();
+  const { data, options, error, reload, ask, setAsk, setOpen, notice, decide, deciding, decideStaged, stagedNotice } = useChat();
   const router = useRouter();
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -288,6 +351,25 @@ function ChatPanel({ periodId }: { periodId: string }) {
     [attachments, pending, sendTurn],
   );
 
+  // A section's Suggest button. On a timer so that a double mount (development) asks once.
+  useEffect(() => {
+    if (ask === null || !data || pending) return;
+    const timer = setTimeout(() => {
+      setAsk(null);
+      void sendTurn(ask, []);
+    });
+    return () => clearTimeout(timer);
+  }, [ask, data, pending, sendTurn, setAsk]);
+
+  const [clearError, setClearError] = useState<string | null>(null);
+  const [clearing, startClearing] = useTransition();
+  const clear = () =>
+    startClearing(async () => {
+      const r = await clearChatAction(periodId).catch(() => ({ ok: false as const, error: "The chat could not be cleared. Try again." }));
+      setClearError(r.ok ? null : r.error);
+      if (r.ok) await reload();
+    });
+
   const open = data?.suggestions.filter((s) => s.status === "open") ?? [];
   const unscoped = open.filter((s) => !s.scope || !document.querySelector(`[data-review-scope="${CSS.escape(s.scope)}"]`));
 
@@ -312,15 +394,24 @@ function ChatPanel({ periodId }: { periodId: string }) {
     <aside id="review-chat" aria-label="Review assistant" style={{ bottom: barHeight }} className="fixed right-0 top-14 z-40 flex w-full max-w-sm flex-col border-l border-border bg-surface shadow-xl">
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
         <p className="inline-flex items-center gap-2 text-sm font-semibold text-ink">
-          <AiChat size={15} aria-hidden /> Review assistant · {periodId}
+          <Sparkles size={15} aria-hidden /> Review assistant · {periodId}
         </p>
+        <ConfirmAction
+          title="Clear this chat?"
+          description="The conversation starts again empty, and Claude no longer sees what was said. Suggestions and staged changes stay, and nothing on the review changes."
+          confirmLabel="Clear chat"
+          triggerProps={{ variant: "ghost", size: "xs", className: "ml-auto", disabled: !data?.messages.length || pending !== null || ask !== null || clearing }}
+          onConfirm={clear}
+        >
+          <Trash2 size={12} aria-hidden /> Clear chat
+        </ConfirmAction>
         <button type="button" onClick={() => setOpen(false)} aria-label="Close the assistant" className="rounded-md p-1 text-ink-muted hover:bg-surface-2 hover:text-ink">
           <X size={15} aria-hidden />
         </button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-        {error && <p className="text-xs text-risk">{error}</p>}
+        {(error ?? clearError) && <p role="alert" className="text-xs text-risk">{error ?? clearError}</p>}
         {!data && !error && (
           <p className="inline-flex items-center gap-2 text-xs text-ink-muted">
             <Loader2 size={13} className="animate-spin" aria-hidden /> Loading…
