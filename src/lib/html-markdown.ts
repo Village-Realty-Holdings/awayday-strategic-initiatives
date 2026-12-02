@@ -175,11 +175,16 @@ export function htmlToMarkdown(html: string): { markdown: string; truncated: boo
     if (marker) out.push(marker);
   };
 
-  // A tag with no closing ">" runs to the end of the input and is dropped with
-  // everything after it; matching it as text one "<" at a time was quadratic.
+  // A "<" and a letter with no ">" after it is not a tag: it stays as escaped
+  // text, with everything after it. No ">" follows it, so none follows any
+  // later "<" either: the rest is taken as text in one step, which keeps this
+  // linear (re-scanning to the end from every "<" was quadratic).
   const TOKEN = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)(>|$)|([^<]+)|(<)/g;
   for (const m of s.matchAll(TOKEN)) {
-    if (m[2] !== undefined && m[4] === "") break;
+    if (m[2] !== undefined && m[4] === "") {
+      inline += escapeText(decodeEntities(s.slice(m.index)));
+      break;
+    }
     if (m[5] !== undefined || m[6] !== undefined) {
       const raw = decodeEntities(m[5] ?? "<");
       inline += escapeText(raw);

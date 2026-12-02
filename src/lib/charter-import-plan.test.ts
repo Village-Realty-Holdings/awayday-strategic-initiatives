@@ -107,6 +107,18 @@ describe("planCharterImport", () => {
     expect(readyToApply(plan)).toBe(false);
   });
 
+  it("reads a published version (snapshot v2) as the prior exactly as a v1 snapshot", () => {
+    const prior = charterExport();
+    const next = charterExport({ initiatives: [exportItem({ target: "25" }), prior.initiatives[1]] });
+    const edited = input(prior, next);
+    edited.sis[0] = { ...edited.sis[0], fields: { ...edited.sis[0].fields, quantTarget: "22 (agreed in review)" } };
+    const v1 = snapshotFromExport(prior);
+    const v2 = { ...v1, version: 2 as const, sis: Object.fromEntries(Object.entries(v1.sis).map(([code, si]) => [code, { ...si, sourceKey: `alpha:${code}`, retiredAt: null, retiredReason: null }])) };
+    const fromV2 = planCharterImport({ ...edited, prior: { source: "snapshot", snapshot: v2 } });
+    expect(fromV2.flags).toEqual(planCharterImport(edited).flags);
+    expect(fromV2.flags.map((f) => [f.key, f.reason])).toEqual([["TEST-SI-001:quantTarget", "edited-since-import"]]);
+  });
+
   it("flags a field edited in the app since the prior import, and leaves it alone until decided", () => {
     const prior = charterExport();
     const next = charterExport({ initiatives: [exportItem({ target: "25" }), prior.initiatives[1]] });
@@ -280,6 +292,9 @@ describe("planCharterImport", () => {
     const stored = JSON.parse(JSON.stringify(plan.snapshot));
     expect(readSnapshot(stored)).toEqual(stored);
     expect(readSnapshot({ version: 2 })).toBeNull();
+    expect(readSnapshot({ version: 3, sis: {}, areas: {}, kpis: {} })).toBeNull();
+    const published = { ...stored, version: 2, sis: { "TEST-SI-001": { ...stored.sis["TEST-SI-001"], sourceKey: "alpha:one", retiredAt: null, retiredReason: null } } };
+    expect(readSnapshot(published)).toEqual(published);
     expect(readSnapshot(null)).toBeNull();
     expect(stored.sis["TEST-SI-001"].tables.milestones).toEqual([
       { title: "Milestone one", owner: "Lee Lead", dueAt: "2026-12-31" },

@@ -50,10 +50,12 @@ describe("HTML → Markdown for submitted sources", () => {
     expect(markdown).toBe("pack (https://x.example/a_%28b%29/%5Bc%5D?d=%28e%29)");
   });
 
-  it("drops an unmatched raw-text or unterminated tag and everything after it, in linear time", () => {
+  it("drops an unmatched raw-text element to the end, keeps an unterminated tag as text, in linear time", () => {
     expect(htmlToMarkdown(`<p>Shown</p><style>.x{} <p>hidden</p>`).markdown).toBe("Shown");
     expect(htmlToMarkdown(`<p>Shown</p><p>also</p><! never closed hidden`).markdown).toBe("Shown\n\nalso");
-    expect(htmlToMarkdown(`<p>Shown</p><p class="x hidden`).markdown).toBe("Shown");
+    // A "<" and a letter with no ">" after it is not a tag: it stays, escaped, with the rest.
+    expect(htmlToMarkdown(`<p>Shown</p><p class="x hidden`).markdown).toBe('Shown\n\n\\<p class="x hidden');
+    expect(htmlToMarkdown(`x <b and <i &amp; more`).markdown).toBe("x \\<b and \\<i & more");
     // A void or self-closing dropped element has no closing tag and drops only itself.
     expect(htmlToMarkdown(`<p>a</p><embed src="x"><p>b</p><svg/><p>c</p>`).markdown).toBe("a\n\nb\n\nc");
     // …even when a stray closing tag follows later: the text between is kept.
@@ -65,7 +67,7 @@ describe("HTML → Markdown for submitted sources", () => {
     expect(htmlToMarkdown(`<form><p>In a form</p><select><option>x`).markdown).toBe("In a form\n\nx");
     // Each of these took about a second or more when every unmatched opening tag
     // searched on to the end of the input; linear, they take a few milliseconds.
-    for (const html of ["<style>".repeat(40000), "<!".repeat(40000), "<?".repeat(40000), "<a ".repeat(40000), "<embed>".repeat(40000), "<svg/>".repeat(40000), "<svg>".repeat(40000), "<head>".repeat(40000), "<form x>".repeat(40000)]) {
+    for (const html of ["<style>".repeat(40000), "<!".repeat(40000), "<?".repeat(40000), "<a ".repeat(40000), "<embed>".repeat(40000), "<svg/>".repeat(40000), "<svg>".repeat(40000), "<head>".repeat(40000), "<form x>".repeat(40000), "a <b".repeat(40000)]) {
       const start = performance.now();
       htmlToMarkdown(html);
       expect(performance.now() - start).toBeLessThan(250);

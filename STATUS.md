@@ -1,5 +1,22 @@
 # Status
 
+## In review: plan draft core, PR P1 (2026-12-02, branch `feat/plan-draft-core`)
+
+- **Design approved by Angel (2026-12-02):** the deck review becomes one
+  shared **plan draft** per plan, an ordered list of changes that an admin
+  publishes as numbered versions; restores go back through the draft. Built
+  in 7 PRs (P1–P7); the design doc is outside this repo.
+- **P1 adds only pure code:** `src/lib/plan-draft.ts` (replay, undo / step
+  back / redo rules, stale-edit check, restore diff, version 2 snapshots) and
+  `ImportSnapshot` v2 in `charter-import-plan.ts`. Nothing calls it yet.
+  **No migration, no data step, no change to what users see.**
+- **With it, three review fixes from PR #41:** the banded-status explanation
+  names the FY27 budget and stretch; HTML→Markdown keeps a tag with no closing
+  ">" as escaped text instead of dropping the rest. The attachments route
+  already required app access on master, so it is unchanged.
+- **Next:** P2, the additive migration (`PlanDraft`, `PlanChange`,
+  `PlanRelease`) and the draft's database layer, dark.
+
 ## Released: SI review work live in production (2026-12-01, PR #39, `master` `f89fc40`)
 
 - **Production runs `master` `f89fc40`**, released from PR #39. Angel checked

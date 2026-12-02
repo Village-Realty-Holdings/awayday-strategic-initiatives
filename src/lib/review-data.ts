@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getActivePlan } from "@/lib/active-plan";
 import { retiredWithinReview, reviewPeriodInitiativeWhere } from "@/lib/retirement";
 import { PUBLICATION_APPROVED } from "@/lib/kpi";
-import { deriveMeasure, formatDerivedMeasure, mappingInputKeys, mappingRag, measureOrigin, parseMeasureNumber, plainNumberRag, PLAIN_NUMBER_STATUS_RULE, statusGap } from "@/lib/kpi-measure-mapping";
+import { deriveMeasure, formatDerivedMeasure, mappingInputKeys, mappingRag, measureOrigin, parseMeasureNumber, plainNumberRag, statusGap } from "@/lib/kpi-measure-mapping";
 import { ambiguousMeasureNames, selectPrimaryMeasure } from "@/lib/primary-measure";
 import { MANUAL_SOURCE_CATEGORY, measureValue, type KpiRow } from "@/lib/review-kpi";
 import { goalQuantityFor, isPlanningFigure, metricKind, pairedBasisName, pairedCounterpartNames, parseTargetMarkers, primaryGoalMarker, quantityOfKind, ratingKind, sameQuantity } from "@/lib/review-format";
@@ -491,7 +491,7 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
               mapping,
               reference,
               gap,
-              statusRule: banded ? PLAIN_NUMBER_STATUS_RULE : undefined,
+              banded,
               rows: inputRows,
               names: inputNames,
               period,

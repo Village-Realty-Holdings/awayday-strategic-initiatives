@@ -367,8 +367,12 @@ export type MeasureOriginInput = {
    * example "On track" beside an approved "Behind · October beat budget").
    */
   approvedLabel?: string | null;
-  /** The rule the status was decided by, when not the 10% band. */
-  statusRule?: string;
+  /**
+   * True when the status is banded by the mapping's FY27 budget and stretch
+   * (plainNumberRag), not by 10% around the reference. The explanation then
+   * names the figures it was compared with.
+   */
+  banded?: boolean;
   rows: RowsByMetric;
   names: ReadonlyMap<string, string>;
   period: string;
@@ -377,7 +381,6 @@ export type MeasureOriginInput = {
 /** Where a measure's value came from and how its status was reached. */
 export function measureOrigin(input: MeasureOriginInput): MeasureOrigin {
   const { number, rag, target, mapping, reference, gap, approvedLabel } = input;
-  const rule = input.statusRule ?? STATUS_RULE;
   const value = valueOrigin(input);
   const calculated = calculatedOrigin(input);
   // The reviewer's approved status wins. The label beside the colour must be the
@@ -442,9 +445,19 @@ export function measureOrigin(input: MeasureOriginInput): MeasureOrigin {
       direction,
       basis: approved
         ? `The reviewer approved “${approved}”; the difference from the ${reference.label.toLowerCase()} is shown as context.`
-        : `Compared with the ${reference.label.toLowerCase()}, the figure this measure's definition states. ${rule}`,
+        : input.banded
+          ? `${bandedBasis(mapping)} ${PLAIN_NUMBER_STATUS_RULE}`
+          : `Compared with the ${reference.label.toLowerCase()}, the figure this measure's definition states. ${STATUS_RULE}`,
     },
   };
+}
+
+/** What a banded status was compared with: the FY27 budget and stretch, never the 2026 goal. */
+function bandedBasis(mapping: Pick<MeasureMapping, "displayFormat" | "targetBudget" | "targetStretch">): string {
+  const figure = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : formatInUnits(v, mapping.displayFormat));
+  const budget = figure(mapping.targetBudget);
+  const stretch = figure(mapping.targetStretch);
+  return budget && stretch ? `Compared with the FY27 budget ${budget} and stretch ${stretch}.` : "Compared with the FY27 budget and stretch.";
 }
 
 /**
