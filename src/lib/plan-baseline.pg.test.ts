@@ -14,7 +14,17 @@ describe.skipIf(!url)("plan baseline backfill on real Postgres", () => {
   const at = new Date("2026-12-02T09:00:00Z");
   let planId = "";
 
-  const tx = <T,>(f: (t: Tx) => Promise<T>) => db.$transaction((t) => f(t as unknown as Tx), { isolationLevel: "Serializable", timeout: 60_000 });
+  // Serializable, as the script runs it. The other real-Postgres files run in parallel on the same database, and their serializable
+  // publishes can fail this file's transactions with a false write conflict (P2034): retried, as a person would rerun the script.
+  const tx = async <T,>(f: (t: Tx) => Promise<T>): Promise<T> => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await db.$transaction((t) => f(t as unknown as Tx), { isolationLevel: "Serializable", timeout: 60_000 });
+      } catch (e) {
+        if ((e as { code?: string }).code !== "P2034" || attempt >= 5) throw e;
+      }
+    }
+  };
 
   beforeAll(async () => {
     mod = await import("./plan-baseline");

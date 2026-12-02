@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { FIELD_LABEL } from "@/lib/deck-charters";
+import { MAX_CHANGES_PER_CALL } from "@/lib/plan-draft-db";
 import { previewRestore } from "@/lib/plan-publish-db";
 import { draftPlan } from "@/lib/plan-versions";
 import { prisma } from "@/lib/prisma";
@@ -25,7 +26,15 @@ export default async function RestorePage({ params, searchParams }: { params: Pr
   const { error } = await searchParams;
   const actor = { id: session.user.id, name: session.user.name ?? session.user.email ?? "Admin", role: session.user.role };
   const result = await previewRestore(actor, draft.id, number);
-  if (!result.ok) notFound();
+  if (!result.ok) {
+    if (result.status === 404) notFound();
+    return (
+      <div className={`${PAGE_FRAME} flex max-w-4xl flex-col gap-6`}>
+        <PageHeader back={{ href: "/plan/draft/versions", label: "versions" }} eyebrow={`${plan.code} draft`} title="Can't restore" />
+        <p className="rounded-lg border border-risk/40 bg-risk-soft px-3.5 py-2.5 text-sm text-ink">{result.error}</p>
+      </div>
+    );
+  }
   const p = result.preview;
 
   return (
@@ -69,7 +78,7 @@ export default async function RestorePage({ params, searchParams }: { params: Pr
         <input type="hidden" name="draftId" value={draft.id} />
         <input type="hidden" name="number" value={number} />
         <input type="hidden" name="hash" value={p.hash} />
-        <SubmitButton disabled={p.changes.length === 0}>
+        <SubmitButton disabled={p.changes.length === 0 || p.changes.length > MAX_CHANGES_PER_CALL}>
           Add {p.changes.length} change{p.changes.length === 1 ? "" : "s"} to the draft
         </SubmitButton>
       </form>

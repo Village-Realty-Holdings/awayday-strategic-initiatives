@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { charterExport } from "./charter-import-fixtures";
 import { incomingSiFields, incomingTables, planCharterImport, snapshotFromExport, type CurrentSi, type ImportSnapshot, type PlanInput } from "./charter-import-plan";
 import { applyChange, snapshotFromRows } from "./plan-draft";
-import { classifyFlags, draftFieldsOf, draftToExport, previewHash, previewLines, publishWarnings } from "./plan-publish";
+import { classifyFlags, draftFieldsOf, draftToExport, previewHash, previewLines, publishWarnings, reconcileLive } from "./plan-publish";
 
 // Publishing a draft through the importer, without a database: the draft state
 // as an export, the importer's plan against live with the base version as
@@ -158,5 +158,85 @@ describe("preview hash", () => {
     expect(previewHash({ baseReleaseId: "r1", open: [{ id: "c1", seq: 1 }, { id: "c2", seq: 2 }], live })).not.toBe(h);
     expect(draftFieldsOf(live).sis["TEST-SI-001"].fields).not.toHaveProperty("status");
     expect(snapshotFromExport(source).version).toBe(1);
+  });
+});
+
+describe("reconcileLive: what the importer can't decide", () => {
+  const code = source.initiatives[0].code;
+  const other = source.initiatives[1].code;
+  const retire = (snap: ImportSnapshot, c: string, day: string, reason: string | null) => {
+    const next = structuredClone(snap);
+    next.sis[c] = { ...next.sis[c], retiredAt: day, retiredReason: reason };
+    return next;
+  };
+
+  it("asks about an SI retired in the base and the draft but brought back live; undecided keeps it active and left alone", () => {
+    const b = retire(base(), code, "2026-11-24", "Merged");
+    const r = reconcileLive(b, b, base(), {});
+    expect(r.drift.map((d) => [d.key, d.reason])).toEqual([[`${code}:restored-live`, "restored-live"]]);
+    expect([r.omit, r.keepUnlisted]).toEqual([[code], [code]]);
+    const taken = reconcileLive(b, b, base(), { [`${code}:restored-live`]: "take" });
+    expect([taken.omit, taken.keepUnlisted]).toEqual([[], []]);
+  });
+
+  it("doesn't ask when the draft itself retires an SI", () => {
+    const d = retire(base(), code, "2026-11-24", "Merged");
+    expect(reconcileLive(d, base(), base(), {})).toMatchObject({ drift: [], omit: [], errors: [] });
+  });
+
+  it("asks about an SI deleted live (keep deleted, or recreate), and leaves out retired ones that aren't live", () => {
+    const live = structuredClone(base());
+    delete live.sis[code];
+    const r = reconcileLive(base(), base(), live, {});
+    expect(r.drift.map((d) => d.key)).toEqual([`${code}:deleted`]);
+    expect(r.omit).toEqual([code]);
+    expect(reconcileLive(base(), base(), live, { [`${code}:deleted`]: "take" }).omit).toEqual([]);
+    // Retired and deleted live, or added in the draft and retired before it was ever published.
+    const d = retire(base(), code, "2026-11-24", "Merged");
+    d.sis["NEW-9"] = { ...structuredClone(d.sis[other]), sourceKey: "new:9", retiredAt: "2026-11-24", retiredReason: "Restored to version 1." };
+    const q = reconcileLive(d, base(), live, {});
+    expect(q.drift).toEqual([]);
+    expect(q.omit.sort()).toEqual([code, "NEW-9"].sort());
+    expect(q.warnings).toHaveLength(2);
+  });
+
+  it("leaves an unchanged retirement out of the export, so a live one with no reason doesn't block a publish", () => {
+    const live = retire(base(), code, "2026-11-24", null);
+    const r = reconcileLive(live, live, live, {});
+    expect(r).toMatchObject({ drift: [], omit: [code], reasons: [], errors: [] });
+    expect(draftToExport(live, { code: "TEST", title: "Synthetic plan" }, 2, { omit: r.omit }).ok).toBe(true);
+    expect(draftToExport(live, { code: "TEST", title: "Synthetic plan" }, 2).ok).toBe(false);
+  });
+
+  it("writes a reason the draft changed; asks about one changed live", () => {
+    const b = retire(base(), code, "2026-11-24", "Merged");
+    const d = retire(base(), code, "2026-11-24", "Corrected reason");
+    expect(reconcileLive(d, b, b, {}).reasons).toEqual([{ code, from: "Merged", to: "Corrected reason" }]);
+    const live = retire(base(), code, "2026-11-24", "Changed live");
+    const r = reconcileLive(b, b, live, {});
+    expect(r.drift.map((x) => x.key)).toEqual([`${code}:retiredReason`]);
+    expect(r.reasons).toEqual([]);
+    expect(reconcileLive(b, b, live, { [`${code}:retiredReason`]: "take" }).reasons).toEqual([{ code, from: "Changed live", to: "Merged" }]);
+  });
+
+  it("refuses edits the draft made to an SI it holds retired, naming the SI and the fields", () => {
+    const d = retire(edit(base(), { entity: "INITIATIVE", key: code, field: "name", before: base().sis[code].fields.name, after: "Renamed" }), code, "2026-11-24", "Merged");
+    const r = reconcileLive(d, base(), base(), {});
+    expect(r.errors).toEqual([expect.stringContaining(`${code} is retired in the draft, so its name change can't go live`)]);
+    // A value changed live on a retired SI, with the draft unchanged from the base, is not the draft's edit.
+    const b = retire(base(), code, "2026-11-24", "Merged");
+    const live = structuredClone(b);
+    live.sis[code].fields.baseline = "Live edit";
+    expect(reconcileLive(b, b, live, {}).errors).toEqual([]);
+  });
+
+  it("asks about a measure deleted live; kept deleted, the export doesn't recreate it", () => {
+    const live = structuredClone(base());
+    delete live.kpis["TEST:ALPHA"];
+    const r = reconcileLive(base(), base(), live, {});
+    expect(r.drift.map((d) => d.key)).toEqual(["TEST:ALPHA:deleted"]);
+    expect(r.kpiNone).toEqual(["TEST:ALPHA"]);
+    const exp = draftToExport(base(), { code: "TEST", title: "Synthetic plan" }, 2, { kpiNone: r.kpiNone });
+    expect(exp.ok && exp.kpiOverride["TEST:ALPHA"]).toBeNull();
   });
 });

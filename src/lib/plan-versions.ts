@@ -21,7 +21,7 @@ export type VersionRow = {
   counts: Record<string, number> | null;
 };
 
-export type HistoryRow = { id: string; sourceFileName: string; sourceRevision: string | null; createdAt: Date; createdBy: string | null; hasSnapshot: boolean };
+export type HistoryRow = { id: string; sourceFileName: string; sourceRevision: string | null; createdAt: Date; createdBy: string | null };
 
 export type PlanVersions = {
   plan: { id: string; code: string; title: string };
@@ -40,18 +40,11 @@ export function readCounts(value: unknown): Record<string, number> | null {
   return Object.keys(out).length ? out : null;
 }
 
-/** The charter imports, newest first: confirmed runs that aren't review briefs. */
-export function charterHistory(runs: readonly { id: string; sourceFileName: string; sourceRevision: string | null; createdAt: Date; createdBy: string | null; summary: unknown }[]): HistoryRow[] {
+/** The charter imports, newest first: confirmed runs that aren't review briefs (when a summary is given; the page's query leaves briefs out itself). */
+export function charterHistory(runs: readonly { id: string; sourceFileName: string; sourceRevision: string | null; createdAt: Date; createdBy: string | null; summary?: unknown }[]): HistoryRow[] {
   return runs
     .filter((r) => !isReviewBriefRun(r.summary))
-    .map((r) => ({
-      id: r.id,
-      sourceFileName: r.sourceFileName,
-      sourceRevision: r.sourceRevision,
-      createdAt: r.createdAt,
-      createdBy: r.createdBy,
-      hasSnapshot: readSnapshot((r.summary as Record<string, unknown> | null)?.snapshot) !== null,
-    }));
+    .map((r) => ({ id: r.id, sourceFileName: r.sourceFileName, sourceRevision: r.sourceRevision, createdAt: r.createdAt, createdBy: r.createdBy }));
 }
 
 /** Whether the draft's pages show: the `plan.draft` setting is "on" and there is an active plan. */
@@ -76,7 +69,7 @@ export async function loadPlanVersions(plan: { id: string; code: string; title: 
       take: 50,
       select: { id: true, sourceFileName: true, sourceRevision: true, createdAt: true, createdBy: true },
     })
-  ).map((r) => ({ ...r, summary: null }));
+  );
   return {
     plan,
     draft: draft ? { id: draft.id, baseNumber: draft.baseRelease?.number ?? null, openChanges: draft._count.changes } : null,
@@ -86,7 +79,7 @@ export async function loadPlanVersions(plan: { id: string; code: string; title: 
 }
 
 export async function loadPlanVersion(planId: string, number: number): Promise<{ version: VersionRow; snapshot: ImportSnapshot | null } | null> {
-  if (!Number.isInteger(number) || number < 1) return null;
+  if (!Number.isInteger(number) || number < 1 || number > 1_000_000) return null;
   const row = await prisma.planRelease.findUnique({ where: { planVersionId_number: { planVersionId: planId, number } }, select: { ...VERSION_SELECT, snapshot: true } });
   if (!row) return null;
   const { snapshot, ...version } = row;

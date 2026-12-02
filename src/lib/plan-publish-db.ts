@@ -3,8 +3,8 @@ import { applyCharterPlan, loadCharterState } from "@/lib/charter-import-db";
 import { planCharterImport, readyToApply, readSnapshot, type Flag, type ImportPlan, type ImportSnapshot } from "@/lib/charter-import-plan";
 import { baselineCounts, loadPlanRows } from "@/lib/plan-baseline";
 import { openChanges, restoreChanges, snapshotFromRows, snapshotHash, stableJson, type ChangeInput } from "@/lib/plan-draft";
-import { addChangesIn, DraftRefused, loadDraft, lock, planDraftEnabled, run, type LoadedDraft, type Tx } from "@/lib/plan-draft-db";
-import { classifyFlags, draftToExport, exportHash, PUBLISH_SOURCE, previewHash, previewLines, publishWarnings, type PreviewLine } from "@/lib/plan-publish";
+import { addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, planDraftEnabled, run, type LoadedDraft, type Tx } from "@/lib/plan-draft-db";
+import { classifyFlags, draftToExport, exportHash, PUBLISH_SOURCE, previewHash, previewLines, publishWarnings, reconcileLive, type LiveDrift, type PreviewLine, type Reconciled } from "@/lib/plan-publish";
 import { prisma } from "@/lib/prisma";
 import type { Actor } from "@/lib/review-edits";
 import { createHash } from "node:crypto";
@@ -13,19 +13,20 @@ import { createHash } from "node:crypto";
 // Publish and restore (design §7; PR P4). Admins only, with the `plan.draft`
 // setting on.
 //
-// Publish: the draft becomes the next published version. In one read
-// committed transaction that takes the draft's lock first (a writer that
-// waited is never failed): recheck the preview, write live through the
-// charter importer with the base version as its prior (so a live edit made
-// outside the draft is a drift flag the admin decided), snapshot live as
-// version n+1, mark the included changes published, and move the draft onto
-// it. Any failure rolls everything back.
+// Publish: the draft becomes the next published version. In one serializable
+// transaction (the importer's rule: a live edit committed while it runs fails
+// it, and the retry sees the edit, so the preview is stale and nothing is
+// overwritten) that takes the draft's lock first: recheck the preview, write
+// live through the charter importer with the base version as its prior (so a
+// live edit made outside the draft is a drift flag the admin decided),
+// snapshot live as version n+1, mark the included changes published, and move
+// the draft onto it. Any failure rolls everything back.
 //
 // Restore: version k's values come back into the draft as one RESTORE batch;
 // the next publish makes them live. Nothing is deleted.
 // ---------------------------------------------------------------------------
 
-export type DriftItem = { key: string; subject: string; field: string; reason: Flag["reason"]; live: unknown; draft: unknown; base: unknown };
+export type DriftItem = { key: string; subject: string; field: string; reason: Flag["reason"] | LiveDrift["reason"]; live: unknown; draft: unknown; base: unknown };
 export type DriftChoice = "keep" | "take";
 
 export type PublishPreview = {
@@ -58,6 +59,7 @@ type Prepared = {
   errors: string[];
   warnings: string[];
   drift: Flag[];
+  live: Reconciled | null;
   importPlan: ImportPlan | null;
   state: Awaited<ReturnType<typeof loadCharterState>> | null;
   data: Extract<ReturnType<typeof draftToExport>, { ok: true }>["data"] | null;
@@ -67,7 +69,7 @@ type Prepared = {
 async function prepare(tx: Tx, draftId: string, choices: Readonly<Record<string, DriftChoice>>): Promise<Prepared> {
   const loaded = await loadDraft(tx, draftId);
   if (!loaded) throw new DraftRefused("Not found.", 404);
-  const plan = await tx.planVersion.findUniqueOrThrow({ where: { id: loaded.draft.planVersionId }, select: { id: true, code: true, title: true } });
+  const { active, ...plan } = await tx.planVersion.findUniqueOrThrow({ where: { id: loaded.draft.planVersionId }, select: { id: true, code: true, title: true, active: true } });
   const base = await tx.planRelease.findUniqueOrThrow({ where: { id: loaded.draft.baseReleaseId }, select: { number: true } });
   const last = await tx.planRelease.findFirst({ where: { planVersionId: plan.id }, orderBy: { number: "desc" }, select: { number: true } });
   const nextNumber = (last?.number ?? 0) + 1;
@@ -75,17 +77,24 @@ async function prepare(tx: Tx, draftId: string, choices: Readonly<Record<string,
   const liveRows = await loadPlanRows(tx, plan);
   const live = snapshotFromRows(liveRows);
   const hash = previewHash({ baseReleaseId: loaded.draft.baseReleaseId, open, live });
-  const out: Prepared = { loaded, plan, baseNumber: base.number, nextNumber, hash, errors: [], warnings: [], drift: [], importPlan: null, state: null, data: null };
+  const out: Prepared = { loaded, plan, baseNumber: base.number, nextNumber, hash, errors: [], warnings: [], drift: [], live: null, importPlan: null, state: null, data: null };
+  // A publish makes its plan the active one, as every import does: refuse rather than switch back a plan an admin moved away from.
+  if (!active) out.errors.push(`${plan.code} is no longer the active plan; publishing would make it active again.`);
   if (open.length === 0) out.errors.push("The draft has no unpublished changes.");
   for (const p of loaded.problems) out.errors.push(`A draft change no longer applies (${p.message}); undo it first.`);
-  const exp = draftToExport(loaded.state, plan, nextNumber);
+  const rec = reconcileLive(loaded.state, loaded.base, live, choices);
+  out.live = rec;
+  out.errors.push(...rec.errors);
+  out.warnings.push(...rec.warnings);
+  const exp = draftToExport(loaded.state, plan, nextNumber, { omit: rec.omit, kpiNone: rec.kpiNone });
   if (!exp.ok) {
     out.errors.push(...exp.errors);
     return out;
   }
   // An SI made live outside the draft since its base: kept as live, not retired by the publish.
-  const keepUnlisted = liveRows.sis.filter((s) => !s.retiredAt && !Object.hasOwn(loaded.state.sis, s.code)).map((s) => s.code);
-  for (const code of keepUnlisted) out.warnings.push(`${code} was added live outside the draft; it stays as it is.`);
+  const added = liveRows.sis.filter((s) => !s.retiredAt && !Object.hasOwn(loaded.state.sis, s.code)).map((s) => s.code);
+  for (const code of added) out.warnings.push(`${code} was added live outside the draft; it stays as it is.`);
+  const keepUnlisted = [...added, ...rec.keepUnlisted];
   const prior = { snapshot: loaded.base, label: `version ${base.number}` };
   const first = await loadCharterState(tx, exp.data, { decisions: { accept: [], keep: [] }, prior, keepUnlisted, kpiOverride: exp.kpiOverride });
   const { auto, drift } = classifyFlags(planCharterImport(first.input), loaded.base);
@@ -98,7 +107,8 @@ async function prepare(tx: Tx, draftId: string, choices: Readonly<Record<string,
   return { ...out, drift, importPlan, state, data: exp.data };
 }
 
-const driftItems = (drift: readonly Flag[]): DriftItem[] => drift.map((f) => ({ key: f.key, subject: f.subject, field: f.field, reason: f.reason, live: f.current, draft: f.incoming, base: f.prior ?? null }));
+const driftItems = (p: Prepared): DriftItem[] => [...(p.live?.drift ?? []), ...p.drift.map((f) => ({ key: f.key, subject: f.subject, field: f.field, reason: f.reason, live: f.current, draft: f.incoming, base: f.prior ?? null }))];
+const driftKeys = (p: Prepared) => driftItems(p).map((d) => d.key);
 
 function toPreview(p: Prepared): PublishPreview {
   return {
@@ -107,8 +117,8 @@ function toPreview(p: Prepared): PublishPreview {
     nextNumber: p.nextNumber,
     openChanges: openChanges(p.loaded.changes).length,
     hash: p.hash,
-    lines: p.importPlan ? previewLines(p.importPlan) : [],
-    drift: driftItems(p.drift),
+    lines: p.importPlan ? [...previewLines(p.importPlan), ...(p.live?.reasons ?? []).map((r) => ({ subject: r.code, field: "retiredReason", from: r.from, to: r.to }))] : [],
+    drift: driftItems(p),
     errors: p.errors,
     warnings: p.warnings,
   };
@@ -142,7 +152,7 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
     const p = await prepare(tx, draftId, input.choices);
     if (p.hash !== input.hash) throw new DraftRefused("The draft or the live plan changed since the preview; review it again.", 409);
     if (p.errors.length) throw new DraftRefused(`Can't publish: ${p.errors.slice(0, 5).join(" ")}`, 409);
-    const undecided = p.drift.filter((f) => !input.choices[f.key]);
+    const undecided = driftKeys(p).filter((key) => !input.choices[key]);
     if (undecided.length) throw new DraftRefused(`Choose keep live or take draft for ${undecided.length} changed value${undecided.length === 1 ? "" : "s"}.`, 400);
     if (!p.importPlan || !p.state || !p.data || !readyToApply(p.importPlan)) throw new DraftRefused("The publish isn't ready; review it again.", 409);
 
@@ -153,10 +163,17 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
       createdBy: actor.name,
       userId: actor.id,
       extra: { kind: "draft-publish", release: p.nextNumber, draftId },
+      // Every row's audit names the version it went live in; the PlanRelease audit row lists the draft changes.
+      auditExtra: { release: p.nextNumber, draftId },
     });
+    // Retirement reasons the importer doesn't compare: written here, audited the same way.
+    for (const r of p.live?.reasons ?? []) {
+      const row = await tx.initiative.update({ where: { code: r.code }, data: { retiredReason: r.to }, select: { id: true } });
+      await tx.auditLog.create({ data: { userId: actor.id, action: "UPDATE", entity: "Initiative", entityId: row.id, before: { retiredReason: r.from }, after: { retiredReason: r.to, importRun: written.run, source: PUBLISH_SOURCE, revision: `v${p.nextNumber}`, release: p.nextNumber, draftId } } });
+    }
     const live = snapshotFromRows(await loadPlanRows(tx, p.plan));
     const restored = await tx.planChange.findFirst({ where: { id: { in: open.map((c) => c.id) }, source: "RESTORE", restoredFromReleaseId: { not: null } }, orderBy: { seq: "desc" }, select: { restoredFromReleaseId: true } });
-    const kept = p.drift.filter((f) => input.choices[f.key] === "keep").map((f) => f.key);
+    const kept = driftKeys(p).filter((key) => input.choices[key] === "keep");
     const counts = { ...baselineCounts(live), changes: open.length, created: written.created, updated: written.updated, retired: written.retired, keptLive: kept.length };
     const release = await tx.planRelease.create({
       data: {
@@ -182,23 +199,26 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
       data: { userId: actor.id, action: "CREATE", entity: "PlanRelease", entityId: release.id, after: { plan: p.plan.code, release: p.nextNumber, importRun: written.run, changes: open.map((c) => c.id), keptLive: kept, source: PUBLISH_SOURCE } },
     });
     return { number: p.nextNumber, releaseId: release.id, importRun: written.run, changes: open.length };
-  }, PUBLISH_TIMEOUT);
+  }, PUBLISH_TIMEOUT, "Serializable");
 }
 
 // --- Restore -------------------------------------------------------------------------
 
 export type RestorePreview = { number: number; changes: ChangeInput[]; problems: string[]; hash: string };
 
+/** Version numbers past this are not looked up (the column is a 32-bit int). */
+export const MAX_VERSION = 1_000_000;
 const today = () => new Date().toISOString().slice(0, 10);
 const restoreHash = (changes: readonly ChangeInput[]) => createHash("sha256").update(stableJson(changes)).digest("hex");
 
 async function restorePlan(tx: Tx, draftId: string, number: number): Promise<{ release: { id: string }; loaded: LoadedDraft; preview: RestorePreview }> {
   const loaded = await loadDraft(tx, draftId);
   if (!loaded) throw new DraftRefused("Not found.", 404);
-  const release = Number.isInteger(number) && number > 0 ? await tx.planRelease.findUnique({ where: { planVersionId_number: { planVersionId: loaded.draft.planVersionId, number } }, select: { id: true, snapshot: true } }) : null;
+  const release = Number.isInteger(number) && number > 0 && number <= MAX_VERSION ? await tx.planRelease.findUnique({ where: { planVersionId_number: { planVersionId: loaded.draft.planVersionId, number } }, select: { id: true, snapshot: true } }) : null;
   const snapshot: ImportSnapshot | null = release ? readSnapshot(release.snapshot) : null;
   if (!release || !snapshot) throw new DraftRefused("There is no such version.", 404);
   const { changes, problems } = restoreChanges(loaded.state, snapshot, { number, effectiveDate: today() });
+  if (changes.length > MAX_CHANGES_PER_CALL) problems.push(`Restoring version ${number} takes ${changes.length} changes, more than the ${MAX_CHANGES_PER_CALL} one restore can add; publish or undo part of the draft first.`);
   return { release, loaded, preview: { number, changes, problems, hash: restoreHash(changes) } };
 }
 
@@ -227,6 +247,7 @@ export async function restoreVersion(actor: Actor, draftId: string, number: numb
     const { release, preview } = await restorePlan(tx, draftId, number);
     if (preview.hash !== hash) throw new DraftRefused("The draft changed since the preview; review the restore again.", 409);
     if (preview.changes.length === 0) throw new DraftRefused(`The draft already matches version ${number}; nothing to restore.`, 400);
+    if (preview.changes.length > MAX_CHANGES_PER_CALL) throw new DraftRefused(preview.problems.at(-1)!, 400);
     const added = await addChangesIn(
       tx,
       actor,

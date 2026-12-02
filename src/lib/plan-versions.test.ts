@@ -7,17 +7,14 @@ import { charterHistory, readCounts, snapshotView } from "./plan-versions";
 
 // Test fixtures only: neutral codes, not business data.
 describe("plan versions", () => {
-  it("lists charter imports only, marking the ones that kept a snapshot", () => {
+  it("lists charter imports only", () => {
     const at = new Date("2026-10-27T00:00:00Z");
     const runs = [
       { id: "a", sourceFileName: "brief.md", sourceRevision: null, createdAt: at, createdBy: null, summary: { kind: "review-brief" } },
       { id: "b", sourceFileName: "refresh.pdf", sourceRevision: "v1", createdAt: at, createdBy: "cli", summary: { counts: {} } },
       { id: "c", sourceFileName: "export.json", sourceRevision: "r2", createdAt: at, createdBy: null, summary: { snapshot: { version: 1, sis: {}, areas: {}, kpis: {} } } },
     ];
-    expect(charterHistory(runs).map((r) => [r.id, r.hasSnapshot])).toEqual([
-      ["b", false],
-      ["c", true],
-    ]);
+    expect(charterHistory(runs).map((r) => r.id)).toEqual(["b", "c"]);
   });
 
   it("reads numeric counts only", () => {

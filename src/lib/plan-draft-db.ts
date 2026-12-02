@@ -351,10 +351,10 @@ const ATTEMPTS = 3;
 const BUSY = "The draft is busy; try again.";
 
 /** Runs one draft write: read committed after the lock, retried on a deadlock, refusals as results. A publish passes a longer timeout. */
-export async function run<T extends object>(work: (tx: Tx) => Promise<T>, timeout = 30_000): Promise<DraftResult<T>> {
+export async function run<T extends object>(work: (tx: Tx) => Promise<T>, timeout = 30_000, isolationLevel: "ReadCommitted" | "Serializable" = "ReadCommitted"): Promise<DraftResult<T>> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const value = await prisma.$transaction(work, { isolationLevel: "ReadCommitted", timeout });
+      const value = await prisma.$transaction(work, { isolationLevel, timeout });
       return { ok: true, ...value };
     } catch (e) {
       if (e instanceof NothingToDo) return { ok: true, ...(e.value as T) };

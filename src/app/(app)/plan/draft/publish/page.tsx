@@ -20,6 +20,9 @@ const REASON: Record<string, string> = {
   "lead-conflict": "a lead changed live outside the draft",
   "restores-retired": "retired or brought back live outside the draft",
   "retirement-changed": "retirement changed live outside the draft",
+  "restored-live": "brought back live outside the draft; the draft still has it retired",
+  "deleted-live": "deleted live outside the draft; keep it deleted, or recreate it",
+  "reason-changed-live": "retirement reason changed live outside the draft",
 };
 
 /** The Publish dialog (design §7, §11): what goes live, the drift to decide, a note, confirm. Admins only. */
@@ -32,7 +35,15 @@ export default async function PublishPage({ searchParams }: { searchParams: Prom
   const { error } = await searchParams;
   const actor = { id: session.user.id, name: session.user.name ?? session.user.email ?? "Admin", role: session.user.role };
   const result = await previewPublish(actor, draft.id);
-  if (!result.ok) notFound();
+  if (!result.ok) {
+    if (result.status === 404) notFound();
+    return (
+      <div className={`${PAGE_FRAME} flex max-w-4xl flex-col gap-6`}>
+        <PageHeader back={{ href: "/plan/draft/versions", label: "versions" }} eyebrow={`${plan.code} draft`} title="Can't publish" />
+        <p className="rounded-lg border border-risk/40 bg-risk-soft px-3.5 py-2.5 text-sm text-ink">{result.error}</p>
+      </div>
+    );
+  }
   const p = result.preview;
   const blocked = p.errors.length > 0;
 

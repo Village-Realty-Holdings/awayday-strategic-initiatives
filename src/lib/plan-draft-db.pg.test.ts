@@ -20,7 +20,6 @@ describe.skipIf(!url)("plan draft writers on real Postgres", () => {
   const code = `TEST-PG-${Date.now()}`;
   const admin = { id: "u-admin", name: "Ada Admin", role: "admin" };
   let draftId = "";
-  let priorSetting: string | null = null;
 
   beforeAll(async () => {
     mod = await import("./plan-draft-db");
@@ -31,7 +30,6 @@ describe.skipIf(!url)("plan draft writers on real Postgres", () => {
     const plan = await db.planVersion.create({ data: { code, title: "Test plan" } });
     const release = await db.planRelease.create({ data: { planVersionId: plan.id, number: 1, kind: "BASELINE", snapshot: snapshot as object, snapshotHash: "test" } });
     draftId = (await db.planDraft.create({ data: { planVersionId: plan.id, baseReleaseId: release.id } })).id;
-    priorSetting = (await db.setting.findUnique({ where: { key: mod.PLAN_DRAFT_SETTING_KEY } }))?.value ?? null;
     await db.setting.upsert({ where: { key: mod.PLAN_DRAFT_SETTING_KEY }, create: { key: mod.PLAN_DRAFT_SETTING_KEY, value: "on" }, update: { value: "on" } });
   });
 
@@ -44,8 +42,7 @@ describe.skipIf(!url)("plan draft writers on real Postgres", () => {
       await db.planRelease.deleteMany({ where: { planVersionId: plan.id } });
       await db.planVersion.delete({ where: { id: plan.id } });
     }
-    if (priorSetting === null) await db.setting.deleteMany({ where: { key: mod.PLAN_DRAFT_SETTING_KEY } });
-    else await db.setting.update({ where: { key: mod.PLAN_DRAFT_SETTING_KEY }, data: { value: priorSetting } });
+    // The `plan.draft` setting stays "on": the real-Postgres files run in parallel on the same disposable database, and switching it back under another file fails that file's writes.
     await db.$disconnect();
   });
 

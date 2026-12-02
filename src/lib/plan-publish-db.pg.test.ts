@@ -24,7 +24,6 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
   let draftId = "";
   let v1 = "";
   let activeBefore: string[] = [];
-  let priorSetting: string | null = null;
   const si1 = `${code}-SI-1`;
 
   beforeAll(async () => {
@@ -33,9 +32,9 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     const baseline = await import("./plan-baseline");
     db = (await import("@/lib/prisma")).prisma as unknown as typeof db;
     activeBefore = (await db.planVersion.findMany({ where: { active: true }, select: { id: true } })).map((p) => p.id);
-    priorSetting = (await db.setting.findUnique({ where: { key: drafts.PLAN_DRAFT_SETTING_KEY } }))?.value ?? null;
     await db.setting.upsert({ where: { key: drafts.PLAN_DRAFT_SETTING_KEY }, create: { key: drafts.PLAN_DRAFT_SETTING_KEY, value: "on" }, update: { value: "on" } });
-    const plan = await db.planVersion.create({ data: { code, title: "Test plan" } });
+    // The active plan, as a draft's is (a publish refuses for a plan that isn't); afterAll puts the active flags back.
+    const plan = await db.planVersion.create({ data: { code, title: "Test plan", active: true } });
     planId = plan.id;
     const area = await db.strategicArea.create({ data: { planVersionId: plan.id, kind: "VALUE_DRIVER", code: "ALPHA", name: "Alpha", goal: "Alpha goal", owner: "Owen Owner", order: 1, kpiName: "Alpha measure", kpiTarget: "10" } });
     await db.kpiDefinition.create({ data: { metricKey: `${code}:ALPHA`, name: "Alpha measure", target: "Reviewed 12", sourceType: "MANUAL", strategicAreaId: area.id } });
@@ -68,8 +67,7 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     await db.strategicArea.deleteMany({ where: { planVersionId: planId } });
     await db.planVersion.deleteMany({ where: { id: planId } });
     await db.planVersion.updateMany({ where: { id: { in: activeBefore } }, data: { active: true } });
-    if (priorSetting === null) await db.setting.deleteMany({ where: { key: drafts.PLAN_DRAFT_SETTING_KEY } });
-    else await db.setting.update({ where: { key: drafts.PLAN_DRAFT_SETTING_KEY }, data: { value: priorSetting } });
+    // The `plan.draft` setting stays "on": the real-Postgres files run in parallel on the same disposable database, and switching it back under another file fails that file's writes.
     await db.$disconnect();
   });
 
@@ -156,5 +154,118 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     const si = await db.initiative.findUniqueOrThrow({ where: { code: si1 } });
     expect([si.name, si.quantTarget, si.baseline]).toEqual(["Si 1", "20", "10"]);
     expect((await db.kpiDefinition.findUniqueOrThrow({ where: { metricKey: `${code}:ALPHA` } })).target).toBe("Reviewed 12");
+  });
+
+  const si2 = `${code}-SI-2`;
+  const live = (c: string) => db.initiative.findUniqueOrThrow({ where: { code: c } });
+  const publishNow = async (choices: Record<string, "keep" | "take"> = {}) => {
+    const p = await preview();
+    expect(p.errors).toEqual([]);
+    expect(await pub.publishDraft(admin, draftId, { hash: p.hash, choices })).toMatchObject({ ok: true });
+    return p;
+  };
+  const newSi = (n: number) => ({ fields: { name: `Si ${n}`, strategicArea: "ALPHA", teamLead: "Lee Lead", secondaryLead: "Sam Sponsor" }, tables: { risks: [], dependencies: [], milestones: [] }, sourceKey: `alpha:si-${n}` });
+
+  it("refuses, overwriting nothing, when a live edit commits while the publish runs", async () => {
+    expect((await add("quantTarget", "20", "25")).ok).toBe(true);
+    const p = await preview();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let edited!: () => void;
+    const editing = new Promise<void>((r) => (edited = r));
+    const editor = db.$transaction(
+      async (tx) => {
+        await tx.initiative.update({ where: { code: si1 }, data: { quantTarget: "99" } });
+        edited();
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    await editing;
+    const publishing = pub.publishDraft(admin, draftId, { hash: p.hash, choices: {} });
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await editor;
+    expect(await publishing).toMatchObject({ ok: false, status: 409 });
+    expect((await live(si1)).quantTarget).toBe("99");
+    // Live back as it was and the change undone, for the next tests.
+    await db.initiative.update({ where: { code: si1 }, data: { quantTarget: "20" } });
+    const open = await db.planChange.findMany({ where: { draftId, releaseId: null, undoneAt: null }, select: { id: true } });
+    expect((await drafts.undoDraftChanges(admin, draftId, open.map((c) => c.id))).ok).toBe(true);
+  });
+
+  it("doesn't let a publish stand in for the last file import", async () => {
+    const { loadCharterState } = await import("./charter-import-db");
+    expect(await db.importRun.count({ where: { planVersionId: planId } })).toBeGreaterThan(0);
+    const state = await loadCharterState(db as never, { plan: { code, title: "Test plan" }, areas: [], initiatives: [], retired: [] } as never, { decisions: { accept: [], keep: [] } });
+    expect(state.priorRun).toBeNull();
+  });
+
+  it("asks before retiring again an SI brought back live, and leaves it active when told to keep live", async () => {
+    expect((await add("retire", { retiredAt: null, retiredReason: null }, { retiredAt: "2026-11-24", retiredReason: "Merged" }, si2)).ok).toBe(true);
+    await publishNow();
+    expect((await live(si2)).retiredAt).not.toBeNull();
+    await db.initiative.update({ where: { code: si2 }, data: { retiredAt: null, retiredReason: null } });
+    expect((await add("baseline", "10", "13")).ok).toBe(true);
+    const p = await preview();
+    expect(p.drift.map((d) => [d.key, d.reason])).toEqual([[`${si2}:restored-live`, "restored-live"]]);
+    expect(await pub.publishDraft(admin, draftId, { hash: p.hash, choices: {} })).toMatchObject({ ok: false, status: 400 });
+    expect(await pub.publishDraft(admin, draftId, { hash: p.hash, choices: { [`${si2}:restored-live`]: "keep" } })).toMatchObject({ ok: true });
+    expect((await live(si2)).retiredAt).toBeNull();
+    expect((await live(si1)).baseline).toBe("13");
+  });
+
+  it("publishes past a live retirement with no reason, and writes a reason the draft corrects", async () => {
+    await db.initiative.update({ where: { code: si2 }, data: { retiredAt: new Date("2026-11-30T00:00:00Z"), retiredReason: null } });
+    expect((await add("baseline", "13", "14")).ok).toBe(true);
+    const p = await preview();
+    expect(p.drift.map((d) => d.key)).toEqual([`${si2}:retiredAt`]);
+    expect(await pub.publishDraft(admin, draftId, { hash: p.hash, choices: { [`${si2}:retiredAt`]: "keep" } })).toMatchObject({ ok: true });
+    expect((await add("baseline", "14", "15")).ok).toBe(true);
+    await publishNow();
+    expect((await add("retire", { retiredAt: "2026-11-30", retiredReason: null }, { retiredAt: "2026-11-30", retiredReason: "Corrected reason" }, si2)).ok).toBe(true);
+    const q = await publishNow();
+    expect(q.lines).toEqual([{ subject: si2, field: "retiredReason", from: null, to: "Corrected reason" }]);
+    const row = await live(si2);
+    expect(row.retiredReason).toBe("Corrected reason");
+    expect(await db.auditLog.count({ where: { entity: "Initiative", entityId: row.id, after: { path: ["retiredReason"], equals: "Corrected reason" } } })).toBe(1);
+  });
+
+  it("refuses the draft's edits to an SI it holds retired, naming it", async () => {
+    expect((await add("name", "Si 2", "Renamed 2", si2)).ok).toBe(true);
+    const p = await preview();
+    expect(p.errors).toEqual([expect.stringContaining(`${si2} is retired in the draft, so its name change can't go live`)]);
+    const open = await db.planChange.findMany({ where: { draftId, releaseId: null, undoneAt: null }, select: { id: true } });
+    expect((await drafts.undoDraftChanges(admin, draftId, open.map((c) => c.id))).ok).toBe(true);
+  });
+
+  it("leaves out a retired SI deleted live, and asks before recreating an active one", async () => {
+    await db.initiativeMilestone.deleteMany({ where: { initiative: { code: si2 } } });
+    await db.initiative.delete({ where: { code: si2 } });
+    expect((await add("create", null, newSi(3), `${code}-SI-3`)).ok).toBe(true);
+    const p = await publishNow();
+    expect(p.warnings).toContain(`${si2} was deleted live; it stays deleted.`);
+    const si3 = `${code}-SI-3`;
+    expect((await live(si3)).name).toBe("Si 3");
+    await db.initiative.delete({ where: { code: si3 } });
+    expect((await add("baseline", "15", "16")).ok).toBe(true);
+    const q = await preview();
+    expect(q.drift.map((d) => d.key)).toEqual([`${si3}:deleted`]);
+    expect(await pub.publishDraft(admin, draftId, { hash: q.hash, choices: { [`${si3}:deleted`]: "keep" } })).toMatchObject({ ok: true });
+    expect(await db.initiative.findUnique({ where: { code: si3 } })).toBeNull();
+  });
+
+  it("leaves out an SI the draft added and a restore retired before it was ever published", async () => {
+    expect(await pub.previewRestore(admin, draftId, 99_999_999_999)).toMatchObject({ ok: false, status: 404 });
+    const si4 = `${code}-SI-4`;
+    expect((await add("create", null, newSi(4), si4)).ok).toBe(true);
+    const latest = (await db.planRelease.findFirstOrThrow({ where: { planVersionId: planId }, orderBy: { number: "desc" } })).number;
+    const r = await pub.previewRestore(admin, draftId, latest);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.preview.changes.map((c) => `${c.key}:${c.field}`)).toEqual([`${si4}:retire`]);
+    expect(await pub.restoreVersion(admin, draftId, latest, r.preview.hash)).toMatchObject({ ok: true });
+    const p = await publishNow();
+    expect(p.warnings).toContain(`${si4} was added in the draft and retired before it was published; it is left out.`);
+    expect(await db.initiative.findUnique({ where: { code: si4 } })).toBeNull();
   });
 });

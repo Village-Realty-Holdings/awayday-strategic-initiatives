@@ -10,20 +10,30 @@
   through the charter importer with the base version as its prior. A live
   value changed outside the draft since then is a **drift** flag the admin
   decides (keep live / take draft); the draft's own lead changes,
-  retirements and bring-backs are accepted, as permission-checked. One read
-  committed transaction that takes the draft lock first: recheck the
-  preview hash (open changes + live's draft fields, not SI status), apply,
+  retirements and bring-backs are accepted, as permission-checked. Also
+  decided by the admin, never automatically: an SI retired in the draft but
+  brought back live, an SI or measure deleted live, a retirement reason
+  changed live. Edits the draft made to an SI it holds retired are refused
+  (the importer writes a retired SI's retirement only); a same-day reason
+  the draft corrects is written and audited. One serializable transaction
+  (the importer's rule: a live edit committed meanwhile fails it, and the
+  retry finds the preview stale) that takes the draft lock first: recheck
+  the preview hash (open changes + live's draft fields, not SI status),
+  refuse if the plan is no longer active, apply,
   snapshot live as version n+1 (kind PUBLISH, or RESTORE after a restore),
   mark the changes published, move the draft on. Audited per write and per
-  version. Real-Postgres tests: end to end, drift, stale preview, a publish
-  racing a writer, restore.
+  version (each row's audit names the version). Real-Postgres tests: end
+  to end, drift, stale preview, a publish racing a draft writer and a live
+  editor, restore, SIs brought back or deleted live, retirement reasons.
 - **Restore:** version k's values come back into the draft as one RESTORE
   batch (SIs added since are retired, never deleted); the next publish
   makes them live.
-- **Importer, two narrow additions:** a per-area measure override so a
+- **Importer, three narrow additions:** a publish's own ImportRun is never
+  taken as "what the file last said" (a later CLI or deck import still
+  compares against the last file import); a per-area measure override so a
   measure's own name and target win over the area's (design §10, decided
   2026-12-02; the CLI and deck paths pass none and keep today's
-  derivation), and row comparison that ignores key order (stored JSON
+  derivation); row comparison that ignores key order (stored JSON
   reorders keys, which flagged unchanged tables as edited).
 - **UI:** `/plan/draft/publish` (what goes live, drift choices, note,
   confirm) and `/plan/draft/versions/<n>/restore`; Publish and Restore

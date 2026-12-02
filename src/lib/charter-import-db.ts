@@ -23,6 +23,11 @@ export function isReviewBriefRun(summary: unknown): boolean {
   return !!summary && typeof summary === "object" && (summary as Record<string, unknown>).kind === "review-brief";
 }
 
+/** True for the ImportRun a plan-draft publish writes (summary.kind "draft-publish"): the draft's values, not a source file's. */
+export function isDraftPublishRun(summary: unknown): boolean {
+  return !!summary && typeof summary === "object" && (summary as Record<string, unknown>).kind === "draft-publish";
+}
+
 /** A refusal to explain to the person importing, not a crash. */
 export class Refused extends Error {}
 
@@ -97,10 +102,15 @@ export async function loadCharterState(
   const plan = await tx.planVersion.findUnique({ where: { code: data.plan.code }, select: { id: true, active: true } });
   // The newest charter import of this plan. Review briefs also record an
   // ImportRun on the active plan; they are not charter imports, so skip them.
+  // A plan-draft publish isn't either: its snapshot is the draft's values, not
+  // what a source file last said, so a later import still compares against
+  // the last file and sees the publish's writes as edits since it.
+  // Publishes are left out in the query (their runs are the published versions'), so many of them never push the last file import out of the window.
+  const publishRuns = plan ? (await tx.planRelease.findMany({ where: { planVersionId: plan.id, importRunId: { not: null } }, take: 1000, select: { importRunId: true } })).map((r) => r.importRunId as string) : [];
   const recentRuns = plan
-    ? await tx.importRun.findMany({ where: { planVersionId: plan.id, status: "CONFIRMED" }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, sourceHash: true, summary: true, createdAt: true } })
+    ? await tx.importRun.findMany({ where: { planVersionId: plan.id, status: "CONFIRMED", ...(publishRuns.length ? { id: { notIn: publishRuns } } : {}) }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, sourceHash: true, summary: true, createdAt: true } })
     : [];
-  const priorRun = recentRuns.find((run) => !isReviewBriefRun(run.summary)) ?? null;
+  const priorRun = recentRuns.find((run) => !isReviewBriefRun(run.summary) && !isDraftPublishRun(run.summary)) ?? null;
 
   // What the prior import wrote: its own snapshot, else a baseline export that
   // is provably the input it ran on.
@@ -225,7 +235,7 @@ export async function applyCharterPlan(
   tx: Tx,
   state: CharterState,
   plan: ImportPlan,
-  opts: { data: CharterExport; sourceHash: string; createdBy: string | null; userId?: string | null; extra?: Record<string, unknown> },
+  opts: { data: CharterExport; sourceHash: string; createdBy: string | null; userId?: string | null; extra?: Record<string, unknown>; auditExtra?: Record<string, unknown> },
 ) {
   const { data } = opts;
   const source = { hash: opts.sourceHash };
@@ -277,7 +287,7 @@ export async function applyCharterPlan(
       warnings: plan.warnings,
     },
   });
-  const provenance = { importRun: run.id, source: data.source.name, revision: data.source.revision };
+  const provenance = { importRun: run.id, source: data.source.name, revision: data.source.revision, ...(opts.auditExtra ?? {}) };
   const audit = (action: string, entity: string, entityId: string, before: unknown, after: unknown) =>
     tx.auditLog.create({ data: { userId: opts.userId ?? null, action, entity, entityId, before: before as Prisma.InputJsonValue, after: { ...(after as object), ...provenance } as Prisma.InputJsonValue } });
 
