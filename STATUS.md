@@ -1,6 +1,19 @@
 # Status
 
-## Local, not pushed: review assistant and Edit Mode (2026-12-02, branch `feat/review-assistant-edit-mode`, from `fix/review-nav-and-sources` `3ad0862`)
+## Pushed to `master`: SI P3 to P7, the full review and the October edit tools (2026-12-02, no PR)
+
+- Angel asked for this push to live **without a PR**, after a backup. It overrides the PR and
+  engineering review rules in AGENTS.md for this push only; **engineering review is still owed** on
+  P6, B-2, B-3, the publish and AI paths, and the chart and table overlays.
+- No schema, migration, dependency, CI or Wrangler change. `plan.draft` stays **off** on live.
+- Backup: Neon branch `pre-si-live-2026-12-02` and a `pg_dump`, taken before the push.
+- The October 2026 review content (so-whats, data as of, meeting date, chart points, Financials
+  cells) is copied from the local review to live in a separate audited step; other months, KPI
+  rows and live's own data are untouched. October stays a draft on live.
+- Code checks before the push: typecheck, lint, build, unit and Postgres tests, OpenNext build, and
+  a smoke run of the pages on a copy of live. **Not checked in a browser; no real AI call made.**
+
+## Pushed to `master` 2026-12-02: review assistant and Edit Mode (2026-12-02, branch `feat/review-assistant-edit-mode`, from `fix/review-nav-and-sources` `3ad0862`)
 
 - **AI assistant** button (sparkles) in the review's header; it turns Edit Mode on and opens the
   assistant. Same people as before: admins, with AI features on and a key.
@@ -21,7 +34,7 @@
   assistant change (`review-chat.ts`, `assistant-reads.ts`, `review-chat-actions.ts`) and the draft
   actions' new `stay` (`plan/draft/actions.ts`). Not checked in a browser; no real AI call made.
 
-## Local, not pushed: review header and section links (2026-12-02, branch `fix/review-nav-and-sources`, from `review/si-full` `c8cded4`)
+## Pushed to `master` 2026-12-02: review header and section links (2026-12-02, branch `fix/review-nav-and-sources`, from `review/si-full` `c8cded4`)
 
 - The review's header no longer lists the finance files; they stay in **Sources** at the bottom.
 - The section links match the reviewed report: Summary, Financials, M&A, New Units, Retention,
@@ -40,11 +53,11 @@
   hides the comparisons calculated from the loaded one. Budgets and prior years are never worked
   back from a typed percentage. **For engineering review:** it changes
   what a KPI chart shows.
-- No schema or auth change; KPI values and calculations are unchanged. Not deployed.
+- No schema or auth change; KPI values and calculations are unchanged.
 
-## Local, not pushed: full review of the project, two rounds (2026-12-02, branch `review/si-full`, from `stable/si-p7` `bd79ba5`)
+## Pushed to `master` 2026-12-02: full review of the project, two rounds (2026-12-02, branch `review/si-full`, from `stable/si-p7` `bd79ba5`)
 
-- **Local only:** not pushed, not deployed, not reviewed by engineering, no data step
+- **Pushed without a PR** (see the top entry): not reviewed by engineering, no data step
   run. No schema, migration, dependency, CI or Wrangler change. `session.ts` and the
   other auth internals are untouched; access checks are **stricter** in their callers
   (below), which engineering should review with the rest of the chain.
@@ -95,9 +108,9 @@
   real-Postgres tests on a disposable database (`PLAN_DRAFT_TEST_DATABASE_URL`).
   No real AI call was made (the model is mocked in every test).
 
-## Local, not pushed: P7, the plan draft's documents and cleanup (2026-12-02, branch `feat/plan-draft-docs`)
+## Pushed to `master` 2026-12-02: P7, the plan draft's documents and cleanup (2026-12-02, branch `feat/plan-draft-docs`)
 
-- **Local only:** not pushed, not deployed, not reviewed by engineering, no data step
+- **Pushed without a PR** (see the top entry): not reviewed by engineering, no data step
   run. No schema, migration, dependency, auth, rate-limit, CI or Wrangler change. One
   permission check is stricter (below).
   Builds on B-3 (`stable/si-b3`, review round 2 approved). The model is mocked in
@@ -181,7 +194,7 @@ Design approved 2026-12-02 (ADR 0008). Entries below have each step's detail.
   form's conflict message join table cells without column names; the month thread's
   first opens at once can fail, and the month assistant has no one-turn rule.
 
-## Local, not pushed: B-3, the assistant for everyone who edits the draft (2026-12-02, branch `feat/assistant-for-everyone`)
+## Pushed to `master` 2026-12-02: B-3, the assistant for everyone who edits the draft (2026-12-02, branch `feat/assistant-for-everyone`)
 
 - **Needs engineering review under AGENTS.md §1** (who may use the assistant's
   draft tools, a new streaming route, permission checks). Built locally for Angel
@@ -256,7 +269,7 @@ Design approved 2026-12-02 (ADR 0008). Entries below have each step's detail.
   - Pre-existing, left: the month thread's first opens at once can fail the same way
     (`review-chat.ts`), and the month's assistant has no one-turn-at-a-time check.
 
-## Local, not pushed: B-2, the assistant stages draft changes (2026-12-02, branch `feat/assistant-into-draft`)
+## Pushed to `master` 2026-12-02: B-2, the assistant stages draft changes (2026-12-02, branch `feat/assistant-into-draft`)
 
 - **Needs engineering review under AGENTS.md §1** (a new write path into the
   plan draft, and its permission checks). Built locally for Angel to test first;
@@ -311,7 +324,7 @@ Design approved 2026-12-02 (ADR 0008). Entries below have each step's detail.
   form's "It is now: …" and the Changes list's one-line summary still join a
   row's cells without column names.
 
-## Local, not pushed: P6, the plan draft for everyone (2026-12-02, branch `feat/plan-draft-everyone`)
+## Pushed to `master` 2026-12-02: P6, the plan draft for everyone (2026-12-02, branch `feat/plan-draft-everyone`)
 
 - **Needs engineering review under AGENTS.md §1** (it changes MCP write
   behaviour, edit paths and the draft's permission checks). Built locally for
@@ -362,7 +375,7 @@ Design approved 2026-12-02 (ADR 0008). Entries below have each step's detail.
   (made in the app, or of another plan). The publish preview flags live
   changes to what the draft holds.
 
-## Local, not pushed: Fill gaps with AI on the deck review, A-2 (2026-12-02, branch `feat/deck-ai-draft`)
+## Pushed to `master` 2026-12-02: Fill gaps with AI on the deck review, A-2 (2026-12-02, branch `feat/deck-ai-draft`)
 
 - **Built locally for Angel to test first;** no push, PR or production step, no
   schema change, no new dependency. Builds on P5 (`stable/si-p5`) and A-1
@@ -410,7 +423,7 @@ Design approved 2026-12-02 (ADR 0008). Entries below have each step's detail.
   values until its SI is in the draft, are listed but can't be accepted. A deck
   uploaded as a SharePoint link has no file to read. Text in images isn't read.
 
-## Local, not pushed: deck review writes into the plan draft, PR P5 (2026-12-02, branch `feat/deck-proposals`)
+## Pushed to `master` 2026-12-02: deck review writes into the plan draft, PR P5 (2026-12-02, branch `feat/deck-proposals`)
 
 - **Built locally for Angel to test first;** no push, PR or production step, no
   schema change. Builds on P4 (`feat/plan-publish`).
@@ -450,7 +463,7 @@ Design approved 2026-12-02 (ADR 0008). Entries below have each step's detail.
 - **Known limit:** items approved before the draft stay approved but are not
   turned into changes; accept them by hand.
 
-## Local, not pushed: publish and restore the plan draft, PR P4 (2026-12-02, branch `feat/plan-publish`)
+## Pushed to `master` 2026-12-02: publish and restore the plan draft, PR P4 (2026-12-02, branch `feat/plan-publish`)
 
 - **Built locally for Angel to test first;** no push, PR or production step.
   Builds on `stable/si-p3`.
@@ -495,7 +508,7 @@ Design approved 2026-12-02 (ADR 0008). Entries below have each step's detail.
   no drift and nothing to write; publish, restore and publish again gave a
   RESTORE version whose snapshot hashes exactly like version 1.
 
-## Local, not pushed: plan draft version 1 and Versions tab, PR P3 (2026-12-02, branch `feat/plan-baseline`)
+## Pushed to `master` 2026-12-02: plan draft version 1 and Versions tab, PR P3 (2026-12-02, branch `feat/plan-baseline`)
 
 - **Built locally for Angel to test first;** no push, PR or production step.
 - **`src/lib/plan-baseline.ts` + `prisma/backfill-plan-draft.ts`:** the data

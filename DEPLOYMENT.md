@@ -65,7 +65,7 @@ table is in the [README](README.md#environments).
 
 ## Waiting on engineering
 
-- **The plan draft chain** is local: P3, P4, P5, A-2, P6, B-2, B-3 and P7 are not pushed.
+- **The plan draft chain** (P3, P4, P5, A-2, P6, B-2, B-3, P7) was pushed to `master` on 2026-12-02 without a PR.
   Its migration (`20261211120000_plan_draft`) is already in production (PR #43), and its
   data steps have not run there. Order and checks: RUNBOOK.
 - **`enable_request_signal`** (a Workers compatibility flag) may be needed for Stop to
