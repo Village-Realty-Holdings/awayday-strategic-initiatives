@@ -152,6 +152,12 @@ describe("addDraftChanges", () => {
     expect((await loadDraft(t, "d1"))?.state.sis["TEST-SI-001"].fields.name).toBe("A2");
   });
 
+  it("names no author when an edit is stale against an earlier edit in the same call", async () => {
+    await addDraftChanges(admin, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" });
+    const r = await addDraftChanges(admin, "d1", [name("TEST-SI-001", "A1", "A2"), name("TEST-SI-001", "A1", "A3")], { source: "MANUAL" });
+    expect(r).toMatchObject({ ok: false, status: 409, conflict: { index: 1, current: "A2", setBy: null } });
+  });
+
   it("refuses an invalid value with 400", async () => {
     const r = await addDraftChanges(admin, "d1", [{ entity: "INITIATIVE", key: "TEST-SI-001", field: "teamLead", before: "Lee Lead", after: " ", expectedBefore: "Lee Lead" }], { source: "MANUAL" });
     expect(r).toMatchObject({ ok: false, status: 400, conflict: { index: 0 } });
@@ -246,6 +252,10 @@ describe("undo, step back and redo", () => {
       ["x1", "slide-3", 3, true, "r1", "m1"],
     ]);
     expect(copies[0].note).toMatch(/^Slide 3 says so\. \(Redo of batch .+\.\)$/);
+    // A redo of the redo keeps one link, not two.
+    await undoDraftChanges(admin, "d1", [copies[0].id as string]);
+    await redoDraftChange(admin, "d1", copies[0].id as string);
+    expect(active()[0].note).toMatch(/^Slide 3 says so\. \(Redo of batch [^()]+\.\)$/);
     expect(copies[0].batchId).toBe(copies[1].batchId);
     expect(copies[0].batchId).not.toBe(db.state.changes[0].batchId);
 

@@ -153,6 +153,19 @@ async function locked(tx: Tx, actor: Actor, draftId: string) {
 
 const newId = () => crypto.randomUUID();
 
+/** Nothing to write after all: `run` rolls the transaction back and answers ok with `value`. */
+class NothingToDo<T extends object> extends Error {
+  constructor(readonly value: T) {
+    super("nothing to do");
+  }
+}
+
+/** A redo copy's note: the member's own note, then one link to what it redoes (a redo of a redo doesn't stack links). */
+function redoNote(note: string | null, redoOf: string): string {
+  const own = (note ?? "").replace(/^Redo of [^()]*$/, "").replace(/ \(Redo of [^()]*\)$/, "");
+  return own ? `${own} (${redoOf})` : redoOf;
+}
+
 /** Who made the newest active, unpublished change to this target's slot, for a stale-edit refusal. Null when the value is the base version's. */
 async function lastSetBy(tx: Tx, changes: readonly DraftChange[], t: Target) {
   const slot = slotOf(t);
@@ -187,11 +200,17 @@ export async function addChangesIn(tx: Tx, actor: Actor, draftId: string, input:
   if (!(CHANGE_SOURCES as readonly string[]).includes(opts.source)) throw new DraftRefused("Unknown change source.", 400);
   const loaded = await locked(tx, actor, draftId);
   const trial = structuredClone(loaded.state);
+  const touched = new Set<string>();
   for (const [index, c] of input.entries()) {
     const invalid = validateChange(c);
     if (invalid) throw new DraftRefused(invalid, 400, { index });
     const stale = checkStale(trial, c, c.expectedBefore);
-    if (!stale.ok) throw new DraftRefused("Someone changed this in the draft since you loaded it.", 409, { index, current: stale.current, setBy: await lastSetBy(tx, loaded.changes, c) });
+    if (!stale.ok) {
+      // Stale against an earlier edit in this same call: no one else set it.
+      const setBy = touched.has(slotOf(c)) ? null : await lastSetBy(tx, loaded.changes, c);
+      throw new DraftRefused("Someone changed this in the draft since you loaded it.", 409, { index, current: stale.current, setBy });
+    }
+    touched.add(slotOf(c));
     const problem = applyChange(trial, { ...c, before: c.expectedBefore });
     if (problem) throw new DraftRefused(problem, 409, { index });
   }
@@ -269,7 +288,8 @@ export async function stepBackIn(tx: Tx, actor: Actor, draftId: string, seq: num
   if (nothing.ids.length === 0) return { ids: [], to: nothing.to, undoBatchId: null };
   const loaded = await locked(tx, actor, draftId);
   const plan = planStepBack(loaded.changes, seq);
-  if (plan.ids.length === 0) return { ids: [], to: plan.to, undoBatchId: null };
+  // Another step back got there first: roll back, so the revision doesn't move either.
+  if (plan.ids.length === 0) throw new NothingToDo({ ids: [], to: plan.to, undoBatchId: null });
   const undoBatchId = await markUndone(tx, actor, draftId, plan.ids, "steppedBack");
   return { ids: plan.ids, to: plan.to, undoBatchId };
 }
@@ -314,7 +334,7 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
         after: json(c.after),
         source: members[i]?.source ?? original.source,
         // The member's own note (a deck quote, say) stays; the redo link follows it.
-        note: from?.note ? `${from.note} (${redoOf})` : redoOf,
+        note: redoNote(from?.note ?? null, redoOf),
         createdById: actor.id,
         createdBy: actor.name,
       };
@@ -336,6 +356,7 @@ async function run<T extends object>(work: (tx: Tx) => Promise<T>): Promise<Draf
       const value = await prisma.$transaction(work, { isolationLevel: "ReadCommitted", timeout: 30_000 });
       return { ok: true, ...value };
     } catch (e) {
+      if (e instanceof NothingToDo) return { ok: true, ...(e.value as T) };
       if (e instanceof DraftRefused) return { ok: false, error: e.message, status: e.status, ...(e.conflict ? { conflict: e.conflict } : {}) };
       // A write conflict or deadlock (rare: writers queue on the draft's row): try again on the new state, then give up politely.
       if ((e as { code?: string }).code !== "P2034") throw e;
