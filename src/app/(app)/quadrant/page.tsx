@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/shell/page-header";
 import { activePlanInitiativeWhere } from "@/lib/active-plan";
+import { requireApp } from "@/lib/session";
 import {
   VALUE_SCALE,
   LIFT_SCALE,
@@ -19,6 +20,8 @@ export const metadata = { title: "Lift × Value — Awayday" };
 const GRID = [10, 30, 50, 70, 90];
 
 export default async function QuadrantPage() {
+  // The page's own check: a layout's doesn't run for a request that says the layout is already on screen.
+  await requireApp("initiatives");
   // Only value initiatives are scored on the Lift × Value map; non-value
   // (enabler/milestone) initiatives are excluded.
   const items = await prisma.initiative.findMany({ where: await activePlanInitiativeWhere({ valueType: "VALUE" }), orderBy: { code: "asc" } });

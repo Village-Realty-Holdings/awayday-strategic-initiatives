@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { str, num, date } from "@/lib/form";
 import { audit } from "@/lib/audit";
 import { flash } from "@/lib/flash";
-import { requireEditor } from "@/lib/session";
+import { requireAppEditor } from "@/lib/app-guards";
 
 
 // Rough $M EBITDA-equivalent parsed from a prize display string ("$3-5M NOI" -> 4).
@@ -40,7 +40,7 @@ function linkedIds(fd: FormData): string[] {
 }
 
 export async function createCimRisk(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const code = (str(formData, "code") ?? "").toUpperCase();
   if (!code) redirect("/risks/new?error=code");
   if (await prisma.cimRisk.findUnique({ where: { code } })) redirect("/risks/new?error=duplicate");
@@ -60,7 +60,7 @@ export async function createCimRisk(formData: FormData) {
 }
 
 export async function updateCimRisk(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("id"));
   const before = await prisma.cimRisk.findUnique({ where: { id } });
   if (!before) redirect("/risks");
@@ -86,7 +86,7 @@ export async function updateCimRisk(formData: FormData) {
 }
 
 export async function deleteCimRisk(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("id"));
   const before = await prisma.cimRisk.findUnique({ where: { id } });
   if (!before) redirect("/risks");

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { requireSession, canEdit } from "@/lib/session";
+import { requireApp, canEdit } from "@/lib/session";
 import { formatDateShort } from "@/lib/initiatives";
 import { type RiskPoint } from "@/components/risk-matrix";
 import { RiskViews } from "@/components/risk-views";
@@ -36,7 +36,7 @@ function siColor(si: LinkedSI): string {
 }
 
 export default async function RisksPage() {
-  const session = await requireSession();
+  const session = await requireApp("initiatives");
   const editable = canEdit(session.user.role);
   const risks = await prisma.cimRisk.findMany({
     orderBy: { code: "asc" },

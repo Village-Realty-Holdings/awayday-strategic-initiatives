@@ -56,7 +56,7 @@ vi.mock("@/lib/session", async () => {
     requireAdmin: async () => requireSession({ role: "admin" }),
     requireApp: async () => {
       const row = await (await import("@/lib/prisma")).prisma.user.findUnique({ where: { id: m.user.id } });
-      return hasApp(m.user.role, row?.appAccess, "initiatives") ? { user: m.user } : refuse("/no-access");
+      return hasApp(row?.role ?? m.user.role, row?.appAccess, "initiatives") ? { user: m.user } : refuse("/no-access");
     },
   };
 });
@@ -292,17 +292,17 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
         as(who);
         return went(page({ params: Promise.resolve({ id: ids[si(n)] }), searchParams: Promise.resolve({}) }));
       };
-      for (const [who, to] of [["admin", "returned"], ["editor", "returned"], ["lead", "returned"], ["otherLead", "/"], ["user", "/"], ["noApp", "/"], ["named", "/"]] as const) expect([who, await opens(people[who], 1)]).toEqual([who, to]);
+      for (const [who, to] of [["admin", "returned"], ["editor", "returned"], ["lead", "returned"], ["otherLead", "/"], ["user", "/"], ["noApp", "/no-access"], ["named", "/"]] as const) expect([who, await opens(people[who], 1)]).toEqual([who, to]);
       // A session that says editor or admin opens no draft values without the person's own row saying so too.
-      for (const role of ["editor", "admin"]) expect([role, await opens({ ...people.noApp, role }, 1)]).toEqual([role, "/"]);
+      for (const role of ["editor", "admin"]) expect([role, await opens({ ...people.noApp, role }, 1)]).toEqual([role, "/no-access"]);
       await db.user.update({ where: { id: people.editor.id }, data: { appAccess: [] } });
-      expect(await opens(people.editor, 1)).toBe("/");
+      expect(await opens(people.editor, 1)).toBe("/no-access");
       const { siDraftNotice } = await import("./plan-draft-edits");
       expect(await siDraftNotice(ids[si(1)], people.editor)).toMatchObject({ count: 0, sees: false, edits: false });
       expect(await siDraftNotice(ids[si(1)], { ...people.named, role: "editor" })).toMatchObject({ sees: true, edits: false });
       await db.user.update({ where: { id: people.editor.id }, data: { appAccess: ["initiatives"] } });
       // A name opens nothing, and neither does being the linked account without app access.
-      expect([await opens(people.named, 4), await opens(people.noApp, 5)]).toEqual(["/", "/"]);
+      expect([await opens(people.named, 4), await opens(people.noApp, 5)]).toEqual(["/", "/no-access"]);
       expect(await opens(people.lead, 3)).toBe("/");
       m.flag = "off";
       expect(await opens(people.lead, 1)).toBe("/");
@@ -331,8 +331,9 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       };
       // Named after the lead, or renamed to it in their own row and session.
       await db.user.update({ where: { id: people.user.id }, data: { name: "Lee Lead" } });
-      for (const [p, n] of [[people.named, 4], [{ ...people.user, name: "Lee Lead" }, 1], [people.noApp, 5]] as const) {
-        expect([p.name, n, await button(p, n), await tries(p, n)]).toEqual([p.name, n, false, "returned"]);
+      // Without app access the action stops at its own guard; the others reach the draft, which refuses them.
+      for (const [p, n, to] of [[people.named, 4, "returned"], [{ ...people.user, name: "Lee Lead" }, 1, "returned"], [people.noApp, 5, "/no-access"]] as const) {
+        expect([p.name, n, await button(p, n), await tries(p, n)]).toEqual([p.name, n, false, to]);
         expect(writesAnything(await loadDraftAccess(db as never, p, planId))).toBe(false);
       }
       expect(await open()).toHaveLength(0);
@@ -409,15 +410,21 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       expect(await (await import("./plan-draft-edits")).reviewDraft()).toMatchObject({ planId, planCode: code, openChanges: 1, areas: { ALPHA: { goal: "Draft goal" } } });
       for (const who of ["lead", "otherLead", "user", "noApp"] as const) {
         as(people[who]);
-        expect(await went(review.editStrategicArea(await areaForm({ goal: "Nope" })))).toBe("/");
+        expect(await went(review.editStrategicArea(await areaForm({ goal: "Nope" })))).toBe(who === "noApp" ? "/no-access" : "/");
       }
       expect(await open()).toHaveLength(1);
     });
 
-    it("refuses an editor without app access under the draft's lock", async () => {
+    it("stops an editor without app access at the action's own guard, and the draft refuses them too", async () => {
       const out = { ...people.noApp, role: "editor" };
+      const form = await areaForm({ goal: "Nope" });
       as(out);
-      expect(await review.editStrategicArea(await areaForm({ goal: "Nope" }))).toMatchObject({ ok: false });
+      expect(await went(review.editStrategicArea(form))).toBe("/no-access");
+      // Past the guard (a session that still held the app when it was checked), the draft reads the person's own row under its lock.
+      const { areaTarget, saveAreaForm } = await import("./plan-draft-edits");
+      const target = await areaTarget(areaId);
+      if (target.kind !== "draft") throw new Error("fixture");
+      expect(await saveAreaForm(out, target, { shown: form.get("draftShown"), fields: { name: "Alpha", goal: "Nope", owner: "Owen Owner" } })).toMatchObject({ ok: false, status: 403 });
       expect(await open()).toHaveLength(0);
     });
   });

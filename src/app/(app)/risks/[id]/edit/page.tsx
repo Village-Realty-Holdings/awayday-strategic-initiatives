@@ -4,7 +4,7 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { FORM_COLUMN, PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { Trash2, TriangleAlert } from "@/components/icons";
 import { prisma } from "@/lib/prisma";
-import { requireEditor } from "@/lib/session";
+import { requireAppEditor } from "@/lib/app-guards";
 import { CimForm } from "@/components/cim-form";
 import { updateCimRisk, deleteCimRisk } from "@/app/(app)/risks/actions";
 import { BreadcrumbTitle } from "@/components/shell/breadcrumbs";
@@ -18,7 +18,7 @@ export default async function EditCimRiskPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ conflict?: string }>;
 }) {
-  await requireEditor();
+  await requireAppEditor();
   const { id } = await params;
   const { conflict } = await searchParams;
   const risk = await prisma.cimRisk.findUnique({

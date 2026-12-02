@@ -6,7 +6,8 @@ import { prisma } from "@/lib/prisma";
 import { getAiFeatures } from "@/lib/ai-features";
 import { mayEditCharter, siTarget, tablesUnlikeLive } from "@/lib/plan-draft-edits";
 import { FORM_MAX, formatByWhen, formTables, shownCharter } from "@/lib/plan-draft-form";
-import { requireEditor, requireSession } from "@/lib/session";
+import { requireAppEditor } from "@/lib/app-guards";
+import { requireApp } from "@/lib/session";
 import { InitiativeForm } from "@/components/initiative-form";
 import { updateInitiative } from "@/app/(app)/initiatives/actions";
 import { getCimKpiMap } from "@/lib/strategy-reference-data";
@@ -24,11 +25,11 @@ export default async function EditInitiativePage({
 }) {
   const { id } = await params;
   // While the plan draft holds this SI the form edits the draft, and the SI's own lead may use it too.
-  const { user } = await requireSession();
+  const { user } = await requireApp("initiatives");
   const target = await siTarget(id);
   const actor = { id: user.id, name: user.name, role: user.role };
   // The draft's own check alone: a session's role shows no draft values without the person's own rights to them.
-  if (target.kind !== "draft") await requireEditor();
+  if (target.kind !== "draft") await requireAppEditor();
   else if (!(await mayEditCharter(actor, target))) redirect("/");
   const { conflict, error } = await searchParams;
   const initiative = await prisma.initiative.findUnique({

@@ -44,11 +44,10 @@ vi.mock("@/lib/review-data", () => ({ getReviewPlan: m.getReviewPlan }));
 vi.mock("@/lib/si-updates", () => ({ recordSiUpdate: m.recordSiUpdate }));
 // Live unless a test puts the pillar in the plan draft.
 vi.mock("@/lib/plan-draft-edits", async (original) => ({ ...(await original<object>()), areaTarget: m.areaTarget, saveAreaForm: m.saveAreaForm }));
+vi.mock("next/navigation", () => ({ redirect: m.redirect }));
 vi.mock("@/lib/session", () => ({
-  requireEditor: vi.fn(async () => {
-    if (m.session.user.role !== "admin" && m.session.user.role !== "editor") m.redirect("/");
-    return m.session;
-  }),
+  requireApp: vi.fn(async () => m.session),
+  canEdit: (role?: string | null) => role === "admin" || role === "editor",
 }));
 vi.mock("@/lib/prisma", () => {
   const prisma = {

@@ -21,8 +21,7 @@ vi.mock("@/lib/flash", () => ({ flash: vi.fn() }));
 vi.mock("@/lib/active-plan", () => ({ getActivePlan: vi.fn(async () => ({ id: "plan1" })) }));
 vi.mock("@/lib/storage", () => ({ deleteAttachment: vi.fn() }));
 vi.mock("@/lib/session", () => ({
-  requireSession: vi.fn(),
-  requireEditor: vi.fn(async () => ({ user: { id: "u-ed", name: "Erin Editor", role: "editor" } })),
+  requireApp: vi.fn(async () => ({ user: { id: "u-ed", name: "Erin Editor", role: "editor" } })),
   requireAdmin: vi.fn(async () => ({ user: { id: "u-ad", name: "Ada Admin", role: "admin" } })),
   canEdit: () => true,
 }));

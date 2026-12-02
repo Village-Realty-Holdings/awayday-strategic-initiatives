@@ -1,7 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { requireApp } from "@/lib/session";
 import { activePlanInitiativeWhere } from "@/lib/active-plan";
 import { complete, HOUSE_STYLE } from "@/lib/ai";
 import { getAiFeatures } from "@/lib/ai-features";
@@ -54,7 +54,7 @@ const CHARTER_TASKS: Record<string, string> = {
 
 export async function assistCharter(initiativeId: string, kind: string): Promise<AiResult> {
   try {
-    const session = await requireSession();
+    const session = await requireApp("initiatives");
     const ai = await getAiFeatures();
     if (!ai.available) return { ok: false, error: ai.reason ?? "AI features are unavailable." };
     const throttled = await aiThrottle(session.user.id);
@@ -93,7 +93,7 @@ export async function assistCharter(initiativeId: string, kind: string): Promise
 
 export async function draftFromName(name: string, cim: string): Promise<AiResult> {
   try {
-    const session = await requireSession();
+    const session = await requireApp("initiatives");
     const ai = await getAiFeatures();
     if (!ai.available) return { ok: false, error: ai.reason ?? "AI features are unavailable." };
     const throttled = await aiThrottle(session.user.id);
@@ -120,7 +120,7 @@ export async function draftFromName(name: string, cim: string): Promise<AiResult
 
 export async function askBoard(question: string): Promise<AiResult> {
   try {
-    const session = await requireSession();
+    const session = await requireApp("initiatives");
     const ai = await getAiFeatures();
     if (!ai.available) return { ok: false, error: ai.reason ?? "AI features are unavailable." };
     const throttled = await aiThrottle(session.user.id);

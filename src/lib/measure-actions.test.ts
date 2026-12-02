@@ -28,8 +28,7 @@ vi.mock("@/lib/flash", () => ({ flash: m.flash }));
 vi.mock("@/lib/active-plan", () => ({ getActivePlan: vi.fn() }));
 vi.mock("@/lib/storage", () => ({ deleteAttachment: vi.fn() }));
 vi.mock("@/lib/session", () => ({
-  requireSession: vi.fn(async () => m.session),
-  requireEditor: vi.fn(),
+  requireApp: vi.fn(async () => m.session),
   requireAdmin: vi.fn(),
   canEdit: (role?: string | null) => role === "admin" || role === "editor",
 }));

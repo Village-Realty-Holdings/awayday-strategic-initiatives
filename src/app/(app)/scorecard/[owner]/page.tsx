@@ -1,7 +1,7 @@
 import { appNow } from "@/lib/clock";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { requireSession, canEdit } from "@/lib/session";
+import { requireApp, canEdit } from "@/lib/session";
 import { activePlanInitiativeWhere, getActivePlan } from "@/lib/active-plan";
 import { formatDateDay, formatMoney, pace } from "@/lib/initiatives";
 import { InitiativesTable, type InitiativeRow, NewInitiativeButton } from "@/components/initiatives-table";
@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: { params: Promise<{ owner: st
 export default async function OwnerPage({ params }: { params: Promise<{ owner: string }> }) {
   // getActivePlan is per-request memoized: starting it here means the
   // activePlanInitiativeWhere() below doesn't wait on another round trip.
-  const [session, { owner: rawOwner }] = await Promise.all([requireSession(), params, getActivePlan()]);
+  const [session, { owner: rawOwner }] = await Promise.all([requireApp("initiatives"), params, getActivePlan()]);
   const editable = canEdit(session.user.role);
   const owner = decodeURIComponent(rawOwner);
 

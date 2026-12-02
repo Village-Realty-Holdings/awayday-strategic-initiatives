@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { str, date } from "@/lib/form";
 import { flash } from "@/lib/flash";
-import { canEdit, requireAdmin, requireEditor, requireSession } from "@/lib/session";
+import { requireAppEditor } from "@/lib/app-guards";
+import { canEdit, requireAdmin, requireApp } from "@/lib/session";
 import { audit } from "@/lib/audit";
 import { deleteAttachment } from "@/lib/storage";
 import { parseDollars } from "@/lib/initiatives";
@@ -125,12 +126,12 @@ async function updateInitiativeInDraft(actor: Actor, target: SiTarget, id: strin
 export async function updateInitiative(formData: FormData): Promise<Refused> {
   const id = String(formData.get("id"));
   // While the plan draft holds this SI its charter saves there (an SI's own lead may too; the draft checks who).
-  const person = await requireSession();
+  const person = await requireApp("initiatives");
   const target = await siTarget(id);
   if (target.kind === "draft") return updateInitiativeInDraft(actorOf(person), target, id, formData);
   // A form filled with draft values must never be saved live.
   if (formData.has("draftShown")) return { error: target.kind === "error" ? target.error : DRAFT_SWITCHED };
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   if (target.kind === "error") return { error: target.error };
   const result = await edits.updateInitiativeCharter(session.user, id, parseFields(formData), String(formData.get("updatedAt")));
   if (!result.ok) {
@@ -163,7 +164,7 @@ export async function createInitiative(formData: FormData) {
 // Inline charter progress update. Percent is value created ÷ value to create (may
 // exceed 100%), or the first KPI's progress without both; there is no manual percent entry.
 export async function updateProgress(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("initiativeId"));
   // Dollar inputs may carry commas / $ / M-K suffixes.
   const result = await edits.updateInitiativeProgress(session.user, id, { actual: money(formData, "actual"), target: money(formData, "target") });
@@ -217,21 +218,21 @@ async function initiativeOf(model: "initiativeMilestone" | "initiativeActionItem
 }
 
 export async function addInitiativeMilestone(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const initiativeId = String(formData.get("initiativeId"));
   const result = await edits.addMilestone(session.user, initiativeId, { title: str(formData, "title") ?? "", owner: str(formData, "owner"), dueAt: date(formData, "dueAt") });
   await back(initiativeId, result, "Milestone added");
 }
 
 export async function toggleInitiativeMilestone(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("id"));
   const initiativeId = await initiativeOf("initiativeMilestone", id);
   await back(initiativeId, await edits.setMilestoneDone(session.user, id, "toggle"));
 }
 
 export async function removeInitiativeMilestone(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("id"));
   const initiativeId = await initiativeOf("initiativeMilestone", id);
   await back(initiativeId, await edits.removeMilestone(session.user, id), "Milestone removed");
@@ -240,7 +241,7 @@ export async function removeInitiativeMilestone(formData: FormData) {
 // Measures are the one part of a charter an SI's own lead keeps up to date, so
 // they pass here as well as editors.
 async function requireMeasureEditor(initiativeId: string) {
-  const session = await requireSession();
+  const session = await requireApp("initiatives");
   const initiative = await prisma.initiative.findUnique({ where: { id: initiativeId }, select: { ownerUserId: true, teamLead: true } });
   if (!initiative) redirect("/admin/initiatives");
   if (!canEdit(session.user.role) && !initiativeOwnerMatches(initiative, session.user)) redirect("/");
@@ -308,7 +309,7 @@ export async function removeInitiativeMeasureReading(formData: FormData) {
 }
 
 export async function addInitiativeActionItem(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const initiativeId = String(formData.get("initiativeId"));
   const result = await edits.addActionItem(session.user, initiativeId, {
     title: str(formData, "title") ?? "",
@@ -320,28 +321,28 @@ export async function addInitiativeActionItem(formData: FormData) {
 }
 
 export async function toggleInitiativeActionItem(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("id"));
   const initiativeId = await initiativeOf("initiativeActionItem", id);
   await back(initiativeId, await edits.setActionItemDone(session.user, id, "toggle"));
 }
 
 export async function removeInitiativeActionItem(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("id"));
   const initiativeId = await initiativeOf("initiativeActionItem", id);
   await back(initiativeId, await edits.removeActionItem(session.user, id), "Action item removed");
 }
 
 export async function addInitiativeEltRequest(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const initiativeId = String(formData.get("initiativeId"));
   const result = await edits.addEltRequest(session.user, initiativeId, { request: str(formData, "request") ?? "", kind: str(formData, "kind"), amount: money(formData, "amount") });
   await back(initiativeId, result, "ELT request added");
 }
 
 export async function updateInitiativeEltRequest(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("id"));
   const initiativeId = await initiativeOf("initiativeEltRequest", id);
   // The form only ever sets the note; a blank one keeps what's saved.
@@ -350,7 +351,7 @@ export async function updateInitiativeEltRequest(formData: FormData) {
 }
 
 export async function removeInitiativeEltRequest(formData: FormData) {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const id = String(formData.get("id"));
   const initiativeId = await initiativeOf("initiativeEltRequest", id);
   await back(initiativeId, await edits.removeEltRequest(session.user, id), "ELT request removed");

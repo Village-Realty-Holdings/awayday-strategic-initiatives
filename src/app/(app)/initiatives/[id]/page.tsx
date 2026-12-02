@@ -14,7 +14,7 @@ import { hasDollarProgress } from "@/lib/measures";
 import { resolvePeriod } from "@/lib/review-data";
 import { initiativeOwnerMatches, periodLabel } from "@/lib/review-model";
 import { SiUpdateForm } from "@/components/review/my-updates";
-import { canEdit, requireSession } from "@/lib/session";
+import { canEdit, requireApp } from "@/lib/session";
 import { DeleteInitiativeButton } from "@/components/delete-initiative-button";
 import {
   addInitiativeMilestone,
@@ -68,7 +68,7 @@ export default async function InitiativeDetail({
   searchParams: Promise<{ draft?: string | string[] }>;
 }) {
   const [{ id }, { draft: saved }] = await Promise.all([params, searchParams]);
-  const session = await requireSession();
+  const session = await requireApp("initiatives");
   // Everyone can read a charter; editors and admins can manage it.
   const isAdmin = session.user.role === "admin";
   const editable = canEdit(session.user.role);

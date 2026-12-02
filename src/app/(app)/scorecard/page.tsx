@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/shell/page-header";
-import { requireSession } from "@/lib/session";
+import { requireApp } from "@/lib/session";
 import { activePlanInitiativeWhere } from "@/lib/active-plan";
 import { ScorecardTable, type ScorecardRow as Row } from "@/components/scorecard-table";
 
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Owner Scorecard — Awayday" };
 
 export default async function ScorecardPage() {
-  const [, where] = await Promise.all([requireSession(), activePlanInitiativeWhere()]);
+  const [, where] = await Promise.all([requireApp("initiatives"), activePlanInitiativeWhere()]);
   const [initiatives, people] = await Promise.all([
     prisma.initiative.findMany({
       where,

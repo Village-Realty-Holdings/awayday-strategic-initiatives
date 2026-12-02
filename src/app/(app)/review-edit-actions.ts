@@ -5,7 +5,7 @@ import { str, lines } from "@/lib/form";
 import { audit } from "@/lib/audit";
 import { getActivePlan } from "@/lib/active-plan";
 import { areaTarget, DRAFT_SWITCHED, saveAreaForm, savedToDraft } from "@/lib/plan-draft-edits";
-import { requireEditor } from "@/lib/session";
+import { requireAppEditor } from "@/lib/app-guards";
 import {
   addSiUpdate,
   revalidateReview,
@@ -28,7 +28,7 @@ export type { EditResult };
 
 /** Strategy-house roof (mission, goal, values) of the active plan. */
 export async function editPlanHeader(fd: FormData): Promise<EditResult> {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const plan = await getActivePlan();
   if (!plan || plan.id !== str(fd, "planVersionId")) return { ok: false, error: "The active plan has changed. Reload the page and try again." };
   const before = await prisma.planVersion.findUnique({ where: { id: plan.id }, select: { mission: true, goal: true, values: true } });
@@ -45,7 +45,7 @@ export async function editPlanHeader(fd: FormData): Promise<EditResult> {
 
 /** The month's header: prepared by, meeting date, updates due and data as of. */
 export async function editReviewDetails(fd: FormData): Promise<EditResult> {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   return updateReviewDetails(session.user, {
     periodId: str(fd, "periodId") ?? "",
     preparedBy: str(fd, "preparedBy"),
@@ -60,7 +60,7 @@ export async function editReviewDetails(fd: FormData): Promise<EditResult> {
  * plan) for the month. Saving creates the month as a draft if it isn't stored.
  */
 export async function editSoWhats(fd: FormData): Promise<EditResult> {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   let items: unknown = [];
   try {
     items = JSON.parse(str(fd, "soWhats") ?? "[]");
@@ -75,7 +75,7 @@ export async function editSoWhats(fd: FormData): Promise<EditResult> {
  * month's measure value and status when the form sends them (see editMeasureValue).
  */
 export async function editStrategicArea(fd: FormData): Promise<EditResult> {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   const plan = await getActivePlan();
   const id = str(fd, "areaId") ?? "";
   const before = await prisma.strategicArea.findUnique({ where: { id }, select: { planVersionId: true, name: true, goal: true, owner: true } });
@@ -110,7 +110,7 @@ export async function editStrategicArea(fd: FormData): Promise<EditResult> {
 
 /** An SI's update for the month (status, latest progress, what next). */
 export async function editSiUpdate(fd: FormData): Promise<EditResult> {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   return addSiUpdate(session.user, {
     periodId: str(fd, "periodId") ?? "",
     initiativeId: str(fd, "initiativeId") ?? "",
@@ -125,7 +125,7 @@ export async function editSiUpdate(fd: FormData): Promise<EditResult> {
  * Each field is only saved when the form sends it.
  */
 export async function editMeasureValue(fd: FormData): Promise<EditResult> {
-  const session = await requireEditor();
+  const session = await requireAppEditor();
   return setPillarMeasure(session.user, measureInput(fd));
 }
 

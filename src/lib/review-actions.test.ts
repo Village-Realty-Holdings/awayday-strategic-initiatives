@@ -37,7 +37,7 @@ vi.mock("@/lib/review-data", () => ({ getReviewPlan: m.getReviewPlan }));
 vi.mock("@/lib/review-snapshots", () => ({ snapshotPublishedReview: m.snapshot, withdrawReviewSnapshots: m.withdraw }));
 vi.mock("@/lib/si-updates", () => ({ recordSiUpdate: m.recordSiUpdate }));
 vi.mock("@/lib/session", () => ({
-  requireSession: vi.fn(async () => m.session),
+  requireApp: vi.fn(async () => m.session),
   requireAdmin: vi.fn(async () => {
     if (m.session.user.role !== "admin") m.redirect("/");
     return m.session;

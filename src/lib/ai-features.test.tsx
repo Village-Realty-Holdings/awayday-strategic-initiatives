@@ -22,6 +22,7 @@ vi.mock("@/lib/session", () => ({
     if (options?.role === "admin" && m.role !== "admin") throw new Error("FORBIDDEN");
     return { user: { id: "u1", name: "Ada", role: m.role } };
   }),
+  requireApp: vi.fn(async () => ({ user: { id: "u1", name: "Ada", role: m.role } })),
 }));
 vi.mock("@/lib/rate-limit", () => ({ rateLimit: vi.fn(async () => ({ allowed: true, retryAfterSec: 0 })) }));
 vi.mock("@/lib/active-plan", () => ({ activePlanInitiativeWhere: vi.fn(async () => ({})), getActivePlan: vi.fn() }));

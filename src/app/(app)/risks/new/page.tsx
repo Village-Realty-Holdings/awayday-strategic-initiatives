@@ -1,7 +1,7 @@
 import { TriangleAlert } from "@/components/icons";
 import { Alert } from "@/components/ui/alert";
 import { FORM_COLUMN, PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
-import { requireEditor } from "@/lib/session";
+import { requireAppEditor } from "@/lib/app-guards";
 import { prisma } from "@/lib/prisma";
 import { CimForm } from "@/components/cim-form";
 import { createCimRisk } from "@/app/(app)/risks/actions";
@@ -14,7 +14,7 @@ const ERRORS: Record<string, string> = {
 };
 
 export default async function NewCimRiskPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  await requireEditor();
+  await requireAppEditor();
   const { error } = await searchParams;
   const [initiatives, risks, roster] = await Promise.all([
     prisma.initiative.findMany({ select: { id: true, code: true, name: true }, orderBy: { code: "asc" } }),

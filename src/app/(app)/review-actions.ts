@@ -8,7 +8,7 @@ import { str, date } from "@/lib/form";
 import { audit } from "@/lib/audit";
 import { flash } from "@/lib/flash";
 import { getReviewPlan } from "@/lib/review-data";
-import { requireAdmin, requireSession, canEdit } from "@/lib/session";
+import { requireAdmin, requireApp, canEdit } from "@/lib/session";
 import {
   BELOW_LINE_STATUSES,
   initiativeOwnerMatches,
@@ -32,7 +32,7 @@ function revalidateReview() {
 
 /** An SI lead's monthly update: status, latest progress and what next. */
 export async function saveInitiativeUpdate(formData: FormData) {
-  const session = await requireSession();
+  const session = await requireApp("initiatives");
   const initiativeId = String(formData.get("initiativeId") ?? "");
   const rawPeriod = str(formData, "reportingPeriod");
   const period = rawPeriod && PERIOD_PATTERN.test(rawPeriod) ? rawPeriod : null;
@@ -75,17 +75,17 @@ export async function saveInitiativeUpdate(formData: FormData) {
 // Done/reopen from the review, Inbox and timeline: editors, the item's owner
 // and the SI's lead. See lib/initiative-edits.ts.
 export async function toggleActionItem(formData: FormData) {
-  const session = await requireSession();
+  const session = await requireApp("initiatives");
   await setActionItemDone(session.user, String(formData.get("id") ?? ""), "toggle");
 }
 
 export async function toggleMilestone(formData: FormData) {
-  const session = await requireSession();
+  const session = await requireApp("initiatives");
   await setMilestoneDone(session.user, String(formData.get("id") ?? ""), "toggle");
 }
 
 export async function createBelowLineProject(formData: FormData) {
-  const session = await requireSession();
+  const session = await requireApp("initiatives");
   if (!canEdit(session.user.role)) redirect("/below-the-line");
   const strategicAreaId = String(formData.get("strategicAreaId") ?? "");
   const name = str(formData, "name");
