@@ -7,6 +7,7 @@ import { STATUS_ORDER } from "@/lib/initiatives";
 import { canEdit } from "@/lib/roles";
 import type { McpActor } from "@/lib/mcp-auth";
 import { day, defineTool, fromEdit, norm, period, resolveArea, resolveInitiative, type Tool, type ToolOutput } from "@/lib/mcp-tool";
+import { DRAFT_TOOLS } from "@/lib/mcp-draft-tools";
 import { INITIATIVE_TOOLS } from "@/lib/mcp-initiative-tools";
 
 // ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ const SERVER_INFO = { name: "awayday-strategic-initiatives", title: "Awayday Str
 const INSTRUCTIONS = `Read and update Awayday's monthly Strategy Review.
 Periods are months written YYYY-MM. Call list_review_periods, then get_review to see a month before changing it.
 Pillars are addressed by their code (e.g. "GROW") or id from get_review; initiatives (SIs) by code or id.
-A published month is read-only. Edits are saved as the token's owner and appear in the app straight away.`;
+A published month is read-only. Edits are saved as the token's owner and appear in the app straight away, unless the reply says they went to the plan draft.`;
 
 /** How long clients may cache tools/list and server/discover. Lists vary by token, so they are private. */
 const LIST_TTL_MS = 5 * 60 * 1000;
@@ -140,7 +141,7 @@ async function handleModern(msg: JsonRpcRequest, id: JsonRpcId, headers: Headers
       };
       break;
     case "tools/list":
-      out = listTools(id, msg.params, actor);
+      out = await listTools(id, msg.params, actor);
       if (out.ok) out.result = { ...out.result, ttlMs: LIST_TTL_MS, cacheScope: "private" };
       break;
     case "tools/call":
@@ -192,7 +193,7 @@ async function handleLegacy(msg: JsonRpcRequest, id: JsonRpcId, actor: McpActor)
       out = { ok: true, result: {} };
       break;
     case "tools/list":
-      out = listTools(id, msg.params, actor);
+      out = await listTools(id, msg.params, actor);
       break;
     case "tools/call":
       out = await callTool(id, msg.params, actor);
@@ -214,8 +215,14 @@ function initializeResult(params: Record<string, unknown> | undefined) {
 // Tools
 // ---------------------------------------------------------------------------
 
-function visibleTools(actor: McpActor): Tool[] {
-  return TOOLS.filter((t) => {
+/** The tools that exist right now: all but those of a feature that is off. */
+async function offeredTools(): Promise<Tool[]> {
+  const offered = await Promise.all(TOOLS.map(async (t) => !t.available || (await t.available())));
+  return TOOLS.filter((_, i) => offered[i]);
+}
+
+function visibleTools(tools: Tool[], actor: McpActor): Tool[] {
+  return tools.filter((t) => {
     if (t.access === "read") return true;
     if (actor.scope === "read") return false;
     if (t.access === "admin") return actor.role === "admin";
@@ -235,17 +242,17 @@ function describeTool(tool: Tool) {
   };
 }
 
-function listTools(id: JsonRpcId, params: Record<string, unknown> | undefined, actor: McpActor): MethodResult {
+async function listTools(id: JsonRpcId, params: Record<string, unknown> | undefined, actor: McpActor): Promise<MethodResult> {
   // One page holds every tool, so the only valid cursor is none.
   if (params?.cursor !== undefined) return { ok: false, error: rpcError(id, INVALID_PARAMS, "Invalid cursor.") };
-  return { ok: true, result: { tools: visibleTools(actor).map(describeTool) } };
+  return { ok: true, result: { tools: visibleTools(await offeredTools(), actor).map(describeTool) } };
 }
 
 async function callTool(id: JsonRpcId, params: Record<string, unknown> | undefined, actor: McpActor): Promise<MethodResult> {
   const name = typeof params?.name === "string" ? params.name : "";
   const tool = TOOLS.find((t) => t.name === name);
-  if (!tool) return { ok: false, error: rpcError(id, INVALID_PARAMS, `Unknown tool: ${name || "(none)"}`) };
-  if (!visibleTools(actor).includes(tool)) {
+  if (!tool || (tool.available && !(await tool.available()))) return { ok: false, error: rpcError(id, INVALID_PARAMS, `Unknown tool: ${name || "(none)"}`) };
+  if (visibleTools([tool], actor).length === 0) {
     const why = actor.scope === "read" ? "This connection is read-only. Reconnect Claude and allow editing to use this tool." : tool.access === "admin" ? "Only admins can use this tool." : "Only admins and editors can use this tool.";
     return { ok: true, result: toolResult({ text: why, isError: true }) };
   }
@@ -439,6 +446,6 @@ const TOOLS: Tool[] = [
   }),
 ];
 
-TOOLS.push(...INITIATIVE_TOOLS, ...BRIEF_TOOLS);
+TOOLS.push(...INITIATIVE_TOOLS, ...DRAFT_TOOLS, ...BRIEF_TOOLS);
 
 export const TOOL_NAMES = TOOLS.map((t) => t.name);

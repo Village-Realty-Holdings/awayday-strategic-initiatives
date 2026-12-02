@@ -14,6 +14,7 @@ import type { Initiative } from "@/generated/prisma/client";
 import { draftFromName } from "@/app/(app)/ai-actions";
 import { CharterRowsEditor } from "@/components/charter-rows-editor";
 import type { DependencyRow, MilestoneRow, RiskRow } from "@/lib/charter-rows";
+import type { FormField, ShownCharter } from "@/lib/plan-draft-form";
 
 // CIM driver → ID prefix (source: Tracker). Drives auto-generated codes.
 const CIM_TO_PREFIX: Record<string, string> = {
@@ -49,6 +50,7 @@ export function InitiativeForm({
   areas = [],
   charter,
   aiDraft = false,
+  planDraft,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   initiative?: Initiative;
@@ -63,9 +65,14 @@ export function InitiativeForm({
   aiDraft?: boolean;
   /** The charter's tables, for editing; omitted for a new initiative. */
   charter?: { risks: RiskRow[]; dependencies: DependencyRow[]; milestones: MilestoneRow[] };
+  /** The plan draft's values, when saving goes to the draft: shown instead of the live ones, with the draft's length limits. */
+  planDraft?: { shown: ShownCharter; max: Record<FormField, number> };
 }) {
-  const i = initiative;
+  const i = initiative && planDraft ? { ...initiative, ...planDraft.shown.fields, name: planDraft.shown.fields.name ?? "" } : initiative;
   const isNew = !i;
+  const max = (f: FormField) => planDraft?.max[f];
+  // The draft keeps a sponsor and a lead once there is one; the live form lets them be blanked.
+  const keep = (f: FormField) => Boolean(planDraft?.shown.fields[f]);
 
   // CIM + auto-code (new only)
   const initialCim = i?.cimDriver ?? CIM_DRIVERS[0];
@@ -125,6 +132,7 @@ export function InitiativeForm({
     <form action={action} className="grid gap-4">
       {i && <input type="hidden" name="id" value={i.id} />}
       {i && <input type="hidden" name="updatedAt" value={i.updatedAt.toISOString()} />}
+      {planDraft && <input type="hidden" name="draftShown" value={JSON.stringify(planDraft.shown)} />}
       <datalist id={PEOPLE_LIST}>
         {ownerOptions.map((o) => <option key={o} value={o} />)}
       </datalist>
@@ -148,14 +156,14 @@ export function InitiativeForm({
                 <ReadOnlyValue className="tabular shrink-0">{i!.code}</ReadOnlyValue>
               </>
             )}
-            <Input name="name" required value={name2} onChange={(e) => setName(e.target.value)} placeholder="Plain-English name" className="min-w-0 flex-1" />
+            <Input name="name" maxLength={max("name")} required value={name2} onChange={(e) => setName(e.target.value)} placeholder="Plain-English name" className="min-w-0 flex-1" />
           </div>
         </Field>
         <Field label="ELT sponsor">
-          <PersonSelect name="secondaryLead" value={i?.secondaryLead} options={ownerOptions} empty="— none —" />
+          <PersonSelect name="secondaryLead" required={keep("secondaryLead")} value={i?.secondaryLead} options={ownerOptions} empty="— none —" />
         </Field>
         <Field label="SI lead">
-          <PersonSelect name="teamLead" value={i?.teamLead} options={ownerOptions} empty="— unassigned —" />
+          <PersonSelect name="teamLead" required={keep("teamLead")} value={i?.teamLead} options={ownerOptions} empty="— unassigned —" />
         </Field>
       </section>
 
@@ -173,7 +181,7 @@ export function InitiativeForm({
           }
         >
           {draftError && <Alert variant="risk"><TriangleAlert size={15} aria-hidden />{draftError}</Alert>}
-          <Textarea name="valueWhenComplete" rows={7} aria-label="Objective" placeholder="Two or three lines." value={objective} onChange={(e) => setObjective(e.target.value)} />
+          <Textarea name="valueWhenComplete" maxLength={max("valueWhenComplete")} rows={7} aria-label="Objective" placeholder="Two or three lines." value={objective} onChange={(e) => setObjective(e.target.value)} />
         </FormSection>
 
         <FormSection title="2. Value">
@@ -184,21 +192,21 @@ export function InitiativeForm({
                 {kpiOptions.map((o) => <option key={o} value={o}>{o}</option>)}
               </NativeSelect>
             )}
-            <Input name="quantMetric" value={metric} onChange={(e) => setMetric(e.target.value)} placeholder="The one number this moves" />
+            <Input name="quantMetric" maxLength={max("quantMetric")} value={metric} onChange={(e) => setMetric(e.target.value)} placeholder="The one number this moves" />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Baseline">
-              <Input name="baseline" defaultValue={i?.baseline ?? ""} placeholder="Where it is today" />
+              <Input name="baseline" maxLength={max("baseline")} defaultValue={i?.baseline ?? ""} placeholder="Where it is today" />
             </Field>
             <Field label="FY27 target + stretch">
-              <Input name="quantTarget" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="e.g. 30 days; 25 stretch" />
+              <Input name="quantTarget" maxLength={max("quantTarget")} value={target} onChange={(e) => setTarget(e.target.value)} placeholder="e.g. 30 days; 25 stretch" />
             </Field>
           </div>
           <Field label="EBITDA value ($)" hint="If applicable at SI level.">
-            <Input name="ebitdaValue" defaultValue={i?.ebitdaValue ?? ""} placeholder="e.g. $11M (~30 extra tuck-ins per yr)" />
+            <Input name="ebitdaValue" maxLength={max("ebitdaValue")} defaultValue={i?.ebitdaValue ?? ""} placeholder="e.g. $11M (~30 extra tuck-ins per yr)" />
           </Field>
           <Field label="Investment cost ($)" hint="To deliver the SI.">
-            <Input name="investmentCost" defaultValue={i?.investmentCost ?? ""} placeholder="e.g. ~$150K" />
+            <Input name="investmentCost" maxLength={max("investmentCost")} defaultValue={i?.investmentCost ?? ""} placeholder="e.g. ~$150K" />
           </Field>
         </FormSection>
       </div>
@@ -277,7 +285,7 @@ export function InitiativeForm({
         <Button asChild variant="outline">
           <Link href={cancelHref}>Cancel</Link>
         </Button>
-        {i && (
+        {i && !planDraft && (
           <span className="ml-auto text-note text-ink-faint">
             Last saved {i.updatedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
           </span>
@@ -288,9 +296,9 @@ export function InitiativeForm({
 }
 
 /** People picker that keeps a stored name missing from the directory. */
-function PersonSelect({ name, value, options, empty }: { name: string; value?: string | null; options: string[]; empty: string }) {
+function PersonSelect({ name, value, options, empty, required }: { name: string; required?: boolean; value?: string | null; options: string[]; empty: string }) {
   return (
-    <NativeSelect name={name} defaultValue={value ?? ""}>
+    <NativeSelect name={name} defaultValue={value ?? ""} required={required}>
       <option value="">{empty}</option>
       {value && !options.includes(value) && <option value={value}>{value}</option>}
       {options.map((o) => <option key={o} value={o}>{o}</option>)}

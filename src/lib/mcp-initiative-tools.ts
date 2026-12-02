@@ -7,6 +7,7 @@ import { isoDay, initiativeOwnerMatches } from "@/lib/review-model";
 import { parseDollars } from "@/lib/initiatives";
 import { MEASURE_KINDS, MEASURE_UNITS, primaryKpi } from "@/lib/measures";
 import * as edits from "@/lib/initiative-edits";
+import { savedToDraft } from "@/lib/plan-draft-edits";
 import { day, defineTool, fromEdit, resolveArea, resolveInitiative, type Tool, type ToolOutput } from "@/lib/mcp-tool";
 
 // ---------------------------------------------------------------------------
@@ -198,11 +199,20 @@ export const INITIATIVE_TOOLS: Tool[] = [
   defineTool({
     name: "update_initiative",
     title: "Edit an initiative's charter",
-    description: "Change charter fields: name, leads, objective, KPI and target, baseline, EBITDA value and investment cost. Omit a field to keep it; null clears it. Status comes from monthly updates (add_si_update), not here.",
+    description:
+      "Change charter fields: name, leads, objective, KPI and target, baseline, EBITDA value and investment cost. Omit a field to keep it; null clears it. Status comes from monthly updates (add_si_update), not here. While the plan draft is on, the edit goes into the draft and is live after an admin publishes; the reply says so (read the draft with get_plan_draft).",
     access: "editor",
-    input: z.object({ initiative: initiativeRef, ...charterShape }),
-    run: async (actor, { initiative, ...rest }) =>
-      onInitiative(initiative, async (id) => fromEdit(await edits.updateInitiativeCharter(actor, id, charterInput(rest)), `Saved ${initiative}.`)),
+    input: z.object({
+      initiative: initiativeRef,
+      ...charterShape,
+      expected: z.object(charterShape).partial().optional().describe("Only while the plan draft is on: the draft values you read, for fields someone else already changed there. Refused if the draft has moved on."),
+    }),
+    run: async (actor, { initiative, expected, ...rest }) =>
+      onInitiative(initiative, async (id) => {
+        const result = await (expected ? edits.updateInitiativeCharter(actor, id, charterInput(rest), undefined, charterInput(expected)) : edits.updateInitiativeCharter(actor, id, charterInput(rest)));
+        const draft = result.ok ? result.draft : undefined;
+        return fromEdit(result, draft ? (draft.added ? `${initiative}: ${savedToDraft(draft.planCode)}` : `Nothing to change: the ${draft.planCode} draft already holds these values for ${initiative}.`) : `Saved ${initiative}.`);
+      }),
   }),
 
   defineTool({

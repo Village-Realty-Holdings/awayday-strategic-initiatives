@@ -51,6 +51,8 @@ import {
   TrendingUp,
   TriangleAlert,
 } from "@/components/icons";
+import { DraftNotice } from "@/components/draft-notice";
+import { mayEditCharter, savedToDraft, siDraftNotice } from "@/lib/plan-draft-edits";
 import { BreadcrumbTitle } from "@/components/shell/breadcrumbs";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 
@@ -58,10 +60,12 @@ export const dynamic = "force-dynamic";
 
 export default async function InitiativeDetail({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ draft?: string | string[] }>;
 }) {
-  const { id } = await params;
+  const [{ id }, { draft: saved }] = await Promise.all([params, searchParams]);
   const session = await requireSession();
   // Everyone can read a charter; editors and admins can manage it.
   const isAdmin = session.user.role === "admin";
@@ -84,6 +88,9 @@ export default async function InitiativeDetail({
   if (!i) notFound();
   // An SI's own lead also keeps its measures and monthly status up to date.
   const canUpdate = editable || initiativeOwnerMatches(i, session.user);
+  // While the plan draft holds this SI its charter is edited there, by its lead too.
+  const notice = canUpdate ? await siDraftNotice(i.id) : null;
+  const editsCharter = editable || (notice !== null && (await mayEditCharter({ id: session.user.id, name: session.user.name, role: session.user.role }, notice.target)));
   const { periods, home, published } = await resolvePeriod(null, "updates");
   // A retired SI takes updates only for months it was live in.
   const openPeriods = periods.filter((period) => !published.includes(period) && !retiredUpdateError(i.retiredAt, period, appNow()));
@@ -131,7 +138,7 @@ export default async function InitiativeDetail({
           </>
         }
         actions={
-          editable && (
+          editsCharter && (
             <>
               <Button asChild variant="secondary" size="sm">
                 <Link href={editHref}>
@@ -143,6 +150,13 @@ export default async function InitiativeDetail({
           )
         }
       />
+
+      {notice && saved === "saved" && (
+        <Alert variant="info" className="mb-4" role="status">
+          <span>{savedToDraft(notice.planCode)}</span>
+        </Alert>
+      )}
+      {notice && <DraftNotice planCode={notice.planCode} count={notice.count} si={notice.code} className="mb-4" />}
 
       {i.retiredAt && (
         <Alert variant={retired ? "warn" : "info"} className="mb-4" data-retirement={retired ? "retired" : "scheduled"}>

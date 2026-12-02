@@ -1,5 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { loadDraftAccess, mayChange, mayUndo, writesAnything, type DraftAccess } from "@/lib/plan-draft-access";
 import {
   CHANGE_SOURCES,
   applyChange,
@@ -27,42 +28,62 @@ import type { Actor } from "@/lib/review-edits";
 // merely waited (serializable did, under load). Every write is audited inside
 // the same transaction. The rules themselves are in plan-draft.ts.
 //
-// Writes need the `plan.draft` setting "on", and only admins may write. P6 opens
-// the draft to editors and leads through the permission matrix (design §9).
+// Writes need the `plan.draft` setting "on". Each change is checked against who
+// may make it (plan-draft-access.ts, design §9; P6): admins anything, editors
+// and an SI's own lead what they may edit, and nobody else.
 // ---------------------------------------------------------------------------
 
 // Reading and locking live in plan-draft-load.ts (the CLI uses them too); re-exported here for the app.
-export { DraftRefused, loadDraft, lock, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, planDraftEnabled, type Conflict, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
+export { activeDraft, DraftRefused, loadDraft, lock, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, planDraftEnabled, type ActiveDraft, type Conflict, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
 
 export type DraftResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status: number; conflict?: Conflict };
 
 /** At most this many changes in one call (an accept-all, a restore). */
 export const MAX_CHANGES_PER_CALL = 500;
-const FORBIDDEN = "Only admins can change the plan draft for now.";
+const FORBIDDEN = "You can't change the plan draft.";
 const OFF = "The plan draft is switched off.";
 
-/** Who may write the draft in P2: admins. P6 replaces this with the per-target matrix. */
+/** Who may work on the draft as a whole (deck reviews, AI fills): admins. Single changes follow plan-draft-access.ts. */
 export const mayWriteDraft = (actor: Actor) => actor.role === "admin";
 
 const json = (v: unknown) => (v === undefined || v === null ? undefined : (JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue));
 
-async function guard(db: Tx, actor: Actor): Promise<void> {
+async function guard(db: Tx): Promise<void> {
   if (!(await planDraftEnabled(db))) throw new DraftRefused(OFF, 403);
-  if (!mayWriteDraft(actor)) throw new DraftRefused(FORBIDDEN, 403);
+}
+
+/** What this person may write in the draft, read now; refused when that is nothing. */
+async function access(db: Tx, actor: Actor, planVersionId: string): Promise<DraftAccess> {
+  const a = await loadDraftAccess(db, actor, planVersionId);
+  if (!writesAnything(a)) throw new DraftRefused(FORBIDDEN, 403);
+  return a;
+}
+
+function mustChange(a: DraftAccess, targets: readonly Target[]): void {
+  const no = targets.find((t) => !mayChange(a, t));
+  if (no) throw new DraftRefused(`You can't change ${no.key} ${no.field} in the plan draft.`, 403);
+}
+
+/** An undo is theirs to make: their own change, or one they could make now (each member of a batch, too). */
+async function mustUndo(tx: Tx, a: DraftAccess, changes: readonly DraftChange[], ids: readonly string[]): Promise<void> {
+  if (a.admin) return;
+  const by = new Map((await tx.planChange.findMany({ where: { id: { in: [...ids] } }, select: { id: true, createdById: true } })).map((r) => [r.id, r.createdById]));
+  const no = changes.find((c) => ids.includes(c.id) && !mayUndo(a, { ...c, createdById: by.get(c.id) ?? null }));
+  if (no) throw new DraftRefused(`You can't undo change ${no.seq} (${no.key} ${no.field}).`, 403);
 }
 
 async function locked(tx: Tx, actor: Actor, draftId: string) {
-  await guard(tx, actor);
+  await guard(tx);
   const { nextSeq } = await lock(tx, draftId);
   const loaded = await loadDraft(tx, draftId);
   if (!loaded) throw new DraftRefused("Not found.", 404);
-  return { ...loaded, nextSeq };
+  return { ...loaded, nextSeq, access: await access(tx, actor, loaded.draft.planVersionId) };
 }
 
 const newId = () => crypto.randomUUID();
 
 /** Nothing to write after all: `run` rolls the transaction back and answers ok with `value`. */
-class NothingToDo<T extends object> extends Error {
+export class NothingToDo<T extends object> extends Error {
   constructor(readonly value: T) {
     super("nothing to do");
   }
@@ -111,6 +132,7 @@ export async function addChangesIn(tx: Tx, actor: Actor, draftId: string, input:
   if (input.length > MAX_CHANGES_PER_CALL) throw new DraftRefused(`At most ${MAX_CHANGES_PER_CALL} changes at once.`, 400);
   if (!(CHANGE_SOURCES as readonly string[]).includes(opts.source)) throw new DraftRefused("Unknown change source.", 400);
   const loaded = await locked(tx, actor, draftId);
+  mustChange(loaded.access, input);
   const trial = structuredClone(loaded.state);
   const touched = new Set<string>();
   for (const [index, c] of input.entries()) {
@@ -184,6 +206,7 @@ export async function undoChangesIn(tx: Tx, actor: Actor, draftId: string, ids: 
     if (plan.reason === "blocked") throw new DraftRefused(`Later changes depend on this one: undo them too (${plan.cascade.length} changes in all), or keep it.`, 409, { cascade: plan.cascade });
     throw new DraftRefused(plan.reason === "published" ? "That change is published; restore an earlier version instead." : plan.reason === "undone" ? "That change is already undone." : "Not found.", plan.reason === "not-found" ? 404 : 409);
   }
+  await mustUndo(tx, loaded.access, loaded.changes, plan.ids);
   const undoBatchId = await markUndone(tx, actor, draftId, plan.ids, "undone");
   return { ids: plan.ids, undoBatchId };
 }
@@ -193,15 +216,17 @@ export async function stepBackIn(tx: Tx, actor: Actor, draftId: string, seq: num
   if (!Number.isInteger(seq) || seq < 0) throw new DraftRefused("Choose a point in the list.", 400);
   // Nothing after that point: answer without taking the lock, so the revision
   // (which other screens watch for new changes) doesn't move.
-  await guard(tx, actor);
+  await guard(tx);
   const peek = await loadDraft(tx, draftId);
   if (!peek) throw new DraftRefused("Not found.", 404);
+  await access(tx, actor, peek.draft.planVersionId);
   const nothing = planStepBack(peek.changes, seq);
   if (nothing.ids.length === 0) return { ids: [], to: nothing.to, undoBatchId: null };
   const loaded = await locked(tx, actor, draftId);
   const plan = planStepBack(loaded.changes, seq);
   // Another step back got there first: roll back, so the revision doesn't move either.
   if (plan.ids.length === 0) throw new NothingToDo({ ids: [], to: plan.to, undoBatchId: null });
+  await mustUndo(tx, loaded.access, loaded.changes, plan.ids);
   const undoBatchId = await markUndone(tx, actor, draftId, plan.ids, "steppedBack");
   return { ids: plan.ids, to: plan.to, undoBatchId };
 }
@@ -218,6 +243,9 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
   const original = loaded.changes.find((c) => c.id === id)!;
   // The same members, in the same order, as planRedo returns: each copy keeps its member's source.
   const members = original.batchId ? loaded.changes.filter((x) => x.batchId === original.batchId && x.undone && x.releaseId === null).sort((a, b) => a.seq - b.seq) : [original];
+  mustChange(loaded.access, plan.changes);
+  // Redoing a restore is restoring: admins only (design §9).
+  if (!loaded.access.admin && members.some((m) => m.source === "RESTORE")) throw new DraftRefused("Only admins can restore a version, and redo a restore.", 403);
   // Each copy keeps its member's provenance: the deck item, restored version, AI and assistant marks.
   const provenance = new Map(
     (
@@ -303,3 +331,22 @@ export const addDraftChanges = (actor: Actor, draftId: string, input: readonly N
 export const undoDraftChanges = (actor: Actor, draftId: string, ids: readonly string[]) => run((tx) => undoChangesIn(tx, actor, draftId, ids));
 export const stepBackDraft = (actor: Actor, draftId: string, seq: number) => run((tx) => stepBackIn(tx, actor, draftId, seq));
 export const redoDraftChange = (actor: Actor, draftId: string, id: string) => run((tx) => redoChangeIn(tx, actor, draftId, id));
+
+const MOVED = "The draft changed since you looked, so this would undo other changes than the ones listed. Nothing was undone; look again.";
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
+
+/** Undoes exactly these changes, or nothing: refused when the undo would take any other (what the confirmation listed). */
+export const undoExactly = (actor: Actor, draftId: string, ids: readonly string[]) =>
+  run(async (tx) => {
+    const done = await undoChangesIn(tx, actor, draftId, ids);
+    if (!sameIds(done.ids, ids)) throw new DraftRefused(MOVED);
+    return done;
+  });
+
+/** Steps back to `seq`, or does nothing: refused when that would undo other changes than `ids`. */
+export const stepBackExactly = (actor: Actor, draftId: string, seq: number, ids: readonly string[]) =>
+  run(async (tx) => {
+    const done = await stepBackIn(tx, actor, draftId, seq);
+    if (!sameIds(done.ids, ids)) throw new DraftRefused(MOVED);
+    return done;
+  });

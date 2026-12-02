@@ -495,9 +495,9 @@ export const itemToken = (i: Seen) =>
     .update(stableJson([i.key, i.status, i.current || null, i.incoming || null, draftValueOf(i.evidence), seenTarget(i), ...(i.origin === "AI" ? ["AI", aiSource(i)] : [])]))
     .digest("hex")
     .slice(0, 32);
-/** A decision carries over while the proposal is the same; one made before the draft, while its text is. */
 /** A rejection made after the item's standing change (a redo, the change made after it, does not count). */
 export const rejectedSince = (p: { decision: string | null; decidedAt: Date | null }, c: { at: Date }) => p.decision === "REJECT" && p.decidedAt !== null && p.decidedAt.getTime() > c.at.getTime();
+/** A decision carries over while the proposal is the same; one made before the draft, while its text is. */
 const carriesOver = (p: Shown, f: Shown) => sameText(p, f) && (draftValueOf(p.evidence) === null || draftValueOf(p.evidence) === draftValueOf(f.evidence));
 
 /** What an accepted proposal set, as its row shows it: from what its change replaced to what it set. */

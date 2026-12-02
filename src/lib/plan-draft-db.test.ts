@@ -4,7 +4,7 @@ import type { ImportSnapshot } from "./charter-import-plan";
 // An in-memory stand-in for the few tables the draft writes. Test fixtures only: neutral codes, not business data.
 type Row = Record<string, unknown>;
 const db = vi.hoisted(() => {
-  const state = { settings: new Map<string, string>(), drafts: new Map<string, Row>(), releases: new Map<string, Row>(), changes: [] as Row[], audit: [] as Row[], deckItems: [] as Row[], failNextWith: null as unknown, failTimes: 0 };
+  const state = { settings: new Map<string, string>(), drafts: new Map<string, Row>(), releases: new Map<string, Row>(), changes: [] as Row[], audit: [] as Row[], deckItems: [] as Row[], users: [] as Row[], sis: [] as Row[], failNextWith: null as unknown, failTimes: 0 };
   const pick = (row: Row | undefined, select?: Record<string, boolean>) => (row && select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k] ?? null])) : (row ?? null));
   const matches = (row: Row, where: Record<string, unknown>) =>
     Object.entries(where).every(([k, v]) => (v && typeof v === "object" && "in" in v ? (v.in as unknown[]).includes(row[k]) : (row[k] ?? null) === v));
@@ -48,6 +48,8 @@ const db = vi.hoisted(() => {
         return { count: hit.length };
       },
     },
+    user: { findUnique: async ({ where }: { where: { id: string } }) => state.users.find((u) => u.id === where.id) ?? null },
+    initiative: { findMany: async ({ where }: { where: { planVersionId: string } }) => state.sis.filter((i) => i.planVersionId === where.planVersionId) },
     auditLog: { create: async ({ data }: { data: Row }) => (state.audit.push(data), data) },
   };
   // Rolls back on any throw, as a real transaction does.
@@ -101,6 +103,11 @@ beforeEach(() => {
   db.state.changes = [];
   db.state.audit = [];
   db.state.deckItems = [];
+  db.state.users = [{ id: "u-editor", appAccess: ["initiatives"] }, { id: "u-lead", appAccess: ["initiatives"] }, { id: "u-other", appAccess: ["initiatives"] }, { id: "u-user", appAccess: ["initiatives"] }, { id: "u-out", appAccess: [] }];
+  db.state.sis = [
+    { code: "TEST-SI-001", planVersionId: "pv1", ownerUserId: "u-lead", teamLead: "Lee Lead" },
+    { code: "TEST-SI-002", planVersionId: "pv1", ownerUserId: null, teamLead: "Oli Other" },
+  ];
   db.state.failNextWith = null;
   db.state.failTimes = 0;
 });
@@ -172,8 +179,36 @@ describe("addDraftChanges", () => {
     expect(db.state.changes).toHaveLength(0);
   });
 
-  it("refuses non-admins, a switched-off draft, empty and oversized calls, and an unknown source", async () => {
-    expect(await addDraftChanges(editor, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" })).toMatchObject({ ok: false, status: 403 });
+  it("takes each person's changes only where they may make them", async () => {
+    const si: NewChange = name("TEST-SI-001", "Alpha one", "A1");
+    const pillar: NewChange = { entity: "AREA", key: "ALPHA", field: "goal", before: "Grow alpha.", after: "Grow.", expectedBefore: "Grow alpha." };
+    const measure: NewChange = { entity: "KPI", key: "TEST:ALPHA", field: "target", before: "100", after: "120", expectedBefore: "100" };
+    const areaKpi: NewChange = { entity: "AREA", key: "ALPHA", field: "kpiTarget", before: "100", after: "120", expectedBefore: "100" };
+    const retire: NewChange = { entity: "INITIATIVE", key: "TEST-SI-001", field: "retire", before: { retiredAt: null, retiredReason: null }, after: { retiredAt: "2026-11-24", retiredReason: "Done." }, expectedBefore: { retiredAt: null, retiredReason: null } };
+    const all = { si, pillar, measure, areaKpi, retire };
+    const people = {
+      admin: [admin, ["si", "pillar", "measure", "areaKpi", "retire"]],
+      editor: [editor, ["si", "pillar"]],
+      lead: [{ id: "u-lead", name: "Lee Lead", role: "user" }, ["si"]],
+      otherLead: [{ id: "u-other", name: "Oli Other", role: "user" }, []],
+      user: [{ id: "u-user", name: "Uma User", role: "user" }, []],
+      noApp: [{ id: "u-out", name: "Lee Lead", role: "editor" }, []],
+    } as const;
+    for (const [who, [actor, may]] of Object.entries(people)) {
+      for (const [what, change] of Object.entries(all)) {
+        db.state.changes = [];
+        const r = await addDraftChanges(actor, "d1", [change], { source: "MANUAL" });
+        expect([who, what, r.ok ? "ok" : r.status]).toEqual([who, what, (may as readonly string[]).includes(what) ? "ok" : 403]);
+      }
+    }
+    // One change that isn't theirs refuses the whole call.
+    db.state.changes = [];
+    expect(await addDraftChanges(people.lead[0], "d1", [si, name("TEST-SI-002", "Alpha two", "A2")], { source: "MANUAL" })).toMatchObject({ ok: false, status: 403 });
+    expect(db.state.changes).toHaveLength(0);
+  });
+
+  it("refuses people without rights, a switched-off draft, empty and oversized calls, and an unknown source", async () => {
+    expect(await addDraftChanges({ ...editor, id: "u-user", role: "user" }, "d1", [name("TEST-SI-001", "Alpha one", "A1")], { source: "MANUAL" })).toMatchObject({ ok: false, status: 403 });
     expect(await addDraftChanges(admin, "d1", [], { source: "MANUAL" })).toMatchObject({ ok: false, status: 400 });
     const many = Array.from({ length: MAX_CHANGES_PER_CALL + 1 }, () => name("TEST-SI-001", "Alpha one", "A1"));
     expect(await addDraftChanges(admin, "d1", many, { source: "MANUAL" })).toMatchObject({ ok: false, status: 400 });

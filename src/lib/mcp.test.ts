@@ -9,12 +9,13 @@ const m = vi.hoisted(() => ({
   setSoWhats: vi.fn(async () => ({ ok: true })),
   setPillarMeasure: vi.fn(async () => ({ ok: true })),
   addSiUpdate: vi.fn(async () => ({ ok: true })),
+  setting: vi.fn(async (): Promise<{ value: string } | null> => null),
   areaFindMany: vi.fn(async () => [{ id: "a1", code: "FY27-GROW" }]),
   initiativeFindFirst: vi.fn(),
   getReviewPlan: vi.fn(),
   getReviewPeriod: vi.fn(),
   resolvePeriod: vi.fn(async () => ({ id: "2026-10", periods: ["2026-10", "2026-09"], home: "2026-10", published: ["2026-09"] })),
-  updateInitiativeCharter: vi.fn(async () => ({ ok: true })),
+  updateInitiativeCharter: vi.fn(async (): Promise<{ ok: true; draft?: { planCode: string; added: number } }> => ({ ok: true })),
   createInitiative: vi.fn(async () => ({ ok: true, id: "i9" })),
   updateInitiativeProgress: vi.fn(async () => ({ ok: true })),
   setMilestoneDone: vi.fn(async () => ({ ok: true })),
@@ -43,7 +44,7 @@ vi.mock("@/lib/initiative-edits", async (importOriginal) => ({
   addMeasureReading: m.addMeasureReading,
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { strategicArea: { findMany: m.areaFindMany }, initiative: { findFirst: m.initiativeFindFirst } },
+  prisma: { setting: { findUnique: m.setting }, strategicArea: { findMany: m.areaFindMany }, initiative: { findFirst: m.initiativeFindFirst } },
 }));
 
 import { handleMcpMessage } from "@/lib/mcp";
@@ -290,6 +291,26 @@ describe("initiative tools", () => {
     const reply = await call(editor, "update_initiative", { initiative: "m&a-01", teamLead: "Dana", baseline: null });
     expect(reply.body!.result!.isError).toBe(false);
     expect(m.updateInitiativeCharter).toHaveBeenCalledWith(editor, "i1", { teamLead: "Dana", baseline: null });
+  });
+
+  it("says when the fields went into the plan draft, and passes the draft values the caller read", async () => {
+    m.updateInitiativeCharter.mockResolvedValueOnce({ ok: true, draft: { planCode: "FY27", added: 1 } });
+    const reply = await call(editor, "update_initiative", { initiative: "M&A-01", teamLead: "Dana", expected: { teamLead: "Lee" } });
+    expect(m.updateInitiativeCharter).toHaveBeenCalledWith(editor, "i1", { teamLead: "Dana" }, undefined, { teamLead: "Lee" });
+    expect(reply.body!.result!.content[0].text).toContain("Saved to the FY27 draft. Live after an admin publishes.");
+    m.updateInitiativeCharter.mockResolvedValueOnce({ ok: true, draft: { planCode: "FY27", added: 0 } });
+    expect((await call(editor, "update_initiative", { initiative: "M&A-01", teamLead: "Dana" })).body!.result!.content[0].text).toContain("Nothing to change");
+    expect((await call(editor, "update_initiative", { initiative: "M&A-01", teamLead: "Dana" })).body!.result!.content[0].text).toContain("Saved M&A-01.");
+  });
+
+  it("offers get_plan_draft only while the plan draft is on", async () => {
+    expect(await toolNames(admin)).not.toContain("get_plan_draft");
+    const off = await call(viewer, "get_plan_draft");
+    const unknown = await call(viewer, "no_such_tool");
+    expect(off.body!.error?.code).toBe(unknown.body!.error?.code);
+    m.setting.mockResolvedValue({ value: "on" });
+    expect(await toolNames(readOnly)).toContain("get_plan_draft");
+    m.setting.mockResolvedValue(null);
   });
 
   it("names an unknown initiative instead of editing", async () => {

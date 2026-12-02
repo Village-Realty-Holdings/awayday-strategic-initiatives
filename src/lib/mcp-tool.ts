@@ -22,6 +22,8 @@ export type Tool<S extends z.ZodObject = z.ZodObject> = {
   access: Access;
   /** Removes something (shown to clients as destructive). */
   destructive?: boolean;
+  /** When given and false, the tool isn't offered at all (a feature that is off). */
+  available?: () => Promise<boolean>;
   input: S;
   run: (actor: McpActor, args: z.infer<S>) => Promise<ToolOutput>;
 };

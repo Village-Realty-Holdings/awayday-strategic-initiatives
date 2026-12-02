@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { str, lines } from "@/lib/form";
 import { audit } from "@/lib/audit";
 import { getActivePlan } from "@/lib/active-plan";
+import { areaTarget, DRAFT_SWITCHED, saveAreaForm, savedToDraft } from "@/lib/plan-draft-edits";
 import { requireEditor } from "@/lib/session";
 import {
   addSiUpdate,
@@ -78,6 +79,10 @@ export async function editStrategicArea(fd: FormData): Promise<EditResult> {
   const id = str(fd, "areaId") ?? "";
   const before = await prisma.strategicArea.findUnique({ where: { id }, select: { planVersionId: true, name: true, goal: true, owner: true } });
   if (!plan || !before || before.planVersionId !== plan.id) return { ok: false, error: "That pillar is not in the active plan." };
+  const target = await areaTarget(id);
+  if (target.kind === "error") return { ok: false, error: target.error };
+  // A form filled with draft values must never be saved live, nor one with live values into the draft.
+  if ((target.kind === "draft") !== fd.has("draftShown")) return { ok: false, error: DRAFT_SWITCHED };
   const name = str(fd, "name")?.slice(0, 120);
   if (!name) return { ok: false, error: "Give the pillar a name." };
   const after = { name, goal: str(fd, "goal")?.slice(0, 1000) ?? null, owner: str(fd, "owner")?.slice(0, 200) ?? null };
@@ -85,6 +90,13 @@ export async function editStrategicArea(fd: FormData): Promise<EditResult> {
   if (fd.has("value") || fd.has("pillarStatus")) {
     const measure = await setPillarMeasure(session.user, measureInput(fd));
     if (!measure.ok) return measure;
+  }
+  if (target.kind === "draft") {
+    // While the plan draft holds the pillar, its own fields save there; the month's measure above is live.
+    const saved = await saveAreaForm({ id: session.user.id, name: session.user.name, role: session.user.role }, target, { shown: fd.get("draftShown"), fields: { name: str(fd, "name"), goal: str(fd, "goal"), owner: str(fd, "owner") } });
+    if (!saved.ok) return { ok: false, error: fd.has("value") || fd.has("pillarStatus") ? `The month's measure was saved, but not the pillar: ${saved.error}` : saved.error };
+    revalidateReview();
+    return saved.added > 0 ? { ok: true, message: savedToDraft(target.plan.code) } : { ok: true };
   }
   await prisma.strategicArea.update({ where: { id }, data: after });
   await audit(session.user.id, "UPDATE", "StrategicArea", id, { before: { name: before.name, goal: before.goal, owner: before.owner }, after });

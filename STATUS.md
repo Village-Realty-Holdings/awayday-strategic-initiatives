@@ -1,5 +1,40 @@
 # Status
 
+## Local, not pushed: P6, the plan draft for everyone (2026-12-02, branch `feat/plan-draft-everyone`)
+
+- **Needs engineering review under AGENTS.md §1** (it changes MCP write
+  behaviour, edit paths and the draft's permission checks). Built locally for
+  Angel to test first; no push, PR or production step, no schema change, no new
+  dependency. Builds on A-2 (`stable/si-a2`).
+- **With `plan.draft` off nothing changes:** every form and MCP
+  `update_initiative` writes live as before, and the new pages, navigation item,
+  notices and MCP tool are hidden. Pinned by tests.
+- **With it on,** the charter form, the pillar form (name, owner, objective) and
+  MCP `update_initiative` write changes into the active plan's draft through
+  `addChangesIn` (its lock, stale check, charter rules and audit) and nothing
+  live (`src/lib/plan-draft-edits.ts`, `plan-draft-form.ts`). A form carries the
+  values it showed: only what the person changed is written, and a field someone
+  else changed since is refused. A form filled with draft values is never saved
+  live, or the reverse, when the setting flips while it is open.
+- **Who may write** (`src/lib/plan-draft-access.ts`, checked in the write
+  transaction): admins anything; editors an SI's charter and a pillar's name,
+  objective and owner; an SI's own lead that SI's charter (read from the live
+  SI); nobody else, and no one without app access. Undo: your own change (editors)
+  or any you could make; redo: what you could make, and a restore's only by
+  admins; step back: only if every change after the point is yours to undo.
+  MCP stays editors and admins. Publish, restore and the deck review stay admin.
+- **Plan draft › Changes** (`/plan/draft/changes`): the list with filters,
+  Undo, Step back to here (confirmed, exactly what was listed) and Redo, and a
+  banner when someone else changed the draft (checked every 30 s while in view).
+- **MCP `get_plan_draft`:** read access, hidden while the setting is off; pages
+  of at most 50 changes, long values cut.
+- **Still live, by design or left:** SI status, updates, progress, measures,
+  ELT asks, the month's pillar value; adding and removing single milestones,
+  dependencies and action items on the SI page and over MCP; creating, retiring
+  and deleting SIs; plan mission, goal and values; and any SI the draft doesn't hold
+  (made in the app, or of another plan). The publish preview flags live
+  changes to what the draft holds.
+
 ## Local, not pushed: Fill gaps with AI on the deck review, A-2 (2026-12-02, branch `feat/deck-ai-draft`)
 
 - **Built locally for Angel to test first;** no push, PR or production step, no

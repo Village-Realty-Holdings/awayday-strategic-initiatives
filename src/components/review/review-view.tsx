@@ -8,7 +8,9 @@ import { areaMatches, BRAND_CHURN_AREA, chartAreaCode, type TrendChart } from "@
 import { addDaysIso, DETAILS_SCOPE, FINANCIALS_SCOPE, fmtLong, NOT_CONFIGURED_LABEL, ragLabel, ragTone, NOTES_SCOPE, READING_SCOPE, STATUS_GAP_TEXT, SUMMARY_SCOPE, type Rag, type ReviewArea, type ReviewMeasure, type ReviewMilestone, type ReviewSecondaryFigure, type SoWhat } from "@/lib/review-model";
 import { AsksByLeaderToggle } from "./asks-by-leader";
 import { DataTable } from "./data-table";
-import { AreaEditor, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor } from "./edit-dialogs";
+import type { ReviewDraft } from "@/lib/plan-draft-edits";
+import { DraftNotice } from "@/components/draft-notice";
+import { AreaEditor, type AreaDraft, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor } from "./edit-dialogs";
 import { Editable, EditModeBar, EditModeProvider, EditModeToggle, EditOnly } from "./edit-mode";
 import { ChatToggle, ReviewChatRoot } from "./review-chat";
 import { PeriodSwitcher } from "./period-switcher";
@@ -189,13 +191,13 @@ function eyebrow(area: ReviewArea): string {
 }
 
 /** The area's own fields in Edit Mode; areas synthesised from a plan without StrategicArea rows have none to edit. */
-function EditableArea({ area, periodId, periodLabel, className, children }: { area: ReviewArea; periodId: string; periodLabel: string; className?: string; children: ReactNode }) {
+function EditableArea({ area, periodId, periodLabel, draft, className, children }: { area: ReviewArea; draft?: AreaDraft; periodId: string; periodLabel: string; className?: string; children: ReactNode }) {
   if (!area.id) return <div className={className}>{children}</div>;
   return (
     <Editable
       label={area.name}
       className={className}
-      editor={<AreaEditor areaId={area.id} eyebrow={eyebrow(area)} name={area.name} goal={area.goal} owner={area.owner} measure={area.measure} periodId={periodId} periodLabel={periodLabel} isPillar={area.kind === "VALUE_DRIVER"} />}
+      editor={<AreaEditor areaId={area.id} eyebrow={eyebrow(area)} name={area.name} goal={area.goal} owner={area.owner} measure={area.measure} periodId={periodId} periodLabel={periodLabel} isPillar={area.kind === "VALUE_DRIVER"} draft={draft} />}
     >
       {children}
     </Editable>
@@ -229,8 +231,10 @@ function AreaSection({
   cited,
   sources,
   showSource = false,
+  draft,
 }: {
   area: ReviewArea;
+  draft?: AreaDraft;
   soWhats: SoWhat[];
   periodId: string;
   periodLabel: string;
@@ -250,7 +254,7 @@ function AreaSection({
   const summary = areaStatusSummary(scorecard);
   return (
     <Card id={anchor(area)} data-review-scope={area.code} className="scroll-mt-20 gap-0 p-5">
-      <EditableArea area={area} periodId={periodId} periodLabel={periodLabel}>
+      <EditableArea area={area} periodId={periodId} periodLabel={periodLabel} draft={draft}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-micro font-semibold uppercase tracking-eyebrow text-ink-faint">
@@ -326,7 +330,7 @@ function AreaSection({
                   </p>
                 )}
               </EditableMeasure>
-              <EditableArea area={area} periodId={periodId} periodLabel={periodLabel}>
+              <EditableArea area={area} periodId={periodId} periodLabel={periodLabel} draft={draft}>
                 <dl className="grid gap-3 text-xs sm:grid-cols-2">
                   <div>
                     <dt className="font-semibold text-ink">Target</dt>
@@ -486,6 +490,7 @@ export function ReviewView({
   canEdit = false,
   aiAvailable = false,
   pillarLayout = DEFAULT_PILLAR_LAYOUT,
+  draft = null,
 }: {
   plan: ReviewPlan;
   period: ReviewPeriod;
@@ -502,7 +507,14 @@ export function ReviewView({
   aiAvailable?: boolean;
   /** How pillar and enabler figures are laid out (Admin › Reference, or `?layout=`). */
   pillarLayout?: PillarLayout;
+  /** The plan draft, for editors while it is on: what is unpublished, and the pillar values its forms edit. */
+  draft?: ReviewDraft | null;
 }) {
+  const held = draft && draft.planId === plan.id ? draft : null;
+  const areaDraft = (a: ReviewArea): AreaDraft | undefined => {
+    const shown = held && Object.hasOwn(held.areas, a.code) ? held.areas[a.code] : undefined;
+    return held && shown ? { planCode: held.planCode, shown, max: held.max } : undefined;
+  };
   const pillars = plan.areas.filter((a) => a.kind === "VALUE_DRIVER");
   const enablers = plan.areas.filter((a) => a.kind === "ENABLER");
   const sis = plan.areas.flatMap((a) => a.sis);
@@ -597,6 +609,8 @@ export function ReviewView({
         }
       />
 
+      {held && <DraftNotice planCode={held.planCode} count={held.openChanges} className="-mt-4" />}
+
       <section aria-labelledby="where-to-go-title" className="-mt-4 grid gap-3 border-y border-border py-4 sm:grid-cols-[minmax(8rem,0.7fr)_1fr_1fr] sm:items-center sm:gap-6">
         <h2 id="where-to-go-title" className="text-sm font-semibold text-ink">Where to go</h2>
         <Link href="/" aria-current="page" className="group rounded-md p-2 -mx-2 hover:bg-surface-2">
@@ -658,7 +672,7 @@ export function ReviewView({
             const tone = a.measure ? ragTone(a.measure.rag) : null;
             const houseSummary = areaStatusSummary(report.scorecards[a.code]);
             return (
-              <EditableArea key={a.code} area={a} periodId={period.id} periodLabel={period.label} className="flex flex-col">
+              <EditableArea key={a.code} area={a} periodId={period.id} periodLabel={period.label} draft={areaDraft(a)} className="flex flex-col">
                 <a
                   href={`#${anchor(a)}`}
                   className={`strategy-house__pillar flex-1 ${tone ? `strategy-house__pillar--${tone}` : ""}`}
@@ -713,7 +727,7 @@ export function ReviewView({
         {enablers.length > 0 && (
           <div className="strategy-house__enablers" style={{ "--house-cols": enablers.length } as CSSProperties}>
             {enablers.map((a) => (
-              <EditableArea key={a.code} area={a} periodId={period.id} periodLabel={period.label} className="flex flex-col">
+              <EditableArea key={a.code} area={a} periodId={period.id} periodLabel={period.label} draft={areaDraft(a)} className="flex flex-col">
                 <a href={`#${anchor(a)}`} className="flex-1">
                   <span className="font-semibold text-ink">{a.name}</span>
                   {a.ownerLine && <span className="block text-note text-ink-muted">{a.ownerLine}</span>}
@@ -854,6 +868,7 @@ export function ReviewView({
         {pillars.map((a) => (
           <AreaSection
             showSource={canEdit}
+            draft={areaDraft(a)}
             key={a.code}
             area={a}
             soWhats={period.areaSoWhats[a.code] ?? []}
@@ -876,6 +891,7 @@ export function ReviewView({
           {enablers.map((a) => (
             <AreaSection
               showSource={canEdit}
+              draft={areaDraft(a)}
               key={a.code}
               area={a}
               soWhats={period.areaSoWhats[a.code] ?? []}

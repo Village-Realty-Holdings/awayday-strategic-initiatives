@@ -4,7 +4,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { flash } from "@/lib/flash";
 import { publishDraft, restoreVersion, type DriftChoice } from "@/lib/plan-publish-db";
-import { requireSession } from "@/lib/session";
+import { requireApp, requireSession } from "@/lib/session";
+import { activeDraft, redoDraftChange, stepBackExactly, undoDraftChanges, undoExactly, type DraftResult, type Tx } from "@/lib/plan-draft-db";
+import { filterQuery, readFilters } from "@/lib/plan-draft-list";
+import { prisma } from "@/lib/prisma";
 
 // Publish and restore (design §7; PR P4). Admins only: requireSession refuses
 // anyone else, and the service checks the role and the `plan.draft` setting
@@ -46,4 +49,53 @@ export async function restoreAction(fd: FormData): Promise<void> {
     revalidatePath("/plan/draft", "layout");
     redirect("/plan/draft/versions");
   }
+}
+
+// Undo, step back and redo (design §5, §9; PR P6). Anyone with app access can
+// call them; the draft checks, under its lock, that each change is theirs to
+// undo or redo (plan-draft-access.ts), and that the setting is still on.
+
+const LIST = "/plan/draft/changes";
+
+/** The Changes list as the person had it filtered; rebuilt from known filters, so it can't lead anywhere else. */
+const listPath = (fd: FormData, extra: Record<string, string> = {}) => {
+  const query = new URLSearchParams(filterQuery(readFilters(Object.fromEntries(new URLSearchParams(String(fd.get("list") ?? ""))))).slice(1));
+  for (const [k, v] of Object.entries(extra)) query.set(k, v);
+  const s = query.toString();
+  return s ? `${LIST}?${s}` : LIST;
+};
+
+/** The person, once the form's draft is the active plan's (seqs and ids are one draft's own). */
+async function onDraft(fd: FormData, work: (actor: { id: string; name: string; role?: string | null }, draftId: string) => Promise<DraftResult>, done: (result: never) => string): Promise<void> {
+  const { user } = await requireApp("initiatives");
+  const draft = await activeDraft(prisma as unknown as Tx);
+  const draftId = String(fd.get("draftId") ?? "");
+  const result: DraftResult = !draft || draft.draftId !== draftId ? { ok: false, error: "The plan draft isn't available any more. Reload the page.", status: 404 } : await work({ id: user.id, name: user.name ?? user.email ?? "User", role: user.role }, draftId);
+  if (!result.ok) {
+    // Later changes depend on it: list them for the person to confirm.
+    const change = fd.get("change");
+    if (result.conflict?.cascade && typeof change === "string") redirect(listPath(fd, { undo: change }));
+    redirect(listPath(fd, { error: result.error.slice(0, 300) }));
+  }
+  await flash(done(result as never));
+  revalidatePath("/", "layout");
+  redirect(listPath(fd));
+}
+
+const ids = (fd: FormData) => fd.getAll("id").map(String).slice(0, 5000);
+const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
+
+/** Undo one change (with its batch), or exactly the changes a confirmation listed. */
+export async function undoAction(fd: FormData): Promise<void> {
+  const listed = ids(fd);
+  await onDraft(fd, (actor, draftId) => (listed.length > 0 ? undoExactly(actor, draftId, listed) : undoDraftChanges(actor, draftId, [String(fd.get("change") ?? "")])), (r: { ids: string[] }) => `Undid ${changes(r.ids.length)}.`);
+}
+
+/** Undo every change after a point: exactly those the confirmation listed. */
+export async function stepBackAction(fd: FormData): Promise<void> {
+  await onDraft(fd, (actor, draftId) => stepBackExactly(actor, draftId, Number(fd.get("seq")), ids(fd)), (r: { ids: string[] }) => `Stepped back: undid ${changes(r.ids.length)}.`);
+}
+
+export async function redoAction(fd: FormData): Promise<void> {
+  await onDraft(fd, (actor, draftId) => redoDraftChange(actor, draftId, String(fd.get("change") ?? "")), (r: { ids: string[] }) => `Redid ${changes(r.ids.length)}.`);
 }

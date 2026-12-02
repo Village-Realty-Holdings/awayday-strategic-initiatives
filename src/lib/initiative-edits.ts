@@ -7,6 +7,7 @@ import { canEdit } from "@/lib/roles";
 import { effortToLift, quadrantFor, valueFromDollars } from "@/lib/initiatives";
 import { initiativeOwnerMatches } from "@/lib/review-model";
 import { derivedPct, MEASURE_KINDS, MEASURE_UNITS, parseMeasureValue } from "@/lib/measures";
+import { DRAFT_SWITCHED, saveCharterFields, siTarget } from "@/lib/plan-draft-edits";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -20,9 +21,13 @@ import type { Actor } from "@/lib/review-edits";
 // - An SI's own lead: its measures and readings, and marking its milestones
 //   and action items done.
 // - A milestone's or action item's owner: marking it done.
+//
+// While the plan draft is on, charter fields of an SI it holds go into the
+// draft instead of live (lib/plan-draft-edits.ts). Everything else stays live.
 // ---------------------------------------------------------------------------
 
-export type InitiativeEditResult = { ok: true; id?: string } | { ok: false; error: string; reason?: "conflict" | "code" | "duplicate" | "area" };
+/** `draft`: the edit went into this plan's draft (so many changes), not live. */
+export type InitiativeEditResult = { ok: true; id?: string; draft?: { planCode: string; added: number } } | { ok: false; error: string; reason?: "conflict" | "code" | "duplicate" | "area" };
 
 export const ACTION_KINDS = ["DEPENDENCY", "ACTION"] as const;
 export const ELT_KINDS = ["SUPPORT", "INVESTMENT"] as const;
@@ -74,9 +79,23 @@ function charterData(fields: CharterInput) {
 
 export const CONFLICT_ERROR = "Someone else saved this initiative since you loaded it. Reload it and try again.";
 
-/** Edit the charter fields. `expectedUpdatedAt` (ISO) refuses the save if someone saved since. */
-export async function updateInitiativeCharter(actor: Actor, initiativeId: string, fields: CharterInput, expectedUpdatedAt?: string): Promise<InitiativeEditResult> {
+/**
+ * Edit the charter fields. `expectedUpdatedAt` (ISO) refuses the save if someone saved since.
+ * While the plan draft holds the SI, the fields go into the draft; `expected` is then what
+ * the caller read there (see saveCharterFields).
+ */
+export async function updateInitiativeCharter(actor: Actor, initiativeId: string, fields: CharterInput, expectedUpdatedAt?: string, expected?: CharterInput): Promise<InitiativeEditResult> {
   if (!canEdit(actor.role)) return NOT_EDITOR;
+  const target = await siTarget(initiativeId);
+  if (target.kind === "error") return { ok: false, error: target.error };
+  if (target.kind === "draft") {
+    // A caller with live values (expectedUpdatedAt) worked from a live form: they aren't the draft's.
+    if (expectedUpdatedAt) return { ok: false, error: DRAFT_SWITCHED, reason: "conflict" };
+    const saved = await saveCharterFields(actor, target, fields, expected);
+    if (!saved.ok) return { ok: false, error: saved.error };
+    revalidateInitiatives();
+    return { ok: true, id: initiativeId, draft: { planCode: target.plan.code, added: saved.added } };
+  }
   const before = await prisma.initiative.findUnique({ where: { id: initiativeId } });
   if (!before) return NO_INITIATIVE;
   if (expectedUpdatedAt && before.updatedAt.toISOString() !== expectedUpdatedAt) return { ok: false, error: CONFLICT_ERROR, reason: "conflict" };

@@ -44,7 +44,7 @@ function EditForm({
       try {
         const result = await action(fd);
         if (!result.ok) return setError(result.error);
-        toast.success("Saved");
+        toast.success(result.message ?? "Saved");
         close();
       } catch {
         setError("Couldn't save. Check your connection and try again.");
@@ -157,6 +157,9 @@ export function SoWhatsEditor({ periodId, scope, scopeLabel, items }: { periodId
   );
 }
 
+/** A pillar as the plan draft holds it, with the draft's length limits. */
+export type AreaDraft = { planCode: string; shown: { name: string | null; goal: string | null; owner: string | null }; max: { name: number; goal: number; owner: number } };
+
 export function AreaEditor({
   areaId,
   eyebrow,
@@ -167,6 +170,7 @@ export function AreaEditor({
   periodId,
   periodLabel,
   isPillar = false,
+  draft,
 }: {
   areaId: string;
   eyebrow: string;
@@ -178,28 +182,33 @@ export function AreaEditor({
   periodId?: string;
   periodLabel?: string;
   isPillar?: boolean;
+  /** The plan draft's values, when the name, owner and objective save there: shown instead of the live ones. */
+  draft?: AreaDraft;
 }) {
   const { locked } = useEditMode();
   const showMeasure = Boolean(measure?.kpiId && periodId && periodLabel);
+  const shown = draft?.shown ?? { name, goal, owner };
+  const max = draft?.max ?? { name: 120, goal: 1000, owner: 200 };
   return (
     <EditForm
       title={`Edit ${name}`}
       description={
-        showMeasure
+        (showMeasure
           ? `${eyebrow} of the active plan. The measure and target come from the KPI definitions; the value and status are for ${periodLabel}.`
-          : `${eyebrow} of the active plan. The measure and target come from the KPI definitions.`
+          : `${eyebrow} of the active plan. The measure and target come from the KPI definitions.`) +
+        (draft ? ` The name, owner and objective go to the ${draft.planCode} draft and are live after an admin publishes.` : "")
       }
       action={editStrategicArea}
-      hidden={showMeasure ? { areaId, periodId: periodId! } : { areaId }}
+      hidden={{ areaId, ...(showMeasure ? { periodId: periodId! } : {}), ...(draft ? { draftShown: JSON.stringify(draft.shown) } : {}) }}
     >
       <Field label="Name">
-        <Input name="name" defaultValue={name} maxLength={120} required />
+        <Input name="name" defaultValue={shown.name ?? ""} maxLength={max.name} required />
       </Field>
-      <Field label="Owner" hint="Blank shows the SI leads instead.">
-        <Input name="owner" defaultValue={owner ?? ""} maxLength={200} />
+      <Field label="Owner" hint={draft ? undefined : "Blank shows the SI leads instead."}>
+        <Input name="owner" defaultValue={shown.owner ?? ""} maxLength={max.owner} required={Boolean(draft?.shown.owner)} />
       </Field>
       <Field label="Objective">
-        <Textarea name="goal" rows={3} defaultValue={goal ?? ""} maxLength={1000} />
+        <Textarea name="goal" rows={3} defaultValue={shown.goal ?? ""} maxLength={max.goal} required={Boolean(draft?.shown.goal)} />
       </Field>
       {showMeasure && measure && (
         <section className="flex flex-col gap-4 border-t border-border pt-4">

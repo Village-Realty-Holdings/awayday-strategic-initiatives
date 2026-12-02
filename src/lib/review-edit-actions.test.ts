@@ -48,6 +48,8 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("@/lib/prisma", () => {
   const prisma = {
+    // The plan draft is off: forms save live (plan-draft-edits.pg.test.ts covers it on).
+    setting: { findUnique: async () => null },
     planVersion: { findUnique: m.planFindUnique, update: m.planUpdate },
     reviewPeriod: { findUnique: m.periodFindUnique, upsert: m.periodUpsert },
     reviewSoWhat: { deleteMany: m.soWhatDeleteMany, createMany: m.soWhatCreateMany },

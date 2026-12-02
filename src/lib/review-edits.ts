@@ -23,7 +23,8 @@ import { recordManualInput, type ManualParts } from "@/lib/review-manual-input";
 
 export type Actor = { id: string; name: string; role?: string | null };
 
-export type EditResult = { ok: true } | { ok: false; error: string };
+/** `message`: what the form says instead of "Saved". */
+export type EditResult = { ok: true; message?: string } | { ok: false; error: string };
 
 export const LOCKED: EditResult = { ok: false, error: "This month is published. Unpublish it on the review editor to make changes." };
 const FORBIDDEN: EditResult = { ok: false, error: "Only admins and editors can change the review." };

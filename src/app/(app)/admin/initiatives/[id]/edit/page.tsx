@@ -4,7 +4,9 @@ import { Alert } from "@/components/ui/alert";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { prisma } from "@/lib/prisma";
 import { getAiFeatures } from "@/lib/ai-features";
-import { requireEditor } from "@/lib/session";
+import { mayEditCharter, siTarget } from "@/lib/plan-draft-edits";
+import { FORM_MAX, formatByWhen, formTables, shownCharter } from "@/lib/plan-draft-form";
+import { canEdit, requireEditor, requireSession } from "@/lib/session";
 import { InitiativeForm } from "@/components/initiative-form";
 import { updateInitiative } from "@/app/(app)/initiatives/actions";
 import { getCimKpiMap } from "@/lib/strategy-reference-data";
@@ -13,10 +15,6 @@ import { BreadcrumbTitle } from "@/components/shell/breadcrumbs";
 
 export const dynamic = "force-dynamic";
 
-// A dependency's stored date, back in the charter's "30 Oct 2026" style.
-const formatByWhen = (d: Date | null) =>
-  d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "";
-
 export default async function EditInitiativePage({
   params,
   searchParams,
@@ -24,8 +22,12 @@ export default async function EditInitiativePage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ conflict?: string; error?: string }>;
 }) {
-  await requireEditor();
   const { id } = await params;
+  // While the plan draft holds this SI the form edits the draft, and the SI's own lead may use it too.
+  const { user } = await requireSession();
+  const target = await siTarget(id);
+  const actor = { id: user.id, name: user.name, role: user.role };
+  if (target.kind !== "draft" || !(canEdit(user.role) || (await mayEditCharter(actor, target)))) await requireEditor();
   const { conflict, error } = await searchParams;
   const initiative = await prisma.initiative.findUnique({
     where: { id },
@@ -46,7 +48,8 @@ export default async function EditInitiativePage({
   ]);
   // Owners are people from the People directory.
   const owners = [...new Set(roster.map((r) => r.name).filter(Boolean))].sort() as string[];
-  const charter = {
+  const held = target.kind === "draft" ? { ...target, shown: shownCharter(target.si) } : null;
+  const charter = held ? formTables(held.shown.tables) : {
     risks: initiative.riskLog.map((r) => ({ id: r.id, risk: r.risk, mitigation: r.mitigation ?? "", owner: r.owner ?? "" })),
     dependencies: initiative.actionItems.map((a) => ({ id: a.id, need: a.title, fromWhom: a.owner, byWhen: a.byWhen ?? formatByWhen(a.dueAt) })),
     milestones: initiative.milestones.map((m) => ({ id: m.id, title: m.title, owner: m.owner ?? "", dueAt: m.dueAt ? m.dueAt.toISOString().slice(0, 10) : "" })),
@@ -59,7 +62,11 @@ export default async function EditInitiativePage({
         back={{ href: `/initiatives/${id}`, label: "charter" }}
         eyebrow={<span className="tabular">{initiative.code}</span>}
         title="Edit initiative"
-        description={<>{initiative.name}. Changes are recorded in the audit log.</>}
+        description={
+          held
+            ? <>{held.shown.fields.name ?? initiative.name}. Saving goes to the {held.plan.code} draft; it is live after an admin publishes.</>
+            : <>{initiative.name}. Changes are recorded in the audit log.</>
+        }
       />
       <div className="w-full max-w-section">
 
@@ -67,8 +74,9 @@ export default async function EditInitiativePage({
           <Alert variant="warn" className="mb-4">
             <TriangleAlert size={16} aria-hidden />
             <span>
-              Someone else saved this initiative while you were editing. The latest version is loaded
-              below; review it and re-apply your changes.
+              {held
+                ? "Someone else changed the same field in the draft while you were editing. The draft's latest values are loaded below; review them and re-apply your changes."
+                : "Someone else saved this initiative while you were editing. The latest version is loaded below; review it and re-apply your changes."}
             </span>
           </Alert>
         )}
@@ -80,7 +88,22 @@ export default async function EditInitiativePage({
           </Alert>
         )}
 
+        {target.kind === "error" && (
+          <Alert variant="risk" className="mb-4">
+            <TriangleAlert size={16} aria-hidden />
+            {target.error}
+          </Alert>
+        )}
+
+        {held?.si.retiredAt && (
+          <Alert variant="warn" className="mb-4">
+            <TriangleAlert size={16} aria-hidden />
+            {held.code} is retired in the draft. Bring it back there before editing its charter.
+          </Alert>
+        )}
+
         <InitiativeForm
+          planDraft={held ? { shown: held.shown, max: FORM_MAX } : undefined}
           aiDraft={(await getAiFeatures()).available}
           action={updateInitiative}
           initiative={initiative}

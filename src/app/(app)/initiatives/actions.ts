@@ -12,7 +12,11 @@ import { parseDollars } from "@/lib/initiatives";
 import { initiativeOwnerMatches } from "@/lib/review-model";
 import { diffRows, parseDependencyRows, parseMilestoneRows, parseRiskRows, splitByWhen } from "@/lib/charter-rows";
 import * as edits from "@/lib/initiative-edits";
+import type { Table } from "@/lib/charter-import-plan";
+import { DRAFT_SWITCHED, saveCharterForm, siTarget, type SiTarget } from "@/lib/plan-draft-edits";
+import type { Actor } from "@/lib/review-edits";
 
+const actorOf = (session: { user: { id: string; name: string; role?: string | null } }): Actor => ({ id: session.user.id, name: session.user.name, role: session.user.role });
 
 // Money inputs may carry "$", commas, "M"/"K" — normalize to a plain number.
 function money(fd: FormData, key: string): number | null {
@@ -99,9 +103,39 @@ async function back(initiativeId: string, result: Result, success?: string): Pro
   redirect(`/initiatives/${initiativeId}`);
 }
 
+/** A charter form into the plan draft: only what the person changed; live rows aren't touched. */
+async function updateInitiativeInDraft(actor: Actor, target: SiTarget, id: string, formData: FormData): Promise<never> {
+  const tables: Partial<Record<Table, string>> = {};
+  for (const [table, key] of [["risks", "risksJson"], ["dependencies", "dependenciesJson"], ["milestones", "milestonesJson"]] as const) {
+    if (formData.has(key)) tables[table] = str(formData, key) ?? "";
+  }
+  const result = await saveCharterForm(actor, target, { shown: formData.get("draftShown"), fields: { ...parseFields(formData), name: str(formData, "name") }, tables });
+  if (!result.ok) {
+    // Someone changed the same field in the draft since this form was loaded.
+    if (result.conflict && "current" in result.conflict) redirect(`/admin/initiatives/${id}/edit?conflict=1`);
+    await flash(result.error, "error");
+    redirect(`/admin/initiatives/${id}/edit`);
+  }
+  if (result.added === 0) {
+    await flash("Nothing changed");
+    redirect(`/initiatives/${id}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/initiatives/${id}?draft=saved`);
+}
+
 export async function updateInitiative(formData: FormData) {
-  const session = await requireEditor();
   const id = String(formData.get("id"));
+  // While the plan draft holds this SI its charter saves there (an SI's own lead may too; the draft checks who).
+  const person = await requireSession();
+  const target = await siTarget(id);
+  if (target.kind === "draft") await updateInitiativeInDraft(actorOf(person), target, id, formData);
+  const session = await requireEditor();
+  // A form filled with draft values must never be saved live.
+  if (target.kind === "error" || formData.has("draftShown")) {
+    await flash(target.kind === "error" ? target.error : DRAFT_SWITCHED, "error");
+    redirect(`/admin/initiatives/${id}/edit`);
+  }
   const result = await edits.updateInitiativeCharter(session.user, id, parseFields(formData), String(formData.get("updatedAt")));
   if (!result.ok) {
     // Optimistic concurrency: someone else saved since this form was loaded.

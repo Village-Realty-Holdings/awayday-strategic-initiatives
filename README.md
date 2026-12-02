@@ -139,8 +139,9 @@ The app is an MCP server at **`https://awayday-strategic-initiatives.tech-dd8.wo
 | `add_si_update` | editors, admins, the SI's lead | Records an SI's monthly status, progress and next steps |
 | `list_initiatives` | everyone | Lists the active plan's SIs (code, pillar, lead, status, % complete), optionally for one pillar |
 | `get_initiative` | everyone | Returns one SI in full: charter, progress, milestones, action items, ELT asks, measures with recent values, latest updates, and the item ids the other tools take |
+| `get_plan_draft` | everyone, while the plan draft is on | Reads the unpublished plan draft, one bounded page of changes at a time |
 | `create_initiative` | admins | Adds an SI to the active plan |
-| `update_initiative` | editors, admins | Edits the charter: name, leads, objective, KPI and target, baseline, EBITDA value, investment cost |
+| `update_initiative` | editors, admins | Edits the charter: name, leads, objective, KPI and target, baseline, EBITDA value, investment cost. While the plan draft is on, into the draft instead of live |
 | `update_initiative_progress` | editors, admins | Sets value created and value to create (e.g. "$1.5M") |
 | `add_milestone`, `update_milestone`, `remove_milestone` | editors, admins | Manages milestones |
 | `set_milestone_done` | editors, admins, the milestone's owner, the SI's lead | Marks a milestone done or reopens it |

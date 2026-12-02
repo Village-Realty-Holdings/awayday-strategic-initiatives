@@ -34,6 +34,17 @@ export async function planDraftEnabled(db: Pick<Tx, "setting">): Promise<boolean
   return row?.value === "on";
 }
 
+export type ActiveDraft = { draftId: string; plan: { id: string; code: string; title: string } };
+
+/** The active plan's draft, while the setting is on; null means edits and deck reviews work against live, as before. */
+export async function activeDraft(db: Tx): Promise<ActiveDraft | null> {
+  if (!(await planDraftEnabled(db))) return null;
+  const plan = await db.planVersion.findFirst({ where: { active: true }, orderBy: { updatedAt: "desc" }, select: { id: true, code: true, title: true } });
+  if (!plan) return null;
+  const draft = await db.planDraft.findUnique({ where: { planVersionId: plan.id }, select: { id: true } });
+  return draft ? { draftId: draft.id, plan } : null;
+}
+
 type ChangeRow = {
   id: string;
   seq: number;

@@ -7,6 +7,7 @@ import { getReviewPeriod, getReviewPlan, resolvePeriod } from "@/lib/review-data
 import { getReviewedReport } from "@/lib/review-report-data";
 import { todayIso } from "@/lib/review-model";
 import { parsePillarLayout } from "@/lib/review-layout";
+import { reviewDraft } from "@/lib/plan-draft-edits";
 import { getPillarLayout } from "@/lib/review-layout-data";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +26,6 @@ export default async function ReviewPeriodPage({
     const override = parsePillarLayout(Array.isArray(layout) ? layout[0] : layout);
     redirect(override ? `/?layout=${override}` : "/");
   }
-  const [plan, period, report, pillarLayout] = await Promise.all([getReviewPlan(id), getReviewPeriod(id), getReviewedReport(id), getPillarLayout(layout)]);
-  return <ReviewView plan={plan} period={period} periods={periods} home={home} report={report} pillarLayout={pillarLayout} today={todayIso()} canAuthor={session.user.role === "admin"} canEdit={canEdit(session.user.role)} aiAvailable={session.user.role === "admin" && (await getAiFeatures()).available} />;
+  const [plan, period, report, pillarLayout, draft] = await Promise.all([getReviewPlan(id), getReviewPeriod(id), getReviewedReport(id), getPillarLayout(layout), canEdit(session.user.role) ? reviewDraft() : null]);
+  return <ReviewView plan={plan} period={period} periods={periods} home={home} report={report} pillarLayout={pillarLayout} draft={draft} today={todayIso()} canAuthor={session.user.role === "admin"} canEdit={canEdit(session.user.role)} aiAvailable={session.user.role === "admin" && (await getAiFeatures()).available} />;
 }

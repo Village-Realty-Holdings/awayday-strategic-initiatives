@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { deckLabels, NEW_SI, type DeckContent, type DeckMapping, type StoredPlan } from "@/lib/deck-charters";
 import { isAiKey, isProposal, isWaiting, itemToken, namesRetirement, PROPOSES, proposalState, quoteNote, retireChange, retiringCode, sameProposal, storedFromState, type Proposal } from "@/lib/deck-draft";
 import { DECK_SELECT, deckChanges, readDeckInDraft, refreshInDraft, type DeckInDraft, type DeckRow } from "@/lib/deck-draft-plan";
-import { addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, mayWriteDraft, planDraftEnabled, run, undoChangesIn, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
+import { activeDraft, addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, mayWriteDraft, run, undoChangesIn, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
 import { getAiFeatures } from "@/lib/ai-features";
 import { prisma } from "@/lib/prisma";
 import type { Actor } from "@/lib/review-edits";
@@ -14,8 +14,8 @@ import type { Actor } from "@/lib/review-edits";
 //
 // Every write takes the draft's lock first (design §6: a deck and the draft
 // share it), so the draft can't move while a deck is compared with it, and two
-// people can't accept the same proposal. Permissions are the draft's own:
-// addChangesIn and undoChangesIn check them; mapping stays with admins.
+// people can't accept the same proposal. Deck work is for admins (P6 opened the
+// draft's own edits to others, not the deck review).
 // An AI-inferred proposal (deck-ai-fill-db.ts) is accepted the same way, but
 // only on its own, with AI features on, and its change is marked aiInferred.
 // ---------------------------------------------------------------------------
@@ -28,13 +28,7 @@ export const STALE = "The draft changed since this proposal was worked out. Comp
 export const CHANGED = "This item changed since you opened the page; refresh and review it again.";
 
 /** The active plan's draft, while the setting is on; null means the deck review works against live, as before. */
-export async function deckDraft(db: Tx): Promise<{ draftId: string; plan: { id: string; code: string; title: string } } | null> {
-  if (!(await planDraftEnabled(db))) return null;
-  const plan = await db.planVersion.findFirst({ where: { active: true }, orderBy: { updatedAt: "desc" }, select: { id: true, code: true, title: true } });
-  if (!plan) return null;
-  const draft = await db.planDraft.findUnique({ where: { planVersionId: plan.id }, select: { id: true } });
-  return draft ? { draftId: draft.id, plan } : null;
-}
+export const deckDraft = activeDraft;
 
 /** The draft as the stored plan a new upload is matched against. */
 export async function draftStoredPlan(db: Tx, draft: { draftId: string; plan: { code: string; title: string } }): Promise<StoredPlan> {
