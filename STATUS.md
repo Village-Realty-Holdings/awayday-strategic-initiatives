@@ -1,6 +1,30 @@
 # Status
 
-## In review: deck AI fill, pure part, PR A-1 (2026-12-02, branch `feat/deck-ai-fill`)
+## In review: assistant core and live-review fixes, PR B-1 (2026-12-02, branch `feat/assistant-core`)
+
+- **Refactor:** the review assistant's turn loop, history replay and tool
+  trace move to `src/lib/assistant-core.ts`; `review-chat.ts` keeps the month
+  context (prompt, tools, suggestions). The plan-draft context follows in B-2.
+- **Fixes from the live Edit Mode review (scope B1a):**
+  - each reply saves a compact **tool trace**
+    (`ReviewChatMessage.toolTrace`), replayed with it, so later turns stop
+    retracting answers whose tool results aren't shown;
+  - only the **final answer** of a turn is saved; preambles show as steps;
+  - the prompt names the **signed-in user and role**;
+  - suggest tools return **before → after** for each suggestion;
+  - documents read up to **120,000** characters at a time, with an `offset`
+    to read on and a note wherever a result is cut;
+  - the shared AI rate limit (40 calls an hour) counts **each model call**,
+    including each round of a turn and the source-values reading (which
+    skipped it before);
+  - the **conversation prefix is cached** each round, not only the system
+    prompt;
+  - a trace holds **metadata only** (tool, ids, counts), never document or
+    user text, since it is replayed as the assistant's own words.
+- **No migration** (`toolTrace` shipped in M1, #43). Admin-only and behind
+  the AI switch, as before.
+
+## Merged: deck AI fill, pure part, PR A-1 (#44, `9ae90f8`, 2026-12-02)
 
 - **Scope approved by Angel (2026-12-02):** for a charter field the deck
   leaves blank, Claude may propose a value only with a **word-for-word quote

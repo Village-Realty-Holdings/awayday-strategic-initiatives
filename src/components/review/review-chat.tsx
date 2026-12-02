@@ -202,7 +202,8 @@ function SuggestionCard({ s, compact = false }: { s: SuggestionView; compact?: b
 // The panel
 // ---------------------------------------------------------------------------
 
-type Pending = { text: string; tools: string[] } | null;
+/** A tool label (shown with "…" while it runs) or a preamble step (plain text). */
+type Pending = { text: string; tools: { label: string; step?: true }[] } | null;
 
 const QUICK: { label: string; text: string }[] = [
   { label: "What's next?", text: "Where does the month stand, and what should I do next?" },
@@ -289,7 +290,9 @@ function ChatPanel({ periodId }: { periodId: string }) {
               if (!line.startsWith("data: ")) continue;
               const e = JSON.parse(line.slice(6)) as ChatEvent;
               if (e.type === "text") setPending((p) => (p ? { ...p, text: p.text + e.text } : p));
-              else if (e.type === "tool") setPending((p) => (p ? { ...p, tools: [...p.tools, e.label] } : p));
+              else if (e.type === "tool") setPending((p) => (p ? { ...p, tools: [...p.tools, { label: e.label }] } : p));
+              // A preamble before tool calls becomes a step line; only the final answer stays as text.
+              else if (e.type === "step") setPending((p) => (p ? { ...p, tools: p.text.trim() ? [...p.tools, { label: plain(p.text).trim().replace(/\s+/g, " ").slice(0, 140), step: true }] : p.tools, text: "" } : p));
               else if (e.type === "suggestions") suggested = true;
               else if (e.type === "error") setTurnError(e.error);
             }
@@ -394,7 +397,7 @@ function ChatPanel({ periodId }: { periodId: string }) {
                 <li className="flex flex-col gap-1">
                   {pending.tools.map((t, i) => (
                     <span key={i} className="text-micro text-ink-faint">
-                      {t}…
+                      {t.step ? t.label : `${t.label}…`}
                     </span>
                   ))}
                   {pending.text ? (

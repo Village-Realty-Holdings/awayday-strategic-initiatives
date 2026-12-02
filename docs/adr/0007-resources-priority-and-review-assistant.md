@@ -26,8 +26,13 @@ guide them through building the monthly Strategy Review, with a back and forth t
   `ReviewChatSuggestion` shown over its review section (before → after, reason, basis) with Accept/Reject. Accepting goes through the same
   field writer as Resources (published-month lock, revisions, audit); a newer suggestion for a field marks the open one stale.
 - **Route** `POST /api/review-chat/[period]` streams server-sent events. Guards: app entitlement, same Origin (refusals audited), admin, AI on,
-  40 AI calls an hour per user (shared limit), message size; at most 6 tool rounds a turn; the client's Stop aborts the model call. The monthly AI
-  budget guard and telemetry apply (cache tokens are counted as input, which overstates cost).
+  40 AI calls an hour per user (shared limit, `ai-rate-limit.ts`, charged per model call: the route charges a turn's first round and the turn
+  loop each later one; reading a Resource's values charges each call too), message size; at most 6 tool rounds a turn; the client's Stop aborts
+  the model call. The monthly AI budget guard and telemetry apply (cache tokens are counted as input, which overstates cost).
+- **Turn loop** (`assistant-core.ts`, PR B-1): only a turn's final answer is saved (a preamble before tool calls shows as a step); each reply
+  saves a tool trace of metadata only (tool, ids, counts; never document or user text), replayed with it as a `[tools: …]` line, and trace
+  look-alikes are stripped from the model's text. `read_resource` reads 120,000 characters at a time from an `offset` and says where it cut.
+  The conversation so far carries a cache breakpoint each round.
 
 ## Consequences
 
