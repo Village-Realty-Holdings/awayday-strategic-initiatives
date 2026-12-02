@@ -120,11 +120,15 @@ export type StepRecord = {
   wroteHash: string;
 };
 
-/** The stored deck as the step wrote it: its link, mapping and items (without their row ids). */
+/**
+ * The stored deck as the step wrote it: its link, mapping and items (without
+ * their row ids). A parser row's origin is left out, as before AI items (P5),
+ * so an undo record from then still reverts; an AI row's is part of it.
+ */
 async function storedHash(tx: Tx, deckId: string): Promise<string> {
   const deck = await tx.deckExtraction.findUniqueOrThrow({ where: { id: deckId }, select: DECK_SELECT });
   return createHash("sha256")
-    .update(stableJson({ status: deck.status, draftId: deck.draftId, mapping: deck.mapping, items: itemData(deckId, itemRows(deck)) }))
+    .update(stableJson({ status: deck.status, draftId: deck.draftId, mapping: deck.mapping, items: itemData(deckId, itemRows(deck)).map(({ origin, ...i }) => (origin === "PARSER" ? i : { ...i, origin })) }))
     .digest("hex");
 }
 

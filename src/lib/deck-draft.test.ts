@@ -144,10 +144,11 @@ describe("AI fills as proposals (A-2)", () => {
   const mapping = { 4: "TEST-SI-001", 5: "TEST-SI-002", 6: "new" };
   const fills = [fill(4, "baseline", "7"), fill(5, "siLead", "Mel Maker"), fill(6, "metric", "Ideas"), fill(8, "name", "Nameless thing")];
 
-  it("proposes a gap's value for the SI its slide updates, quoting the slide, and leaves the parser's rows alone", () => {
+  it("proposes a gap's value for the SI its slide updates, quoting the slide, and leaves the parser's rows alone but the blank it fills", () => {
     const without = plan(d, mapping).items;
     const all = plan(d, mapping, { fills }).items;
-    expect(all.filter((i) => !isAiKey(i.key))).toEqual(without);
+    expect(by(without).get("TEST-SI-001:baseline")).toMatchObject({ status: "DIFF", current: "5", incoming: null });
+    expect(all.filter((i) => !isAiKey(i.key))).toEqual(without.filter((i) => i.key !== "TEST-SI-001:baseline"));
     const ai = by(all.filter((i) => i.origin === "AI"));
     expect([...ai.keys()]).toEqual(["ai:TEST-SI-001:baseline", "ai:TEST-SI-002:teamLead", "ai:slide6:quantMetric", "ai:slide8:name"]);
     const item = ai.get("ai:TEST-SI-001:baseline")!;
@@ -199,11 +200,89 @@ describe("AI fills as proposals (A-2)", () => {
     expect(fillsOf([{ origin: "PARSER", evidence: { slide: 1, field: "baseline", value: "1", quote: "1" } }])).toEqual([]);
   });
 
+  describe("beside the slide's blank for the same slot", () => {
+    const [parser, ai] = ["TEST-SI-001:baseline", "ai:TEST-SI-001:baseline"];
+    const only = [fill(4, "baseline", "14 widgets")];
+    const at = new Date("2026-12-02T10:00:00.000Z");
+    /** The stored rows after a recompute with the draft's baseline at `value`, as readDeckInDraft works them out. */
+    const compare = (previous: ItemRow[], value: string | null, changes: ItemChange[] = [], aiOn = true) => {
+      const s = state();
+      s.sis["TEST-SI-001"].fields.baseline = value;
+      const standing = new Set(changes.filter((c) => !c.undone).map((c) => c.itemKey));
+      const rejected = new Map(previous.filter((r) => r.decision === "REJECT" && !standing.has(r.key)).map((r) => [r.key, r]));
+      return mergeItems(previous, plan(d, mapping, { fills: only, state: s, rejected, aiOn }).items, changes);
+    };
+    const open = (rows: ItemRow[]) => rows.filter((r) => (r.key === parser || r.key === ai) && isProposal(r.status) && r.decision !== "REJECT" && !r.changeId).map((r) => r.key);
+    const accepted = (before: string | null, over: Partial<ItemChange> = {}): ItemChange => ({ id: "c1", seq: 1, itemKey: ai, undone: false, released: false, field: "baseline", before, after: "14 widgets", by: "Ada", at, ...over });
+    const reject = (rows: ItemRow[], key: string) => rows.map((r) => (r.key === key ? { ...r, decision: "REJECT" as const, decidedBy: "Ada", decidedAt: at } : r));
+
+    it("never proposes clearing an accepted value: a blank slot, or one that held a value, accepted and then published", () => {
+      for (const before of [null, "10"]) {
+        const first = compare([], before);
+        expect(open(first)).toEqual([ai]);
+        for (const released of [false, true]) {
+          const after = compare(first, "14 widgets", [accepted(before, { released })]);
+          expect(after.some((r) => r.key === parser && isProposal(r.status))).toBe(false);
+          expect(after.find((r) => r.key === ai)).toMatchObject({ decision: "APPROVE", changeId: "c1" });
+          expect(compare(after, "14 widgets", [accepted(before, { released })]).map((r) => r.key)).toEqual(after.map((r) => r.key));
+        }
+        // With AI off it is still in the draft, so still not cleared.
+        expect(compare(first, "14 widgets", [accepted(before)], false).some((r) => r.key === parser && isProposal(r.status))).toBe(false);
+        // Undone, it is open again; moved on by hand, too. The blank stays out of the way.
+        expect(compare(first, before, [accepted(before, { undone: true })]).filter((r) => isProposal(r.status) && (r.key === parser || r.key === ai)).map((r) => r.key)).toEqual([ai]);
+        expect(open(compare(first, "15 by hand", [accepted(before)]))).toEqual([ai]);
+      }
+    });
+
+    it("proposes the blank as before once the fill is rejected, until that rejection lapses or is cleared", () => {
+      const rejected = reject(compare([], "10"), ai);
+      const after = compare(rejected, "10");
+      expect(open(after)).toEqual([parser]);
+      expect(after.find((r) => r.key === parser)).toEqual(mergeItems([], plan(d, mapping, { state: (() => { const s = state(); s.sis["TEST-SI-001"].fields.baseline = "10"; return s; })() }).items, []).find((r) => r.key === parser));
+      expect(after.find((r) => r.key === ai)).toMatchObject({ decision: "REJECT" });
+      expect(open(compare(after, "10"))).toEqual([parser]);
+      // Set to the fill's value by hand: that isn't cleared either.
+      expect(open(compare(after, "14 widgets"))).toEqual([]);
+      // The draft moved, so the rejection was of another proposal.
+      expect(open(compare(after, "11"))).toEqual([ai]);
+      expect(open(compare(after.map((r) => ({ ...r, decision: null })), "10"))).toEqual([ai]);
+      // Rejected and later redone elsewhere: its change stands, so the rejection doesn't count.
+      expect(open(compare(rejected, "10", [accepted("10")]))).toEqual([ai]);
+    });
+
+    it("keeps a blank a person rejected, and one they accepted before the fill, where they were", () => {
+      const s = compare([], "10", [], false);
+      expect(open(s)).toEqual([parser, ai]);
+      const kept = compare(reject(s, parser), "10");
+      expect(open(kept)).toEqual([ai]);
+      expect(kept.find((r) => r.key === parser)).toMatchObject({ decision: "REJECT", decidedBy: "Ada" });
+      const cleared: ItemChange = { id: "c0", seq: 0, itemKey: parser, undone: false, released: false, field: "baseline", before: "10", after: null, by: "Ada", at };
+      const both = compare(compare(s, null, [cleared]), "14 widgets", [cleared, accepted(null)]);
+      expect(both.filter((r) => r.key === parser || r.key === ai).map((r) => [r.key, r.decision, r.changeId])).toEqual([[ai, "APPROVE", "c1"], [parser, "APPROVE", "c0"]]);
+    });
+
+    it("with AI off, proposes the blank as without the fill, which is hidden then", () => {
+      expect(open(compare([], "10", [], false))).toContain(parser);
+    });
+  });
+
   it("covers the target, slide and quote in an AI item's token", () => {
     const row = mergeItems([], plan(d, mapping, { fills }).items, []).find((r) => r.key === "ai:TEST-SI-001:baseline")!;
     const token = itemToken(row);
     for (const over of [{ origin: "PARSER" }, { target: "elsewhere" }, { incoming: "8" }, { current: "6" }, { evidence: { ...row.evidence!, quote: "Other words" } }, { evidence: { ...row.evidence!, slide: 5 } }]) expect(itemToken({ ...row, ...over })).not.toBe(token);
     expect(sameProposal(row, { ...row, evidence: { ...row.evidence!, quote: "Other words" } })).toBe(false);
+  });
+
+  it("calls an AI item or a new SI stale when its target moved, so comparing again is what is asked for", () => {
+    const row = mergeItems([], plan(d, mapping, { fills }).items, []).find((r) => r.key === "ai:TEST-SI-001:baseline")!;
+    const create = { ...row, origin: undefined, key: "create:slide6", status: "NEW", target: "New initiative TEST-SI-009 under Alpha" };
+    for (const r of [row, create]) {
+      expect(sameProposal(r, { ...r })).toBe(true);
+      expect(sameProposal(r, { ...r, target: "Renamed › elsewhere" })).toBe(false);
+      // Stored cut at 500 characters, it is still the same.
+      expect(sameProposal({ ...r, target: "x".repeat(500) }, { ...r, target: "x".repeat(600) })).toBe(true);
+    }
+    expect(sameProposal({ ...row, origin: undefined }, { ...row, origin: undefined, target: "Renamed › elsewhere" })).toBe(true);
   });
 });
 

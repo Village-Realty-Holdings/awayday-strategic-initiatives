@@ -27,9 +27,11 @@ import { getAttachment, type Bucket } from "@/lib/storage";
 // through an admin publish that confirms it (publishDraft).
 //
 // The model runs outside any transaction, so it never holds the draft's lock;
-// what it found is stored under the lock, for the gaps still open by then.
+// what each call found is stored under the lock as soon as it answers, for the
+// gaps still open by then, with one audit row per call.
 // ---------------------------------------------------------------------------
 
+/** Room for GAPS_PER_CALL fills, each with its longest value and quote; it takes well under TIMEOUT_MS to write. */
 const MAX_OUTPUT_TOKENS = 8_000;
 const TIMEOUT_MS = 3 * 60_000;
 const FORBIDDEN = "Only admins can review charter decks.";
@@ -37,6 +39,7 @@ const NO_DRAFT = "Filling gaps with AI adds proposals for the plan draft, which 
 const NO_FILE = "This deck's file isn't kept in the app (it was uploaded as a SharePoint link), so its slides can't be read again. Upload the file itself to fill its gaps with AI.";
 const FILE_GONE = "This deck's stored file can't be read. Upload the deck again to fill its gaps with AI.";
 const CALL_FAILED = "Claude could not be reached. Try again later.";
+const UNREADABLE = "Claude's answer couldn't be read.";
 
 /** `stopped`: why the run ended before its last call; what it found by then is stored. */
 export type AiFillRun = { calls: number; items: number; dropped: number; stopped: string | null };
@@ -56,16 +59,16 @@ async function readSlides(deck: { storageKey: string | null; contentHash: string
   }
 }
 
-/** One call to Claude for one batch of gaps: the fills that passed the checks, and how many didn't. */
-async function askBatch(actor: Actor, gaps: readonly Gap[], slides: ReadonlyMap<number, Slide>): Promise<{ fills: AiFill[]; dropped: number }> {
+/** One call to Claude for one batch of gaps: the fills that passed the checks, how many didn't, and why the run stops when the answer can't be read. */
+async function askBatch(actor: Actor, gaps: readonly Gap[], slides: ReadonlyMap<number, Slide>): Promise<{ fills: AiFill[]; dropped: number; stopped: string | null }> {
   const { system, user } = buildFillPrompt(gaps, slides);
   // No retries: each call was charged to the rate limit once.
   const answer = parseFillResponse(await complete({ system, user, maxTokens: MAX_OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS, maxRetries: 0, context: { module: "INITIATIVES", feature: "deck-ai-fill", userId: actor.id } }));
-  // An answer that isn't the JSON asked for gives nothing (and counts as one drop).
-  if (!answer.ok) return { fills: [], dropped: 1 };
+  // An answer that isn't the JSON asked for (cut off, say) gives nothing: the checks never saw a value.
+  if (!answer.ok) return { fills: [], dropped: 0, stopped: UNREADABLE };
   const { kept, dropped } = checkFills(answer.fills, gaps, slides);
   const at = new Date().toISOString();
-  return { fills: kept.map((f) => ({ ...f, model: AI_MODEL, at })), dropped: dropped.length + answer.dropped.length };
+  return { fills: kept.map((f) => ({ ...f, model: AI_MODEL, at })), dropped: dropped.length + answer.dropped.length, stopped: null };
 }
 
 /** Asks Claude for the deck's blank charter fields and stores what it can quote as proposals. Admins only. */
@@ -96,48 +99,59 @@ export async function fillDeckGaps(actor: Actor, id: unknown, bucket?: Bucket): 
   const gaps = open.filter((g) => slides.has(g.slide) && slideBlocks(slides.get(g.slide)!).length > 0);
   if (gaps.length === 0) return { ok: false, error: "The slides with blank fields have no text to read.", status: 409 };
 
-  const found: AiFill[] = [];
-  let calls = 0;
-  let dropped = 0;
+  const run = { calls: 0, items: 0, dropped: 0 };
+  /** Stores one call's fills and its audit row, so nothing a later call or a cancelled request does can lose them. */
+  const store = async (fills: readonly AiFill[], dropped: number): Promise<DraftResult<{ items: number }>> => {
+    const counts = { model: AI_MODEL, calls: 1, items: 0, dropped };
+    // The call was made, so it is on record even when its fills can't be stored.
+    const record = (why: object) => audit(actor.id, "UPDATE", "DeckExtraction", id, { after: { aiFill: counts, ...why } });
+    let saved: DraftResult<{ items: number }>;
+    try {
+      saved = await withDeck(actor, id, async (tx, row, draftId, aiOn) => {
+        // Another run may have filled some of these meanwhile: the first one stands.
+        const still = new Set(askableGaps(content, fillsOf(row.items)).map((g) => `${g.slide}:${g.field}`));
+        const added = fills.filter((f) => still.has(`${f.slide}:${f.field}`));
+        const summary = { model: AI_MODEL, calls: run.calls, items: run.items + added.length, dropped: run.dropped + dropped };
+        const { aiRunAt } = await tx.deckExtraction.findUniqueOrThrow({ where: { id: row.id }, select: { aiRunAt: true } });
+        await tx.deckExtraction.update({ where: { id: row.id }, data: { aiRunAt: new Date(), aiRunBy: actor.name, aiSummary: summary } });
+        await auditDeck(tx, actor, row.id, { aiRunAt: aiRunAt?.toISOString() ?? null }, { aiFill: { ...counts, items: added.length } });
+        await refreshInDraft(tx, row.id, draftId, actor.name, { added, aiOn });
+        return { items: added.length };
+      });
+    } catch (e) {
+      await record({ failed: true });
+      throw e;
+    }
+    if (!saved.ok) await record({ refused: saved.error });
+    return saved;
+  };
+
   let stopped: string | null = null;
   for (const batch of batchGaps(gaps)) {
     // Before each call: the switch may have gone off, and each call counts against the shared limit.
     stopped = (await off()) ?? (await chargeAiCall(actor.id));
     if (stopped) break;
+    let answer: Awaited<ReturnType<typeof askBatch>>;
     try {
-      const r = await askBatch(actor, batch, slides);
-      calls++;
-      found.push(...r.fills);
-      dropped += r.dropped;
+      answer = await askBatch(actor, batch, slides);
     } catch (e) {
-      if (e instanceof AiBudgetExceededError) stopped = e.message;
-      else {
-        // The real error stays in the server log; it never holds slide text.
-        console.error("[deck-ai-fill]", e);
-        calls++;
-        stopped = CALL_FAILED;
+      if (e instanceof AiBudgetExceededError) {
+        stopped = e.message;
+        break;
       }
-      break;
+      // The real error stays in the server log; it never holds slide text.
+      console.error("[deck-ai-fill]", e);
+      answer = { fills: [], dropped: 0, stopped: CALL_FAILED };
     }
+    run.calls++;
+    const saved = await store(answer.fills, answer.dropped);
+    if (!saved.ok) return saved;
+    run.items += saved.items;
+    run.dropped += answer.dropped;
+    stopped = answer.stopped;
+    if (stopped) break;
   }
   // Nothing was asked: a refusal, not a run.
-  if (calls === 0) return { ok: false, error: stopped ?? CALL_FAILED, status: 429 };
-
-  const saved = await withDeck(actor, id, async (tx, row, draftId) => {
-    // Another run may have filled some of these meanwhile: the first one stands.
-    const still = new Set(askableGaps(content, fillsOf(row.items)).map((g) => `${g.slide}:${g.field}`));
-    const added = found.filter((f) => still.has(`${f.slide}:${f.field}`));
-    const summary = { model: AI_MODEL, calls, items: added.length, dropped };
-    const { aiRunAt } = await tx.deckExtraction.findUniqueOrThrow({ where: { id: row.id }, select: { aiRunAt: true } });
-    await tx.deckExtraction.update({ where: { id: row.id }, data: { aiRunAt: new Date(), aiRunBy: actor.name, aiSummary: summary } });
-    await auditDeck(tx, actor, row.id, { aiRunAt: aiRunAt?.toISOString() ?? null }, { aiFill: summary });
-    await refreshInDraft(tx, row.id, draftId, actor.name, added);
-    return { items: added.length };
-  });
-  if (!saved.ok) {
-    // The calls were made, so the run is on record even when the deck moved on and nothing was stored.
-    await audit(actor.id, "UPDATE", "DeckExtraction", id, { after: { aiFill: { model: AI_MODEL, calls, items: 0, dropped }, refused: saved.error } });
-    return saved;
-  }
-  return { ok: true, calls, items: saved.items, dropped, stopped };
+  if (run.calls === 0) return { ok: false, error: stopped ?? CALL_FAILED, status: 429 };
+  return { ok: true, ...run, stopped };
 }

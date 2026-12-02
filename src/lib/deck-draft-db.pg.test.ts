@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DeckCharter, DeckContent } from "./deck-charters";
 import { itemToken } from "./deck-draft";
+import { stableJson } from "./plan-draft";
 
 const code = `TDECK${Date.now().toString(36).toUpperCase()}`;
 
@@ -479,6 +481,13 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
     // A decision made since blocks the revert; without it the deck comes back exactly.
     const stored = step.readStepRecord(JSON.parse(JSON.stringify(record)));
     if (typeof stored === "string") throw new Error(stored);
+    // The fingerprint is the one P5 wrote, before items had an origin, so its undo records still revert; an AI row isn't taken for a parser's.
+    const p5 = await db.deckExtraction.findUniqueOrThrow({ where: { id }, select: { status: true, draftId: true, mapping: true, items: { orderBy: { order: "asc" }, omit: { id: true, extractionId: true, order: true, origin: true } } } });
+    const { items: p5Items, ...p5Deck } = p5;
+    expect(createHash("sha256").update(stableJson({ ...p5Deck, items: p5Items.map((i, order) => ({ ...i, extractionId: id, order })) })).digest("hex")).toBe(stored.wroteHash);
+    await db.deckExtractionItem.updateMany({ where: { extractionId: id, key: `${si(1)}:ebitdaValue` }, data: { origin: "AI" } });
+    await expect(t((tx) => step.revertStep(tx, stored))).rejects.toThrow(/changed since the step/);
+    await db.deckExtractionItem.updateMany({ where: { extractionId: id, key: `${si(1)}:ebitdaValue` }, data: { origin: "PARSER" } });
     await db.deckExtractionItem.updateMany({ where: { extractionId: id, key: `${si(1)}:ebitdaValue` }, data: { decision: "REJECT" } });
     await expect(t((tx) => step.revertStep(tx, stored))).rejects.toThrow(/changed since the step/);
     await db.deckExtractionItem.updateMany({ where: { extractionId: id, key: `${si(1)}:ebitdaValue` }, data: { decision: null } });

@@ -34,7 +34,9 @@ import { DRAFT_AREA_FIELDS, DRAFT_KPI_FIELDS, DRAFT_SI_FIELDS, sameValue, stable
 //   as it is until an admin chooses.
 // - SI status isn't in the draft, so a deck's status is not proposed.
 // - AI fills (deck-ai-fill.ts; A-2) come back as proposals under their own
-//   "ai:" keys, for the slide's gap fields only. The parser's rows are unchanged.
+//   "ai:" keys, for the slide's gap fields only. The parser's rows are unchanged,
+//   except that its blank for a slot with a fill isn't proposed while that fill
+//   is open or in the draft (see yieldsToFill).
 // ---------------------------------------------------------------------------
 
 export type PlanRef = { code: string; title: string };
@@ -308,6 +310,10 @@ export function planDeckDraft(opts: {
   source: DeckSource;
   /** What the AI filled in, kept on the deck's items. */
   fills?: readonly AiFill[];
+  /** The stored rows a person rejected (none with a standing change), by key. */
+  rejected?: ReadonlyMap<string, Shown>;
+  /** False while AI features are off: an open fill is hidden then, so the parser's blank is proposed as before. */
+  aiOn?: boolean;
 }): DeckDraftPlan {
   const { deck, state, plan } = opts;
   const mapping = effectiveMapping(opts.mapping, state, opts.createdFromDeck);
@@ -375,7 +381,18 @@ export function planDeckDraft(opts: {
     push({ ...row, slide: pillar.slide }, { entity, key, field, before: valueAt(state, { entity, key, field }) ?? null, after: exportAreas.get(areaCode)?.kpiTarget ?? null });
   }
 
-  items.push(...aiItems({ deck, fills: opts.fills ?? [], mapping, codes: built.codes, state, areaNames: stored.areaNames }));
+  const ai = aiItems({ deck, fills: opts.fills ?? [], mapping, codes: built.codes, state, areaNames: stored.areaNames });
+  // The parser reads a gap as "clear this", so beside a fill for the same slot
+  // accepting either would reopen the other. The blank yields: while the draft
+  // holds the fill's value, and while the fill is open. Once the fill is
+  // rejected the blank is a proposal again; one a person rejected stays listed.
+  const stillRejected = (p: Proposal) => {
+    const r = opts.rejected?.get(p.key);
+    return r !== undefined && carriesOver(r, p);
+  };
+  const filled = new Set(ai.flatMap((a) => (a.change && (a.status === "MATCH" || ((opts.aiOn ?? true) && !stillRejected(a))) ? [`${a.change.key}:${a.change.field}`] : [])));
+  const yieldsToFill = (p: Proposal) => isProposal(p.status) && p.change !== null && p.change.after === null && filled.has(p.key) && !stillRejected(p);
+  items.splice(0, items.length, ...items.filter((p) => !yieldsToFill(p)), ...ai);
 
   // Retirements the notes name, then the SIs no slide maps to.
   const mapped = new Set([...Object.values(mapping), ...Object.values(built.codes)]);
@@ -462,17 +479,20 @@ const aiSource = (i: Shown) => {
 };
 const sameText = (a: Shown, b: Shown) => a.status === b.status && (a.current ?? "") === (b.current ?? "") && (a.incoming ?? "") === (b.incoming ?? "") && stableJson(aiSource(a)) === stableJson(aiSource(b));
 
-/** An item is still what a person saw: its text, status and draft value are unchanged. A row compared with live (before the draft) never is. */
-export const sameProposal = (a: Shown, b: Shown) => sameText(a, b) && draftValueOf(a.evidence) !== null && draftValueOf(a.evidence) === draftValueOf(b.evidence);
+type Seen = Shown & { key: string; target: string };
+/** The target is part of what a person saw of a new SI (its code and pillar) and of an AI item; null for the rest. Cut as it is stored. */
+const seenTarget = (i: Seen) => (i.key.startsWith("create:") || i.origin === "AI" ? i.target.slice(0, 500) : null);
+/** An item is still what a person saw: its text, status, draft value and (see seenTarget) target are unchanged. A row compared with live (before the draft) never is. */
+export const sameProposal = (a: Seen, b: Seen) => sameText(a, b) && seenTarget(a) === seenTarget(b) && draftValueOf(a.evidence) !== null && draftValueOf(a.evidence) === draftValueOf(b.evidence);
 /**
  * A short fingerprint of what the page showed of an item. The form posts it
  * back, so a decision counts only for what that person saw, whatever has
  * refreshed the stored rows since. A new SI's also covers its code and pillar;
  * an AI item's, its target, slide and quote.
  */
-export const itemToken = (i: Shown & { key: string; target: string }) =>
+export const itemToken = (i: Seen) =>
   createHash("sha256")
-    .update(stableJson([i.key, i.status, i.current || null, i.incoming || null, draftValueOf(i.evidence), i.key.startsWith("create:") ? i.target.slice(0, 500) : null, ...(i.origin === "AI" ? ["AI", i.target.slice(0, 500), aiSource(i)] : [])]))
+    .update(stableJson([i.key, i.status, i.current || null, i.incoming || null, draftValueOf(i.evidence), seenTarget(i), ...(i.origin === "AI" ? ["AI", aiSource(i)] : [])]))
     .digest("hex")
     .slice(0, 32);
 /** A decision carries over while the proposal is the same; one made before the draft, while its text is. */
@@ -490,7 +510,8 @@ function changeText(p: ItemRow, c: ItemChange, areaNames: Readonly<Record<string
 /**
  * The stored rows after a recompute:
  * - an accepted proposal whose change is active (or published) stays listed as
- *   accepted, as its change made it, while the draft still holds what it set;
+ *   accepted, as its change made it, while the draft still holds what it set
+ *   (or its row is no longer worked out, as a blank that yields to an AI fill);
  * - one whose value the draft moved away from is a proposal again;
  * - one whose change was undone is a proposal again and keeps its change, so it
  *   shows "undone in the draft";

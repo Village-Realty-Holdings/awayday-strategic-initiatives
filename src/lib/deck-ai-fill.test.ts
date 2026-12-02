@@ -4,6 +4,8 @@ import type { Slide, SlideShape } from "./pptx";
 import {
   AI_FILL_FIELDS,
   FILL_SYSTEM,
+  GAPS_PER_CALL,
+  QUOTE_MAX,
   SLIDES_PER_CALL,
   SLIDE_TEXT_MAX,
   batchGaps,
@@ -96,6 +98,18 @@ describe("slideText and the prompt", () => {
     const batches = batchGaps(gaps);
     expect(batches.map((b) => new Set(b.map((g) => g.slide)).size)).toEqual([SLIDES_PER_CALL, SLIDES_PER_CALL, 5]);
     expect(batches[0].filter((g) => g.slide === 1)).toHaveLength(2);
+  });
+
+  it("splits slides with many blank fields into smaller calls, each slide whole, so a full answer fits its 8,000 tokens", () => {
+    const fields = ["siLead", "eltSponsor", "objective", "metric", "baseline", "target", "ebitdaValue", "investmentCost"] as const;
+    const gaps: Gap[] = Array.from({ length: 10 }, (_, i) => fields.map((field): Gap => ({ slide: i + 1, field, charter: "x" }))).flat();
+    const batches = batchGaps(gaps);
+    expect(batches.map((b) => b.length)).toEqual([24, 24, 24, 8]);
+    expect(batches.flat()).toEqual(gaps);
+    for (const b of batches) expect(b.length).toBeLessThanOrEqual(GAPS_PER_CALL);
+    // At 3 characters a token: each gap's longest quote, as its value too, and the JSON around them.
+    const longest = JSON.stringify({ fills: [{ slide: 99, field: "investmentCost", value: "x".repeat(QUOTE_MAX), quote: "x".repeat(QUOTE_MAX) }] }).length;
+    expect((GAPS_PER_CALL * longest) / 3).toBeLessThan(8_000);
   });
 
   it("refuses more slides than one call takes", () => {

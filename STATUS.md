@@ -4,21 +4,27 @@
 
 - **Built locally for Angel to test first;** no push, PR or production step, no
   schema change, no new dependency. Builds on P5 (`stable/si-p5`) and A-1
-  (`deck-ai-fill.ts`, unchanged). The model is mocked in every test: no real
-  API call was made.
+  (`deck-ai-fill.ts`; only its batching changed). The model is mocked in every
+  test: no real API call was made. Review round 1 (1 medium, 3 lows) is fixed.
 - **Fill gaps with AI** (admins, `plan.draft` on, AI features on; never on
   upload): Claude is asked only about charter fields the parser left blank,
-  about ten slides a call, from the stored .pptx read again (its hash must
-  match). What passes A-1's checks (a word-for-word quote from the same slide)
+  up to ten slides and 30 blank fields a call, from the stored .pptx read again
+  (its hash must match). What passes A-1's checks (a word-for-word quote from the same slide)
   is stored as a deck item with origin AI and its quote, slide, model and time
   (`src/lib/deck-ai-fill-db.ts`). One count of the shared AI limit (40 an hour)
   before each call; budget and telemetry through `complete()` (`deck-ai-fill`);
-  one audit row per run with counts only. A run that stops early keeps what it
-  found; another run asks only about the gaps still open.
+  each call's fills are stored before the next call, with one audit row per call
+  (counts only), written even when they can't be stored. A run that stops early (an answer that can't be
+  read stops it too) keeps what it found; another run asks only about the gaps
+  still open.
 - **Own keys (`ai:…`):** AI items never mix with the parser's, whose output is
-  unchanged. They survive every refresh, follow their slide when it is mapped
-  again, and keep a rejection while value and quote are the same. The page's
-  token covers the target, slide and quote too.
+  unchanged. But the slide's blank ("clear this") isn't proposed beside a fill
+  for the same field: not while the draft holds the fill's value, published or
+  not, nor while the fill is open. Reject the fill and the blank is a proposal
+  again; with AI off, Compare with the draft again lists it as before. AI items
+  survive every refresh, follow their slide when it is mapped again, and keep a rejection while value and quote are the same. The page's
+  token covers the target, slide and quote too; a target that moved (a pillar
+  renamed in the draft) answers "compare again", as it does for a new SI.
 - **Accept** is one at a time, refused otherwise on the server; the change is
   marked `aiInferred` and its note quotes the slide. It follows the manual
   rules and needs AI features on. A redo keeps the mark.

@@ -31,8 +31,11 @@ export async function deckChanges(tx: Tx, deckId: string, draftId: string): Prom
 
 export type DeckInDraft = DeckDraftPlan & { loaded: LoadedDraft; plan: { id: string; code: string; title: string }; areaNames: Record<string, string>; changes: Awaited<ReturnType<typeof deckChanges>> };
 
+/** `added`: AI fills not stored yet. `aiOn`: false while AI features are off (planDeckDraft). */
+export type FillOptions = { added?: readonly AiFill[]; aiOn?: boolean };
+
 /** What the deck proposes against the draft as it is now, with the AI fills its items keep (and `added` ones). Reads only. */
-export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, reviewer: string, added: readonly AiFill[] = []): Promise<DeckInDraft> {
+export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, reviewer: string, opts: FillOptions = {}): Promise<DeckInDraft> {
   const loaded = await loadDraft(tx, draftId);
   if (!loaded) throw new DraftRefused("Not found.", 404);
   const plan = await tx.planVersion.findUniqueOrThrow({ where: { id: loaded.draft.planVersionId }, select: { id: true, code: true, title: true } });
@@ -43,6 +46,7 @@ export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, re
   const live = await tx.initiative.findMany({ where: { code: { startsWith: prefix } }, take: MAX_ROWS, select: { code: true } });
   const created = await tx.planChange.findMany({ where: { draftId, entity: "INITIATIVE", field: "create" }, take: MAX_ROWS, select: { targetKey: true } });
   const labels = deckLabels(deck.fileName);
+  const standing = new Set(changes.filter((c) => !c.undone).map((c) => c.itemKey));
   const result = planDeckDraft({
     deck: deck.content as unknown as DeckContent,
     mapping: deck.mapping as DeckMapping,
@@ -52,7 +56,9 @@ export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, re
     createdFromDeck: new Set(changes.filter((c) => c.field === "create").map((c) => c.targetKey)),
     skipSlides: new Set(deck.items.flatMap((i) => (i.decision === "REJECT" && /^create:slide\d+$/.test(i.key) ? [Number(i.key.slice("create:slide".length))] : []))),
     source: { name: deck.fileName, revision: labels.revision, deckDate: labels.deckDate, reviewedBy: reviewer },
-    fills: [...fillsOf(deck.items), ...added],
+    fills: [...fillsOf(deck.items), ...(opts.added ?? [])],
+    rejected: new Map(deck.items.filter((i) => i.decision === "REJECT" && !standing.has(i.key)).map((i) => [i.key, i])),
+    aiOn: opts.aiOn,
   });
   const areaNames = Object.fromEntries(Object.entries(loaded.state.areas).map(([code, f]) => [code, String(f.name ?? code)]));
   return { ...result, loaded, plan, areaNames, changes };
@@ -86,10 +92,10 @@ export async function writeItems(tx: Tx, deckId: string, rows: readonly ItemRow[
 }
 
 /** Compares the deck with the draft again and stores the result, keeping decisions (mergeItems) and AI fills, with `added` ones. */
-export async function refreshInDraft(tx: Tx, deckId: string, draftId: string, reviewer: string, added: readonly AiFill[] = []): Promise<{ items: number }> {
+export async function refreshInDraft(tx: Tx, deckId: string, draftId: string, reviewer: string, opts: FillOptions = {}): Promise<{ items: number }> {
   const deck = await tx.deckExtraction.findUnique({ where: { id: deckId }, select: DECK_SELECT });
   if (!deck) throw new DraftRefused("Not found.", 404);
-  const now = await readDeckInDraft(tx, deck, draftId, reviewer, added);
+  const now = await readDeckInDraft(tx, deck, draftId, reviewer, opts);
   const rows = mergeItems(itemRows(deck), now.items, now.changes, now.areaNames);
   await writeItems(tx, deckId, rows);
   return { items: rows.length };

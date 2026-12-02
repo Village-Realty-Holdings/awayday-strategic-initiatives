@@ -49,6 +49,12 @@ export const AI_FILL_LABEL: Record<AiFillField, string> = {
 
 /** Slides per model call (scope A1: ~10, so a 40-slide deck takes 2–4 calls). */
 export const SLIDES_PER_CALL = 10;
+/**
+ * Gaps per model call. An answer holds a value and a quote (up to QUOTE_MAX
+ * each) per gap, so slides with many blank fields share a call with fewer
+ * others, and a full answer fits the call's output limit (deck-ai-fill-db.ts).
+ */
+export const GAPS_PER_CALL = 30;
 /** A slide's text is cut here, for the prompt and for the quote check alike. */
 export const SLIDE_TEXT_MAX = 12_000;
 /** A quote shorter than this can't support anything. */
@@ -114,13 +120,21 @@ export function slideBlocks(slide: Slide): string[] {
 /** The slide's text as the model sees it: its boxes, a blank line between them. */
 export const slideText = (slide: Slide) => slideBlocks(slide).join("\n\n");
 
-/** Groups gaps into calls of at most SLIDES_PER_CALL slides each. */
-export function batchGaps(gaps: readonly Gap[], perCall = SLIDES_PER_CALL): Gap[][] {
-  const slides = [...new Set(gaps.map((g) => g.slide))];
+/** Groups gaps into calls of at most SLIDES_PER_CALL slides and GAPS_PER_CALL gaps each; a slide's gaps stay together. */
+export function batchGaps(gaps: readonly Gap[]): Gap[][] {
+  const bySlide = new Map<number, Gap[]>();
+  for (const g of gaps) bySlide.set(g.slide, [...(bySlide.get(g.slide) ?? []), g]);
   const out: Gap[][] = [];
-  for (let i = 0; i < slides.length; i += perCall) {
-    const these = new Set(slides.slice(i, i + perCall));
-    out.push(gaps.filter((g) => these.has(g.slide)));
+  let slides = SLIDES_PER_CALL;
+  for (const list of bySlide.values()) {
+    const last = out.at(-1);
+    if (last && slides < SLIDES_PER_CALL && last.length + list.length <= GAPS_PER_CALL) {
+      last.push(...list);
+      slides++;
+    } else {
+      out.push([...list]);
+      slides = 1;
+    }
   }
   return out;
 }

@@ -43,8 +43,9 @@ export async function draftStoredPlan(db: Tx, draft: { draftId: string; plan: { 
   return storedFromState(loaded.state, draft.plan).plan;
 }
 
-/** Runs one deck write under the draft's lock, with the deck read after it. */
-export function withDeck<T extends object>(actor: Actor, id: unknown, work: (tx: Tx, deck: DeckRow, draftId: string) => Promise<T>): Promise<DraftResult<T>> {
+/** Runs one deck write under the draft's lock, with the deck read after it. `aiOn`: AI features are on. */
+export async function withDeck<T extends object>(actor: Actor, id: unknown, work: (tx: Tx, deck: DeckRow, draftId: string, aiOn: boolean) => Promise<T>): Promise<DraftResult<T>> {
+  const aiOn = (await getAiFeatures()).available;
   return run(async (tx) => {
     if (!mayWriteDraft(actor)) throw new DraftRefused(FORBIDDEN, 403);
     if (typeof id !== "string" || !id) throw new DraftRefused("Not found.", 404);
@@ -58,7 +59,7 @@ export function withDeck<T extends object>(actor: Actor, id: unknown, work: (tx:
     if (!deck) throw new DraftRefused("Not found.", 404);
     if (count === 0) throw new DraftRefused("This deck review is closed.");
     if (deck.draftId && deck.draftId !== draft.draftId) throw new DraftRefused("This deck belongs to another plan's draft.");
-    return work(tx, deck, draft.draftId);
+    return work(tx, deck, draft.draftId, aiOn);
   }, 60_000);
 }
 
@@ -66,7 +67,7 @@ export const auditDeck = (tx: Tx, actor: Actor, deckId: string, before: object, 
   tx.auditLog.create({ data: { userId: actor.id, action: "UPDATE", entity: "DeckExtraction", entityId: deckId, before: before as Prisma.InputJsonValue, after: after as Prisma.InputJsonValue } });
 
 /** Compares the deck with the draft as it is now. */
-export const refreshDeckDraft = (actor: Actor, id: unknown) => withDeck(actor, id, (tx, deck, draftId) => refreshInDraft(tx, deck.id, draftId, actor.name));
+export const refreshDeckDraft = (actor: Actor, id: unknown) => withDeck(actor, id, (tx, deck, draftId, aiOn) => refreshInDraft(tx, deck.id, draftId, actor.name, { aiOn }));
 
 /** The chosen items, each with the token of what its page showed: form fields in the same order. */
 function readChosen(keys: unknown, tokens: unknown): Map<string, unknown> {
@@ -119,12 +120,12 @@ export async function acceptDeckItems(actor: Actor, input: { id: unknown; keys: 
     const features = await getAiFeatures();
     if (!features.available) return { ok: false, error: features.reason ?? "AI features are unavailable.", status: 409 };
   }
-  return withDeck(actor, input.id, async (tx, deck, draftId) => {
+  return withDeck(actor, input.id, async (tx, deck, draftId, aiOn) => {
     if (keys.length === 0) throw new DraftRefused("Nothing chosen.", 400);
     if (keys.length > MAX_CHANGES_PER_CALL) throw new DraftRefused(`At most ${MAX_CHANGES_PER_CALL} proposals at once.`, 400);
     if (keys.length > 1 && keys.some((k) => retiringCode(k))) throw new DraftRefused("Retire one SI at a time, with its own reason.", 400);
     if (keys.length > 1 && ai) throw new DraftRefused("Accept AI-inferred values one at a time, each checked against its slide.", 400);
-    const now = await readDeckInDraft(tx, deck, draftId, actor.name);
+    const now = await readDeckInDraft(tx, deck, draftId, actor.name, { aiOn });
     const stored = new Map(deck.items.map((i) => [i.key, i]));
     const active = new Set(now.changes.filter((c) => !c.undone).map((c) => c.id));
     const content = deck.content as unknown as DeckContent;
@@ -164,18 +165,18 @@ export async function acceptDeckItems(actor: Actor, input: { id: unknown; keys: 
     await tx.deckExtraction.update({ where: { id: deck.id }, data: { draftId, status: "IN_DRAFT", mapping } });
     await auditDeck(tx, actor, deck.id, { status: deck.status, draftId: deck.draftId, items: priorDecisions(keys.map((k) => stored.get(k)!)) }, { status: "IN_DRAFT", draftId, accepted: keys, changes: added.ids, batchId: added.batchId });
     // Links each item to its change, by its key, with who accepted it.
-    await refreshInDraft(tx, deck.id, draftId, actor.name);
+    await refreshInDraft(tx, deck.id, draftId, actor.name, { aiOn });
     return { accepted: keys.length, changeIds: added.ids };
   });
 }
 
 /** Rejects proposals (keeps a missing SI), or clears that. Only marks them; the draft is untouched. */
 export function rejectDeckItems(actor: Actor, input: { id: unknown; keys: unknown; tokens: unknown; decision: "REJECT" | "CLEAR" }): Promise<DraftResult<{ decided: number }>> {
-  return withDeck(actor, input.id, async (tx, deck, draftId) => {
+  return withDeck(actor, input.id, async (tx, deck, draftId, aiOn) => {
     const chosen = readChosen(input.keys, input.tokens);
     if (chosen.size === 0) throw new DraftRefused("Nothing chosen.", 400);
     if (chosen.size > 1000) throw new DraftRefused("At most 1000 proposals at once.", 400);
-    const now = await readDeckInDraft(tx, deck, draftId, actor.name);
+    const now = await readDeckInDraft(tx, deck, draftId, actor.name, { aiOn });
     const items = deck.items.filter((i) => chosen.has(i.key));
     const active = new Set(now.changes.filter((c) => !c.undone).map((c) => c.id));
     const accepted = items.find((i) => i.changeId && active.has(i.changeId));
@@ -187,15 +188,15 @@ export function rejectDeckItems(actor: Actor, input: { id: unknown; keys: unknow
       data: clear ? { decision: null, decidedBy: null, decidedAt: null } : { decision: "REJECT", decidedBy: actor.name, decidedAt: new Date() },
     });
     await auditDeck(tx, actor, deck.id, { items: priorDecisions(items) }, { decision: input.decision, keys: items.map((i) => i.key), count });
-    // A rejected new SI gives its code back to the next one.
-    if (items.some((i) => i.key.startsWith("create:"))) await refreshInDraft(tx, deck.id, draftId, actor.name);
+    // A rejected new SI gives its code back to the next one; a rejected AI value, its slot back to the slide's blank.
+    if (items.some((i) => i.key.startsWith("create:")) || deck.items.some((i) => i.origin === "AI")) await refreshInDraft(tx, deck.id, draftId, actor.name, { aiOn });
     return { decided: count };
   });
 }
 
 /** Undoes the draft change an accepted proposal became (with its batch), so the proposal is open again. */
 export function undoDeckItem(actor: Actor, input: { id: unknown; key: unknown; changeId: unknown }): Promise<DraftResult<{ undone: number }>> {
-  return withDeck(actor, input.id, async (tx, deck, draftId) => {
+  return withDeck(actor, input.id, async (tx, deck, draftId, aiOn) => {
     const item = deck.items.find((i) => i.key === input.key);
     // Only the change their page showed: undone and accepted again since, it is another one.
     if (!item?.changeId || item.changeId !== input.changeId) throw new DraftRefused(item ? `${CHANGED} (${item.target})` : CHANGED);
@@ -203,7 +204,7 @@ export function undoDeckItem(actor: Actor, input: { id: unknown; key: unknown; c
     const change = await tx.planChange.findUnique({ where: { id: item.changeId }, select: { releaseId: true } });
     if (change?.releaseId) throw new DraftRefused("That change is published; restore an earlier version instead.");
     const { ids } = await undoChangesIn(tx, actor, draftId, [item.changeId]);
-    await refreshInDraft(tx, deck.id, draftId, actor.name);
+    await refreshInDraft(tx, deck.id, draftId, actor.name, { aiOn });
     return { undone: ids.length };
   });
 }
@@ -221,12 +222,12 @@ export type MapInput = {
 
 /** Points a charter slide at an SI in the draft, or at a new one, and compares again. */
 export function mapDeckSlide(actor: Actor, input: MapInput): Promise<DraftResult> {
-  return withDeck(actor, input.id, async (tx, deck, draftId) => {
+  return withDeck(actor, input.id, async (tx, deck, draftId, aiOn) => {
     const slide = Number(input.slide);
     const content = deck.content as unknown as DeckContent;
     const mapping = deck.mapping as DeckMapping;
     if (!content.charters.some((c) => c.slide === slide)) throw new DraftRefused("Unknown slide.", 400);
-    const now = await readDeckInDraft(tx, deck, draftId, actor.name);
+    const now = await readDeckInDraft(tx, deck, draftId, actor.name, { aiOn });
     const code = input.code;
     if (typeof code !== "string" || (code !== NEW_SI && !Object.hasOwn(now.loaded.state.sis, code))) throw new DraftRefused("Choose an initiative in the draft.", 400);
     if (input.from !== (mapping[slide] ?? NEW_SI)) throw new DraftRefused(`${CHANGED} (slide ${slide})`);
@@ -238,7 +239,7 @@ export function mapDeckSlide(actor: Actor, input: MapInput): Promise<DraftResult
     if (create && create.targetKey !== code) throw new DraftRefused(`Slide ${slide} was accepted as the new ${create.targetKey}; undo that first.`);
     await tx.deckExtraction.update({ where: { id: deck.id }, data: { mapping: { ...mapping, [slide]: code } } });
     await auditDeck(tx, actor, deck.id, { slide, code: mapping[slide] ?? null }, { slide, code });
-    await refreshInDraft(tx, deck.id, draftId, actor.name);
+    await refreshInDraft(tx, deck.id, draftId, actor.name, { aiOn });
     return {};
   });
 }

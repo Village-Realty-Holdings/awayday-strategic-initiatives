@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   planDraft: "on",
   slides: [] as unknown[],
   file: new Uint8Array([1, 2, 3]) as Uint8Array | null,
+  refreshFails: null as Error | null,
 }));
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class {
@@ -22,6 +23,11 @@ vi.mock("@anthropic-ai/sdk", () => ({
 vi.mock("@/lib/email", () => ({ sendEmail: async () => ({ ok: true }) }));
 vi.mock("@/lib/storage", () => ({ putAttachment: async () => {}, getAttachment: async () => (mocks.file ? { arrayBuffer: async () => mocks.file!.slice().buffer } : null) }));
 vi.mock("@/lib/pptx", async (original) => ({ ...(await original<typeof import("./pptx")>()), readPptx: async () => mocks.slides }));
+// Storing a call's fills can be made to fail, as a lost database connection would.
+vi.mock("@/lib/deck-draft-plan", async (original) => {
+  const real = await original<typeof import("./deck-draft-plan")>();
+  return { ...real, refreshInDraft: async (...args: Parameters<typeof real.refreshInDraft>) => (mocks.refreshFails ? Promise.reject(mocks.refreshFails) : real.refreshInDraft(...args)) };
+});
 // The Node client, as in the other real-Postgres tests. "The active plan" is this file's own, and
 // the `plan.draft` setting is this file's (the other files, in parallel, need the stored one on).
 vi.mock("@/lib/prisma", async () => {
@@ -140,6 +146,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     mocks.create.mockReset();
     mocks.planDraft = "on";
     mocks.file = new Uint8Array([1, 2, 3]);
+    mocks.refreshFails = null;
     await aiSwitch("on");
   });
 
@@ -173,10 +180,10 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     expect((await audits(id)).map((a) => [a.userId, a.after])).toEqual([[me.id, { aiFill: summary }]]);
     expect(await vi.waitFor(() => db.aiInvocation.findFirstOrThrow({ where: { userId: me.id } }))).toMatchObject({ module: "INITIATIVES", feature: "deck-ai-fill", outcome: "OK" });
     expect(JSON.parse((await db.setting.findUniqueOrThrow({ where: { key: `rl:ai:${me.id}` } })).value)).toMatchObject({ count: 1 });
-    // Never live, not even the draft; the parser's rows are as they were.
+    // Never live, not even the draft; the parser's rows are as they were, but for the blank the fill is for.
     expect(await live()).toEqual(before.live);
     expect(await changes()).toBe(before.changes);
-    expect([...(await items(id)).values()].filter((i) => i.origin !== "AI").map((i) => ({ ...i, id: "", order: 0 }))).toEqual(before.parsed);
+    expect([...(await items(id)).values()].filter((i) => i.origin !== "AI").map((i) => ({ ...i, id: "", order: 0 }))).toEqual(before.parsed.filter((i) => i.key !== `${si(1)}:baseline`));
 
     // A refresh keeps it, and another run doesn't ask about it again.
     expect((await deckDb.refreshDeckDraft(me, id)).ok).toBe(true);
@@ -223,7 +230,7 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     expect(await changes()).toBe(before.changes);
     // Not JSON at all.
     mocks.create.mockResolvedValueOnce({ model: "m", usage: {}, content: [{ type: "text", text: "I have retired everything." }] });
-    expect(await fill.fillDeckGaps(admin, id)).toMatchObject({ ok: true, items: 0, dropped: 1 });
+    expect(await fill.fillDeckGaps(admin, id)).toMatchObject({ ok: true, items: 0, dropped: 0, stopped: "Claude's answer couldn't be read." });
     // What was dropped is kept nowhere.
     expect(JSON.stringify(await audits(id))).not.toMatch(/999|gadgets/);
   });
@@ -293,6 +300,58 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     }
     expect(mocks.create).not.toHaveBeenCalled();
     expect(await ai(id)).toEqual([]);
+  });
+
+  // 13 charters with a blank baseline: two calls.
+  const twoCalls = async () => {
+    const many = Array.from({ length: 12 }, (_, i) => slide(10 + i, `Charter ${i}`, { extra: "We make 12 widgets." }));
+    return newDeck([slide(4, "Widget coaching", { extra: "We make 12 widgets." }), ...many], { 4: si(1), ...Object.fromEntries(many.map((s) => [s.number, "new"])) });
+  };
+  const widgets = (n: number) => ({ slide: n, field: "baseline", value: "12 widgets", quote: "We make 12 widgets." });
+
+  it("stops at an answer that was cut off and says so, with what the calls before it found; one count per call", async () => {
+    const id = await twoCalls();
+    const me = person();
+    says([widgets(4)]);
+    mocks.create.mockResolvedValueOnce({ model: "m", usage: {}, stop_reason: "max_tokens", content: [{ type: "text", text: JSON.stringify({ fills: [widgets(19), widgets(20)] }).slice(0, -40) }] });
+    expect(await fill.fillDeckGaps(me, id)).toEqual({ ok: true, calls: 2, items: 1, dropped: 0, stopped: "Claude's answer couldn't be read." });
+    expect(JSON.parse((await db.setting.findUniqueOrThrow({ where: { key: `rl:ai:${me.id}` } })).value)).toMatchObject({ count: 2 });
+    expect((await ai(id)).map((i) => i.key)).toEqual([`ai:${si(1)}:baseline`]);
+  });
+
+  it("stores and audits each call before the next one, so a request cancelled part way loses nothing it was billed for", async () => {
+    const id = await twoCalls();
+    const me = person();
+    says([widgets(4), widgets(10)]);
+    let midway: unknown = null;
+    mocks.create.mockImplementationOnce(async () => {
+      midway = { stored: (await ai(id)).length, audited: (await audits(id)).map((a) => [a.userId, a.after]), summary: (await db.deckExtraction.findUniqueOrThrow({ where: { id } })).aiSummary };
+      return { model: "claude-sonnet-5-5", usage: {}, content: [{ type: "text", text: JSON.stringify({ fills: [widgets(19), { nonsense: true }] }) }] };
+    });
+    expect(await fill.fillDeckGaps(me, id)).toEqual({ ok: true, calls: 2, items: 3, dropped: 1, stopped: null });
+    const model = "claude-sonnet-5-5";
+    expect(midway).toEqual({ stored: 2, audited: [[me.id, { aiFill: { model, calls: 1, items: 2, dropped: 0 } }]], summary: { model, calls: 1, items: 2, dropped: 0 } });
+    expect((await audits(id)).map((a) => a.after)).toEqual([{ aiFill: { model, calls: 1, items: 2, dropped: 0 } }, { aiFill: { model, calls: 1, items: 1, dropped: 1 } }]);
+    expect((await db.deckExtraction.findUniqueOrThrow({ where: { id } })).aiSummary).toEqual({ model, calls: 2, items: 3, dropped: 1 });
+  });
+
+  it("audits a call whose result can't be stored, and keeps what the calls before it found", async () => {
+    const id = await twoCalls();
+    const me = person();
+    says([widgets(4)]);
+    mocks.create.mockImplementationOnce(async () => {
+      mocks.refreshFails = new Error("connection lost");
+      return { model: "claude-sonnet-5-5", usage: {}, content: [{ type: "text", text: JSON.stringify({ fills: [widgets(19)] }) }] };
+    });
+    await expect(fill.fillDeckGaps(me, id)).rejects.toThrow("connection lost");
+    const model = "claude-sonnet-5-5";
+    expect((await audits(id)).map((a) => [a.userId, a.after])).toEqual([[me.id, { aiFill: { model, calls: 1, items: 1, dropped: 0 } }], [me.id, { aiFill: { model, calls: 1, items: 0, dropped: 0 }, failed: true }]]);
+    expect((await ai(id)).map((i) => i.key)).toEqual([`ai:${si(1)}:baseline`]);
+    // The gaps still open are asked again.
+    mocks.refreshFails = null;
+    says([widgets(19)]);
+    says([]);
+    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: true, items: 1 });
   });
 
   it("keeps a failed call's error out of the answer, and records the run", async () => {
@@ -401,5 +460,101 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     mocks.planDraft = "on";
     expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
     expect(await ai(id)).toMatchObject([{ key: `ai:${si(2)}:baseline`, incoming: "18 widgets", status: "DIFF" }]);
+  });
+
+  // --- Review round 1 -----------------------------------------------------------------
+
+  const open = async (id: string, keys: string[]) => [...(await items(id)).values()].filter((i) => keys.includes(i.key) && ["DIFF", "NEW"].includes(i.status) && i.decision === null).map((i) => i.key);
+  const baseline = async (n: number) => (await drafts.loadDraft(db as never, draftId))!.state.sis[si(n)].fields.baseline;
+  const set = async (n: number, value: string | null) => {
+    const before = await baseline(n);
+    if (before === value) return;
+    expect(await drafts.addDraftChanges(admin, draftId, [{ entity: "INITIATIVE", key: si(n), field: "baseline", before, after: value, expectedBefore: before }], { source: "MANUAL" })).toMatchObject({ ok: true });
+  };
+  /** What "Accept all here" posts for an SI's group: its open parser rows. */
+  const acceptAllHere = async (id: string, code: string) => seen([...(await items(id)).values()].filter((i) => i.key.startsWith(`${code}:`) && i.status === "DIFF" && i.origin !== "AI" && i.decision === null).map((i) => i.key), id);
+
+  it("never clears an accepted AI value with the slide's blank: from a blank or a stored value, by Accept all, or once published", async () => {
+    for (const [stored, name] of [[null, "Gadget program A"], ["10", "Gadget program B"]] as const) {
+      await set(2, stored);
+      const id = await newDeck([slide(4, name, { lead: "Nia New", extra: "We make 14 widgets." })], { 4: si(2) });
+      const [parser, value] = [`${si(2)}:baseline`, `ai:${si(2)}:baseline`];
+      const old = stored === null ? null : await acceptAllHere(id, si(2));
+      says([{ slide: 4, field: "baseline", value: "14 widgets", quote: "We make 14 widgets." }]);
+      expect(await fill.fillDeckGaps(admin, id)).toMatchObject({ ok: true, items: 1 });
+      expect(await open(id, [parser, value])).toEqual([value]);
+      // A page opened before the fill still posts the blank: refused whole.
+      if (old) expect(old.keys).toContain(parser);
+      if (old) expect(await deckDb.acceptDeckItems(admin, old)).toMatchObject({ ok: false, status: 409 });
+
+      // Rejected, the blank is as before (a difference only where the draft holds a value); cleared, it steps back again.
+      expect(await deckDb.rejectDeckItems(admin, { ...(await seen([value], id)), decision: "REJECT" })).toMatchObject({ ok: true });
+      expect(await open(id, [parser, value])).toEqual(stored === null ? [] : [parser]);
+      expect(await deckDb.rejectDeckItems(admin, { ...(await seen([value], id)), decision: "CLEAR" })).toMatchObject({ ok: true });
+      expect(await open(id, [parser, value])).toEqual([value]);
+
+      expect(await deckDb.acceptDeckItems(admin, await seen([value], id))).toMatchObject({ ok: true });
+      expect(await baseline(2)).toBe("14 widgets");
+      expect(await open(id, [parser, value])).toEqual([]);
+      const all = await acceptAllHere(id, si(2));
+      expect(all.keys).toEqual([`${si(2)}:name`, `${si(2)}:teamLead`]);
+      expect(await deckDb.acceptDeckItems(admin, all)).toMatchObject({ ok: true, accepted: 2 });
+      expect(await baseline(2)).toBe("14 widgets");
+      expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+      expect(await open(id, [parser, value])).toEqual([]);
+      expect((await items(id)).get(value)).toMatchObject({ decision: "APPROVE" });
+
+      if (stored !== null) {
+        // As a publish leaves the draft (a real one would make this plan the active one for the files running in parallel).
+        const snapshot = (await drafts.loadDraft(db as never, draftId))!.state;
+        const release = await db.planRelease.create({ data: { planVersionId: planId, number: 2, kind: "PUBLISH", snapshot: snapshot as object, snapshotHash: "test" } });
+        await db.planChange.updateMany({ where: { draftId, undoneAt: null, releaseId: null }, data: { releaseId: release.id } });
+        await db.planDraft.update({ where: { id: draftId }, data: { baseReleaseId: release.id } });
+        expect(await baseline(2)).toBe("14 widgets");
+        expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+        expect(await open(id, [parser, value])).toEqual([]);
+        expect(await deckDb.loadDeckDraftView({ id, planCode: code, status: "IN_DRAFT" })).toMatchObject({ changes: { [(await items(id)).get(value)!.changeId!]: "published" } });
+      }
+      await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+      const { teamLead } = (await drafts.loadDraft(db as never, draftId))!.state.sis[si(2)].fields;
+      if (teamLead !== "Lee Lead") await drafts.addDraftChanges(admin, draftId, [{ entity: "INITIATIVE", key: si(2), field: "teamLead", before: teamLead, after: "Lee Lead", expectedBefore: teamLead }], { source: "MANUAL" });
+    }
+  });
+
+  it("with AI off, comparing again proposes the slide's blank as it did without the fill", async () => {
+    await set(2, "10");
+    const id = await newDeck([slide(4, "Gadget program", { extra: "We make 19 widgets." })], { 4: si(2) });
+    says([{ slide: 4, field: "baseline", value: "19 widgets", quote: "We make 19 widgets." }]);
+    expect(await fill.fillDeckGaps(admin, id)).toMatchObject({ ok: true, items: 1 });
+    const parser = `${si(2)}:baseline`;
+    expect(await open(id, [parser])).toEqual([]);
+    await aiSwitch("off");
+    expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+    expect(await open(id, [parser])).toEqual([parser]);
+    await aiSwitch("on");
+    // Back on, an accept of the blank meets the fill.
+    expect(await deckDb.acceptDeckItems(admin, await seen([parser], id))).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.STALE) });
+    expect(await baseline(2)).toBe("10");
+  });
+
+  it("answers that the draft changed, and takes the accept after comparing again, when a pillar was renamed elsewhere", async () => {
+    await set(2, "10");
+    const id = await newDeck([slide(4, "Gadget program", { extra: "We make 21 widgets." }), slide(5, "Brand new idea", { baseline: "1" })], { 4: si(2), 5: "new" });
+    says([{ slide: 4, field: "baseline", value: "21 widgets", quote: "We make 21 widgets." }]);
+    expect(await fill.fillDeckGaps(admin, id)).toMatchObject({ ok: true, items: 1 });
+    const rename = (before: string, after: string) => drafts.addDraftChanges(admin, draftId, [{ entity: "AREA", key: "ALPHA", field: "name", before, after, expectedBefore: before }], { source: "MANUAL" });
+    expect(await rename("Alpha Growth", "Alpha Growth plus")).toMatchObject({ ok: true });
+    try {
+      for (const key of [`ai:${si(2)}:baseline`, "create:slide5"]) {
+        const before = await changes();
+        expect(await deckDb.acceptDeckItems(admin, await seen([key], id))).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.STALE) });
+        expect(await changes()).toBe(before);
+      }
+      expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+      expect((await items(id)).get(`ai:${si(2)}:baseline`)?.target).toContain("Alpha Growth plus");
+      expect(await deckDb.acceptDeckItems(admin, await seen([`ai:${si(2)}:baseline`], id))).toMatchObject({ ok: true });
+    } finally {
+      await rename("Alpha Growth plus", "Alpha Growth");
+    }
   });
 });
