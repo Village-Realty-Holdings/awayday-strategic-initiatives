@@ -86,6 +86,12 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
     bottom.current?.scrollIntoView({ block: "end" });
   }, [messages.length, pending?.text]);
 
+  /** A ready-made question: sent as it is, with no attachments, and what is being written stays in the box. */
+  function ask(question: string) {
+    if (pending || !data) return;
+    void sendTurn(question, []);
+  }
+
   async function send(message: string) {
     if (!message.trim() || pending || !data) return;
     const written = box;
@@ -149,7 +155,7 @@ function Panel({ planCode, si, onClose }: { planCode: string; si?: string; onClo
               <p className="text-xs text-ink-muted">Ask about the draft, or ask for changes to it. They are staged here first: nothing enters the draft until you press Add to draft, and nothing is live until an admin publishes.</p>
               <div className="flex flex-wrap gap-1.5">
                 {quick(si).map((q) => (
-                  <Button key={q.label} type="button" size="sm" variant="ghost" className="h-7 text-micro" disabled={!!pending} onClick={() => void send(q.text)}>
+                  <Button key={q.label} type="button" size="sm" variant="ghost" className="h-7 text-micro" disabled={!!pending} onClick={() => ask(q.text)}>
                     {q.label}
                   </Button>
                 ))}

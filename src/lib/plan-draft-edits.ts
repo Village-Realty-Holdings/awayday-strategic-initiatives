@@ -131,7 +131,7 @@ export function saveCharterFields(actor: Actor, target: SiTarget, fields: Partia
       const last = open.filter((c) => slotOf(c) === slotOf(t)).at(-1);
       if (last && expected[field] === undefined) {
         const row = await tx.planChange.findUnique({ where: { id: last.id }, select: { createdById: true, createdBy: true } });
-        if (row?.createdById !== actor.id) throw new DraftRefused(`The draft already changes ${target.code} ${field} (by ${row?.createdBy ?? "someone"}). Read it with get_plan_draft, then send its value in expected to replace it.`);
+        if (row?.createdById !== actor.id) throw new DraftRefused(`The draft already changes ${target.code} ${field} (by ${row?.createdBy ?? "someone"}). Read ${target.code} with get_plan_draft (name the initiative: its charter there has each value whole), then send that value in expected to replace it.`);
       }
       changes.push({ ...t, before: current, after, expectedBefore: expected[field] === undefined ? current : expected[field] });
     }

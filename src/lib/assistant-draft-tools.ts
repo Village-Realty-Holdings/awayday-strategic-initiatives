@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { doc, type ToolOut } from "@/lib/assistant-core";
-import { aiOff, assistantDraftIn, db, hiddenText, resourceBasis, stagedLabel, stageIn, stageRefusal, STAGED_LIMITS, type AssistantDraft } from "@/lib/assistant-draft";
+import { aiOff, assistantDraftIn, baseName, db, hiddenText, reasonRefusal, resourceBasis, stagedLabel, stageIn, stageRefusal, STAGED_LIMITS, type AssistantDraft } from "@/lib/assistant-draft";
 import { currentSi, SI_SELECT } from "@/lib/charter-import-db";
 import { isPlainText } from "@/lib/charter-export";
 import { TABLES, type Table } from "@/lib/charter-import-plan";
@@ -273,6 +273,13 @@ async function proposeDraftChanges(ctx: DraftToolCtx, input: Record<string, unkn
     const versions = new Map(
       (ids.length === 0 ? [] : await tx.reviewSourceVersion.findMany({ where: { id: { in: [...new Set(ids)] }, source: { kind: { not: CHAT_KIND } } }, take: STAGED_LIMITS.perTurn, select: { id: true, version: true, source: { select: { title: true } } } })).map((v) => [v.id, resourceBasis(v)] as const),
     );
+    // What a reason may not name: the Resources this person's assistant can list or read (none for a lead, who has no way to them).
+    const named = !documents
+      ? []
+      : [
+          ...(await tx.reviewSubmittedSource.findMany({ where: { kind: { not: CHAT_KIND } }, orderBy: { createdAt: "desc" }, take: 300, select: { title: true } })).map((s) => s.title),
+          ...(await tx.reviewSourceVersion.findMany({ where: { source: { kind: { not: CHAT_KIND } } }, orderBy: { createdAt: "desc" }, take: 500, select: { fileName: true } })).flatMap((v) => [v.fileName, baseName(v.fileName)]),
+        ];
     const refusal = stageRefusal(draft.access, loaded.state);
     const label = stagedLabel(loaded);
     const staged: (Candidate & { label: string })[] = [];
@@ -307,6 +314,11 @@ async function proposeDraftChanges(ctx: DraftToolCtx, input: Record<string, unkn
       const hidden = hiddenText(reason);
       if (hidden) {
         no(`in the reason, ${hidden}`);
+        continue;
+      }
+      const leak = reasonRefusal(reason, named);
+      if (leak) {
+        no(leak);
         continue;
       }
       const given = typeof raw.basis === "string" ? raw.basis.trim() : "";

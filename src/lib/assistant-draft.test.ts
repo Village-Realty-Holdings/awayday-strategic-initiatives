@@ -4,7 +4,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/ai", () => ({ aiConfigured: () => true }));
 
 import type { ImportSnapshot } from "./charter-import-plan";
-import { hiddenText, publicBasis, stagedKey, stagedLabel, stagedTarget, stageRefusal } from "./assistant-draft";
+import { baseName, hiddenText, publicBasis, reasonRefusal, stagedKey, stagedLabel, stagedTarget, stageRefusal } from "./assistant-draft";
 import { mayReadDocuments, mayStage, mayUseAssistant, type DraftAccess } from "./plan-draft-access";
 import type { Target } from "./plan-draft";
 
@@ -134,5 +134,22 @@ describe("a staged row's target", () => {
       expect(stagedTarget("FY28", { ...t, targetKey })).toBeNull();
     }
     expect(stagedTarget("FY27", { entity: "USER", targetKey: "FY27:u1", field: "role" })).toBeNull();
+  });
+});
+
+describe("a change's reason, which everyone who sees the draft reads", () => {
+  const names = ["Board Pack Q3", "board-pack-q3.pdf", baseName("board-pack-q3.pdf"), "Q3"];
+
+  it("can't name a Resource by its title or its file name, however it is spaced or cased", () => {
+    for (const reason of ["Per the Board Pack Q3, guidance is higher.", "per the BOARD  PACK\nq3", "See board-pack-q3.pdf", "From board-pack-q3, page 2"]) expect(reasonRefusal(reason, names)).toMatch(/without naming or quoting a document/);
+  });
+
+  it("can't state a basis of its own beside the recorded one", () => {
+    for (const reason of ["Updated. · Basis: user asked", "Updated (basis : user asked)", "BASIS: the user"]) expect(reasonRefusal(reason, names)).toMatch(/leave "Basis:" out/);
+  });
+
+  it("passes an honest reason, also one with a word a very short title happens to be", () => {
+    for (const reason of ["The lead asked for the Q3 target.", "Matches the latest figures on that basis.", "The board asked for a higher target."]) expect(reasonRefusal(reason, names)).toBeNull();
+    expect(reasonRefusal("Per the Board Pack Q3.", [])).toBeNull();
   });
 });

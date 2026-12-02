@@ -75,6 +75,24 @@ const BLANK_RUN = new RegExp(`[${BLANK}](?:[ \\t]*[${BLANK}]){9}`, "u");
 const BREAK = "(?:\\r\\n|\\n|\\r(?!\\n))";
 const BLANK_LINES = new RegExp(`${BREAK}(?:[ \\t${BLANK}]*${BREAK}){4}`, "u");
 
+/**
+ * Why a change's reason can't be stored, or null. The reason becomes the
+ * change's note, which everyone who can see the draft reads, also people who
+ * may not read documents: it may not name one (`names`: the Resources' titles
+ * and file names), nor state a basis of its own beside the recorded one. The
+ * prompt asks for both; this is the check that doesn't depend on the model.
+ */
+export function reasonRefusal(reason: string, names: readonly string[]): string | null {
+  if (/\bbasis\s*:/i.test(reason)) return 'leave "Basis:" out of the reason; the basis is recorded on its own.';
+  const flat = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const said = flat(reason);
+  // A very short title ("Q3") is in too many honest sentences to refuse on.
+  return names.map(flat).some((n) => n.length >= 5 && said.includes(n)) ? "the reason is shown to everyone who can see the draft: say why in your own words, without naming or quoting a document." : null;
+}
+
+/** A file's name without its extension. */
+export const baseName = (fileName: string) => fileName.replace(/\.[A-Za-z0-9]{1,5}$/, "");
+
 /** Why a value's text can't be shown as it is stored, or null. */
 export function hiddenText(v: unknown): string | null {
   if (v && typeof v === "object") return Object.values(v).map(hiddenText).find((x) => x !== null) ?? null;

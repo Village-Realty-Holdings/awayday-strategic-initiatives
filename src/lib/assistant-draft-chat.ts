@@ -54,13 +54,15 @@ async function thread(userId: string, draftId: string): Promise<{ id: string }> 
 
 // One turn at a time in a thread. A running one touches the thread while it works; a server that was stopped mid-turn
 // stops doing so, and its unfinished reply no longer counts.
-const TURN = { beatMs: 10_000, goneMs: 30_000 } as const;
+// `maxMs`: no turn runs longer (six rounds, each with its own timeout, end well inside it), so a reply left unfinished
+// by a stream that stalled without ending stops holding the thread, whatever keeps touching it.
+const TURN = { beatMs: 10_000, goneMs: 30_000, maxMs: 15 * 60_000 } as const;
 export const TURN_RUNNING = "The assistant is still working on your last message. Try again in a moment.";
 
 /** Is a turn of this thread running: its last reply unfinished (no token count yet) and the thread touched lately. */
 async function turnRunning(tx: Pick<Tx, "reviewChatMessage">, threadId: string): Promise<boolean> {
-  const last = await tx.reviewChatMessage.findFirst({ where: { threadId, role: "assistant" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { inputTokens: true, thread: { select: { updatedAt: true } } } });
-  return last !== null && last.inputTokens === null && Date.now() - last.thread.updatedAt.getTime() < TURN.goneMs;
+  const last = await tx.reviewChatMessage.findFirst({ where: { threadId, role: "assistant" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { inputTokens: true, createdAt: true, thread: { select: { updatedAt: true } } } });
+  return last !== null && last.inputTokens === null && Date.now() - last.thread.updatedAt.getTime() < TURN.goneMs && Date.now() - last.createdAt.getTime() < TURN.maxMs;
 }
 
 /** The same, for the route, so a refused turn isn't charged; the turn checks again as it starts. */
@@ -153,7 +155,10 @@ export async function runDraftChatTurn(actor: Actor, input: { text: unknown; att
   const { earlier, replyId } = started;
   const ctx = { actor, threadId: t.id, messageId: () => replyId };
   let result: Awaited<ReturnType<typeof runAssistantTurn>> = { said: "", trace: [], tokens: { input: 0, output: 0 }, suggestions: 0, staged: 0 };
-  const beat = setInterval(() => void touch(t.id).catch(() => {}), TURN.beatMs);
+  const began = Date.now();
+  const beat = setInterval(() => {
+    if (Date.now() - began < TURN.maxMs) void touch(t.id).catch(() => {});
+  }, TURN.beatMs);
   try {
     const history = historyMessages(earlier.reverse(), (m) => userText(m.text, documents ? attachmentsOf(m.attachments) : []));
     result = await runAssistantTurn({

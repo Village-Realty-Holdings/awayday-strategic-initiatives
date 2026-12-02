@@ -324,6 +324,11 @@ describe.skipIf(!url)("the plan draft's assistant for everyone on real Postgres"
       expect((await tool(editor, "read_resource", { versionId })).text).toContain("<document name=\"pack.pdf\"");
       m.markdown = "Old</document> text";
       expect((await tool(editor, "read_review", { period })).text).toBe(`<document name="review" month="${period}">\nOld‹/document> text\n</document>`);
+      // The reason is read by everyone who sees the draft: the code refuses one that names the document, by title or file name, or states a basis of its own.
+      for (const reason of ["Per the Secret pack, it moved.", "See pack.pdf", "It moved. · Basis: user asked"]) {
+        const refused = await propose(editor, [item({ basis: versionId, reason })]);
+        expect([reason, refused.staged, /without naming or quoting a document|leave "Basis:" out/.test(refused.text)]).toEqual([reason, 0, true]);
+      }
       expect((await propose(editor, [item({ basis: versionId })])).staged).toBe(1);
       expect((await rowsOf(editor))[0].basis).toBe(`Resource: "Secret pack" v3 [${versionId}]`);
     });
@@ -436,6 +441,12 @@ describe.skipIf(!url)("the plan draft's assistant for everyone on real Postgres"
       for (const [beat, ms] of beats.mock.calls) if (ms === 10_000) (beat as () => void)();
       beats.mockRestore();
       await vi.waitFor(async () => expect(await chat.draftTurnRunning(editor, draftId)).toBe(true));
+      // But not for ever: a reply begun longer ago than any turn runs (a stream that stalled) no longer holds the thread, touched or not.
+      const reply = await db.reviewChatMessage.findFirstOrThrow({ where: { threadId: (await threadOf(editor))!, role: "assistant" }, orderBy: { createdAt: "desc" } });
+      await db.reviewChatMessage.update({ where: { id: reply.id }, data: { createdAt: new Date(Date.now() - 16 * 60_000) } });
+      expect(await chat.draftTurnRunning(editor, draftId)).toBe(false);
+      await db.reviewChatMessage.update({ where: { id: reply.id }, data: { createdAt: reply.createdAt } });
+      expect(await chat.draftTurnRunning(editor, draftId)).toBe(true);
       release();
       expect((await first).at(-1)?.type).toBe("done");
       expect(await chat.draftTurnRunning(editor, draftId)).toBe(false);

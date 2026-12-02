@@ -728,6 +728,8 @@ describe.skipIf(!url)("the plan draft for everyone on real Postgres", () => {
       const first = (await read({ limit: 2 })).structuredContent as unknown as Page;
       expect([first.changes.length, first.unpublishedChanges]).toEqual([2, 5]);
       expect(first.changes[0].after.length).toBeLessThanOrEqual(600);
+      // Cut, and it says so: a reader must not send it back as the whole value.
+      expect(first.changes[0].after).toMatch(/… \[cut: not the whole value\]$/);
       expect(first.changes[0].note.length).toBeLessThanOrEqual(600);
       const second = (await read({ limit: 3, before: first.nextBefore! })).structuredContent as unknown as Page;
       expect(second.changes.map((c) => c.number)).toEqual([...second.changes.map((c) => c.number)].sort((a, b) => b - a));

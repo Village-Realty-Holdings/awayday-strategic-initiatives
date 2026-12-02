@@ -91,9 +91,9 @@ function StagedRow({ r, deciding, decide }: { r: StagedView; deciding: boolean; 
       </div>
       <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap text-ink-muted line-through decoration-ink-faint">{r.before}</p>
       <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap">{r.after}</p>
-      <p className="mt-1 text-micro text-ink-muted">
-        {r.reason} · Basis: {r.basis}
-      </p>
+      <p className="mt-1 text-micro text-ink-muted">{r.reason}</p>
+      {/* On its own line: a reason can't pass for the basis, nor add one. */}
+      <p className="text-micro text-ink-muted">Basis: {r.basis}</p>
     </div>
   );
 }

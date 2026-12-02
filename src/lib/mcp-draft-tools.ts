@@ -13,11 +13,14 @@ export const DRAFT_PAGE_MAX = 50;
 const VALUE_MAX = 600;
 const OFF: ToolOutput = { text: "The plan draft is switched off.", isError: true };
 
-/** A value cut to a bounded length: text as it is, rows and objects as JSON. */
+/** What a cut value ends with, so a reader never takes it for the whole value (and sends it back as `expected`). */
+export const CUT_MARK = "… [cut: not the whole value]";
+
+/** A value cut to a bounded length and marked as cut: text as it is, rows and objects as JSON. */
 function bounded(v: unknown): unknown {
   if (v === null || v === undefined) return null;
   const text = typeof v === "string" ? v : JSON.stringify(v);
-  return text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1)}…` : typeof v === "string" ? v : typeof v === "number" ? v : text;
+  return text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - CUT_MARK.length)}${CUT_MARK}` : typeof v === "string" ? v : typeof v === "number" ? v : text;
 }
 
 export const DRAFT_TOOLS: Tool[] = [
@@ -25,7 +28,7 @@ export const DRAFT_TOOLS: Tool[] = [
     name: "get_plan_draft",
     title: "Get the plan draft",
     description:
-      "The plan's unpublished draft: how many changes it holds since the last published version, and its changes, newest first, one page at a time (what, who, when, before and after, source, state). Name an initiative to see only its changes and its charter as the draft holds it. Nothing in the draft is live until an admin publishes it; get_initiative shows live values.",
+      "The plan's unpublished draft: how many changes it holds since the last published version, and its changes, newest first, one page at a time (what, who, when, before and after, source, state; a long before or after is cut and says so). Name an initiative to see only its changes and its charter as the draft holds it. Nothing in the draft is live until an admin publishes it; get_initiative shows live values.",
     access: "read",
     available: () => planDraftEnabled(prisma),
     input: z.object({
