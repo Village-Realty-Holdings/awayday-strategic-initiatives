@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { ChevronLeft } from "@/components/icons";
+import { BackLink } from "@/components/shell/back-link";
 import { Eyebrow } from "@/components/shell/eyebrow";
 import { StickyPageHeader, type PageHeaderProps } from "@/components/shell/sticky-page-header";
 import { cn } from "@/lib/utils";
@@ -24,12 +23,7 @@ export function PageHeader({ sticky = false, ...props }: PageHeaderProps & { sti
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           {back && (
-            <Link
-              href={back.href}
-              className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-ink-muted transition-colors hover:text-ink"
-            >
-              <ChevronLeft size={14} aria-hidden /> Back to {back.label}
-            </Link>
+            <BackLink back={back} className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-ink-muted transition-colors hover:text-ink" />
           )}
           {eyebrow && <Eyebrow>{eyebrow}</Eyebrow>}
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">{title}</h1>

@@ -3,6 +3,7 @@ import { SidebarNav } from "@/components/shell/nav";
 import { SidebarWheel } from "@/components/shell/sidebar-wheel";
 import { BreadcrumbProvider, Breadcrumbs } from "@/components/shell/breadcrumbs";
 import { InsetScrollReset } from "@/components/shell/inset-scroll-reset";
+import { ScreenRecorder } from "@/components/shell/back-link";
 import { AskPanel } from "@/components/ask-panel";
 import { FlashToaster } from "@/components/flash-toaster";
 import { SessionKeepalive } from "@/components/shell/session-keepalive";
@@ -72,6 +73,7 @@ export function AppShell({
             and top bar. */}
         <div className="app-inset flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth">
           <InsetScrollReset />
+          <ScreenRecorder />
           <main className="flex-1 px-6 py-7">{children}</main>
           <footer data-chrome className="border-t border-border bg-surface px-6 py-4 text-center text-note text-ink-faint">
             Awayday Strategic Initiatives · Confidential · for Awayday leadership. Changes are versioned in the audit log.

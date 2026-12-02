@@ -1,5 +1,12 @@
 # Status
 
+## Local, not pushed: Back goes to the last screen (2026-12-02, branch `fix/back-to-last-screen`, from `master` `20508ad`)
+
+- The page header's **Back** returns to the last screen visited in this tab (kept in
+  `sessionStorage`), skipping a form once it is left. With no last screen it uses its fixed link.
+- Opening the **full charter** from the review's charter dialog and going back, by Back or the
+  browser's, reopens that charter. No schema, auth or data change. Not checked in a browser.
+
 ## Pushed to `master`: SI P3 to P7, the full review and the October edit tools (2026-12-02, no PR)
 
 - Angel asked for this push to live **without a PR**, after a backup. It overrides the PR and

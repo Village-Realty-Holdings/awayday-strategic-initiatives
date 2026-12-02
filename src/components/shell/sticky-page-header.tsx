@@ -1,13 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { ChevronLeft } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import { BackLink } from "@/components/shell/back-link";
 import { Eyebrow } from "@/components/shell/eyebrow";
 
 export type PageHeaderProps = {
-  /** Where "Back" goes, e.g. { href: "/admin/initiatives", label: "Initiatives" }. */
+  /** Where "Back" goes when this tab has no last screen, e.g. { href: "/admin/initiatives", label: "Initiatives" }. */
   back?: { href: string; label: string };
   eyebrow?: React.ReactNode;
   title: React.ReactNode;
@@ -53,12 +52,7 @@ export function StickyPageHeader({
   return (
     <>
       {back && (
-        <Link
-          href={back.href}
-          className={cn("mb-3 inline-flex items-center gap-1 text-xs font-medium text-ink-muted transition-colors hover:text-ink", className)}
-        >
-          <ChevronLeft size={14} aria-hidden /> Back to {back.label}
-        </Link>
+        <BackLink back={back} className={cn("mb-3 inline-flex items-center gap-1 text-xs font-medium text-ink-muted transition-colors hover:text-ink", className)} />
       )}
       <div ref={sentinel} aria-hidden className="h-px" />
       <div
@@ -73,14 +67,7 @@ export function StickyPageHeader({
             {/* Once pinned, the back link rides along as an icon button; the
                 text link above has scrolled away. */}
             {stuck && back && (
-              <Link
-                href={back.href}
-                aria-label={`Back to ${back.label}`}
-                title={`Back to ${back.label}`}
-                className="grid size-7 shrink-0 place-items-center rounded-md text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
-              >
-                <ChevronLeft size={16} aria-hidden />
-              </Link>
+              <BackLink back={back} icon className="grid size-7 shrink-0 place-items-center rounded-md text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink" />
             )}
             <div className="grid min-w-0 gap-1">
               {eyebrow && (

@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUpRight, ArrowRight, X } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { returnTo } from "@/lib/last-screen";
 import { fmtDay, type ReviewSi, type ReviewSiValue } from "@/lib/review-model";
 import { ValueRagBadge } from "./status";
 import { RetiredBadge, StatusBadge } from "@/components/badges";
@@ -28,11 +29,23 @@ function SiValue({ value }: { value: ReviewSiValue }) {
 /** SI card on the review; opens a short charter with a link to the full record. */
 export function SiCard({ si }: { si: ReviewSi }) {
   const [open, setOpen] = useState(false);
+  const anchor = `charter-${si.id}`;
+  // Back from the full charter reopens it here (the address carries the anchor).
+  useEffect(() => {
+    if (window.location.hash !== `#${anchor}`) return;
+    const raf = requestAnimationFrame(() => setOpen(true));
+    return () => cancelAnimationFrame(raf);
+  }, [anchor]);
+  const change = (next: boolean) => {
+    setOpen(next);
+    // Closed: a reload must not open it again.
+    if (!next && window.location.hash === `#${anchor}`) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  };
   const upcoming = si.milestones.filter((m) => !m.done && m.date).slice(0, 3);
 
   return (
     <>
-      <article className="group flex flex-col gap-2 rounded-lg border border-border/70 bg-surface-2/30 px-3 py-3 transition-colors hover:border-navy/40 hover:bg-surface-2/60">
+      <article id={anchor} className="group flex flex-col gap-2 rounded-lg border border-border/70 bg-surface-2/30 px-3 py-3 transition-colors hover:border-navy/40 hover:bg-surface-2/60">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <button type="button" onClick={() => setOpen(true)} className="min-w-0 text-left text-sm font-medium text-ink hover:text-navy-deep">
             <span className="tabular mr-2 text-micro text-ink-faint">{si.shortCode}</span>
@@ -71,7 +84,7 @@ export function SiCard({ si }: { si: ReviewSi }) {
         </Button>
       </article>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={change}>
         <DialogContent className="max-h-[min(760px,90dvh)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl">
           <DialogHeader className="border-b border-border px-6 pb-5 pt-5 pr-14">
             <div className="flex flex-wrap items-center gap-2">
@@ -114,7 +127,7 @@ export function SiCard({ si }: { si: ReviewSi }) {
           </div>
           <DialogFooter className="border-t border-border bg-surface-2/50 px-6 py-3">
             <DialogClose asChild><Button type="button" variant="outline" size="sm">Back to review</Button></DialogClose>
-            <Button asChild size="sm"><a href={`/initiatives/${si.id}`}>Open full charter <ArrowUpRight size={13} aria-hidden /></a></Button>
+            <Button asChild size="sm"><a href={`/initiatives/${si.id}`} onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) returnTo(anchor); }}>Open full charter <ArrowUpRight size={13} aria-hidden /></a></Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
