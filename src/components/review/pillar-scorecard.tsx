@@ -40,14 +40,16 @@ function DeltaCell({ row }: { row: ScorecardRow }) {
  */
 export function PillarScorecardDetails({ scorecard, monthName }: { scorecard: PillarScorecard | undefined; monthName: string }) {
   if (!scorecard || scorecard.rows.length === 0) return null;
-  const summaryParts = [`${scorecard.loaded} of ${scorecard.totalMetrics} measure${scorecard.totalMetrics === 1 ? "" : "s"} with a value`];
+  const loadedText = `${scorecard.loaded} of ${scorecard.totalMetrics} measure${scorecard.totalMetrics === 1 ? "" : "s"} with a value`;
+  const summaryParts: string[] = [];
   if (scorecard.missingValue > 0) summaryParts.push(`${scorecard.missingValue} with no observation this month`);
   if (scorecard.expectedMissing > 0) summaryParts.push(`${scorecard.expectedMissing} expected line${scorecard.expectedMissing === 1 ? "" : "s"} with no definition`);
 
   return (
-    <details className="mt-4 rounded-lg border border-border bg-surface">
+    <details data-empty-kpi={scorecard.rows.some((row) => row.value) ? undefined : ""} className="mt-4 rounded-lg border border-border bg-surface">
       <summary className="cursor-pointer list-none px-3 py-2 text-xs font-semibold text-ink marker:content-none">
-        Detailed scorecard · {summaryParts.join(" · ")}
+        Detailed scorecard · {loadedText}
+        {summaryParts.length > 0 && <span data-empty-kpi=""> · {summaryParts.join(" · ")}</span>}
       </summary>
       <div className="border-t border-border/70 p-3">
         <div className="overflow-x-auto">
@@ -64,7 +66,7 @@ export function PillarScorecardDetails({ scorecard, monthName }: { scorecard: Pi
             </thead>
             <tbody>
               {scorecard.rows.map((row) => (
-                <tr key={row.id} className={`border-t border-border/60 ${row.expectedOnly ? "text-ink-faint" : "text-ink-muted"}`}>
+                <tr key={row.id} data-empty-kpi={row.value ? undefined : ""} className={`border-t border-border/60 ${row.expectedOnly ? "text-ink-faint" : "text-ink-muted"}`}>
                   <th scope="row" className="whitespace-normal px-2 py-1.5 text-left font-medium text-ink">
                     {row.label}
                     {row.expectedOnly && <span className="ml-2 text-note font-normal text-ink-faint">expected, no definition linked</span>}

@@ -5,6 +5,8 @@
 - The review's header no longer lists the finance files; they stay in **Sources** at the bottom.
 - The section links match the reviewed report: Summary, Financials, M&A, New Units, Retention,
   TRevPAR, Margin, Guest, Sources. The other sections stay on the page without a link.
+- **Hide empty KPIs** (button beside Edit review): hides KPIs with no value, remembered in the
+  reader's browser, off by default and ignored in Edit mode. Display only.
 - No schema, data, auth or KPI change. Not deployed.
 
 ## Local, not pushed: full review of the project, two rounds (2026-12-02, branch `review/si-full`, from `stable/si-p7` `bd79ba5`)

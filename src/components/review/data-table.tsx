@@ -15,6 +15,8 @@ export type DataRow = {
   id: string;
   cells: Record<string, ReactNode>;
   bold?: boolean;
+  /** A KPI with no value: hidden while the reader hides empty KPIs. */
+  empty?: boolean;
 };
 
 /**
@@ -49,7 +51,7 @@ export function DataTable({
         </TableHeader>
         <TableBody>
           {rows.map((r) => (
-            <TableRow key={r.id} className={r.bold ? "font-semibold text-ink" : "text-ink-muted"}>
+            <TableRow key={r.id} data-empty-kpi={r.empty ? "" : undefined} className={r.bold ? "font-semibold text-ink" : "text-ink-muted"}>
               {columns.map((c, i) => {
                 const right = i > 0 && (c.align === "right" || (c.numeric && c.align !== "left"));
                 return i === 0 ? (
