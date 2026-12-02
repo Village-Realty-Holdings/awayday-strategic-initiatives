@@ -87,13 +87,23 @@ export function stripForgedTrace(text: string): string {
 
 // --- Untrusted text ------------------------------------------------------------------
 
+/** The tags the prompts and tool results put data in. */
+const DATA_TAGS = "document|review|checklist|resources|open_suggestions|staged_changes";
+const DATA_TAG = new RegExp(`<(?=[\\s\\p{Cf}]*(?:/[\\s\\p{Cf}]*)?(?:${DATA_TAGS}))`, "giu");
+
+/** Data for a tag above: nothing in it can open or close one. */
+export const dataText = (body: string): string => body.replace(DATA_TAG, "‹");
+
+/** A title or name inside a line of data: one line, and no tag. */
+export const dataLine = (s: string): string => dataText(s.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim());
+
 /**
  * A tool result as untrusted data in a <document>: nothing in it can open or
  * close one. `attrs` are further attributes (a month, say).
  */
 export function doc(name: string, body: string, attrs: Record<string, string> = {}): string {
   const attr = Object.entries({ name, ...attrs }).map(([k, v]) => ` ${k}="${v.replace(/["<>]/g, "'")}"`).join("");
-  return `<document${attr}>\n${body.replace(/<(?=[\s\p{Cf}]*(?:\/[\s\p{Cf}]*)?document)/giu, "‹")}\n</document>`;
+  return `<document${attr}>\n${dataText(body)}\n</document>`;
 }
 
 // --- The tool trace ------------------------------------------------------------------

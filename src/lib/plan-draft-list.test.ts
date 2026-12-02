@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ImportSnapshot } from "./charter-import-plan";
 import type { DraftAccess } from "./plan-draft-access";
+import { showValue } from "@/app/(app)/plan/draft/show-value";
 import { ROW_RULES, type DraftChange } from "./plan-draft";
 import type { Tx } from "./plan-draft-load";
 import { changeWhere, draftFreshness, filterQuery, COLUMNS, fullValue, loadConfirm, namesAt, readFilters, rowActions, rowLines, targetLabel } from "./plan-draft-list";
@@ -52,6 +53,9 @@ describe("labels", () => {
     const lines = [{ risk: "A", mitigation: "B / Owner: C" }, { risk: "A", mitigation: "B", owner: "C" }, { risk: "A / Mitigation: B", owner: "C" }, { risk: "—" }, { risk: "R1⏎R2" }, { risk: "R1\nR2" }, { risk: '"—"' }].map((r) => rowLines("risks", [r])[0]);
     expect(new Set(lines).size).toBe(lines.length);
     expect(lines[0]).toBe('Risk: A / Mitigation: "B / Owner: C" / Owner: —');
+    // So is a column's own name, whatever its colon, and a slash's look-alikes and the braille blank.
+    for (const risk of ["A Owner: C", "A owner : C", "A OWNER\uFF1A C", "A Owner\u2236 C", "A Due: 2027", "A \u2215 B", "A\u2044B", "A \uFF0F B", "A \u29F8 B", "A\u2800/\u2800B", "\u2800"]) expect(rowLines("risks", [{ risk }])).toEqual([`Risk: ${JSON.stringify(risk)} / Mitigation: — / Owner: —`]);
+    for (const risk of ["Ownership: C", "and/or", "The owner is C"]) expect(rowLines("risks", [{ risk }])).toEqual([`Risk: ${risk} / Mitigation: — / Owner: —`]);
     expect(rowLines("risks", [{ risk: "x".repeat(20), owner: "O" }], 5)).toEqual(["Risk: xxxxx… [cut, 20 characters] / Mitigation: — / Owner: O"]);
     expect(fullValue([], 8000, "risks")).toBe("(no rows)");
     expect(fullValue("text", 8000, "name")).toBe("text");
@@ -61,6 +65,12 @@ describe("labels", () => {
     expect(fullValue([{ risk: "A", owner: null }, { risk: "B", owner: "O" }])).toBe("A\nB · O");
     expect(fullValue("x".repeat(9000))).toHaveLength(8000);
     expect(fullValue(null)).toBe("(blank)");
+    // Text that says so itself is told apart from a cleared field.
+    const blanks = [null, "(blank)", '"(blank)"', "(Blank)"];
+    for (const show of [(v: unknown) => fullValue(v), showValue]) {
+      expect(show("(blank)")).toBe('"(blank)"');
+      expect(new Set(blanks.map(show)).size).toBe(blanks.length);
+    }
   });
 });
 

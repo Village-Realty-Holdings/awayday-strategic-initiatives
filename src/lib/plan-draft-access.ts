@@ -62,8 +62,14 @@ export function mayUndo(a: DraftAccess, c: Target & { createdById: string | null
 /** False for someone who could write nothing at all in the draft. */
 export const writesAnything = (a: DraftAccess) => a.admin || (a.app && (a.editor || a.leads.size > 0));
 
-/** Who may use the assistant's draft tools, and add what it staged. Admins for now (scope B-2; B-3 opens it to everyone who writesAnything). */
-export const mayUseAssistant = (a: DraftAccess) => a.admin;
+/** Where the assistant works on the draft: a month's thread in Edit Mode, or the draft's own thread (/plan/draft and an SI's page). */
+export type Surface = "month" | "draft";
+
+/** Who may use the assistant's draft tools there, and add what it staged: in a month's thread admins, as the month assistant itself; in the draft's own, whoever may write something in the draft (scope B-3). */
+export const mayUseAssistant = (a: DraftAccess, surface: Surface) => (surface === "draft" ? writesAnything(a) : a.admin);
+
+/** May the assistant read documents for this person (Resources, the review's Markdown): what the app lets editors and admins read. A lead has app data only (B-Q7). */
+export const mayReadDocuments = (a: DraftAccess) => a.app && a.editor;
 
 /** May the assistant stage this for this person: what they may change themselves, and never adding, retiring or bringing back an SI (B-Q6). */
 export const mayStage = (a: DraftAccess, t: Target) => !(SI_ACTIONS as readonly string[]).includes(t.field) && mayChange(a, t);

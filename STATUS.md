@@ -1,5 +1,50 @@
 # Status
 
+## Local, not pushed: B-3, the assistant for everyone who edits the draft (2026-12-02, branch `feat/assistant-for-everyone`)
+
+- **Needs engineering review under AGENTS.md §1** (who may use the assistant's
+  draft tools, a new streaming route, permission checks). Built locally for Angel
+  to test first; no push, PR or production step, no schema change (the thread per
+  draft is M1's), no new dependency. Builds on B-2 (`stable/si-b2`). The model is
+  mocked in every test: no real API call was made. Not reviewed yet.
+- **With `plan.draft` or the AI features off, nothing new shows** and the route,
+  actions and tools refuse. **The month's assistant in Edit Mode stays admins'**,
+  with its suggestion tools and its own thread.
+- **An AI button** on `/plan/draft/changes` and on an SI's page (for who may edit
+  that charter in the draft) opens one private conversation per person per draft,
+  the same on both (`src/lib/assistant-draft-chat.ts`, `POST /api/assistant/draft`,
+  `src/components/review/draft-assistant.tsx`). Each surface, month or draft,
+  works on its own threads only.
+- **Who:** admins, editors, and an SI's lead by its linked account (`ownerUserId`,
+  never a name), from the person's own row when the panel opens, at each turn, at
+  each tool call and again at Add to draft. Not plain users, nor anyone without
+  the app. What each may stage and add is P6's per-change rule: a lead, their own
+  SIs' charter fields and tables; an editor, also every SI and pillar wording; an
+  admin, every draft field. Nobody adds, retires or brings back an SI with it.
+- **Reads:** the draft and live plan for all of them. `read_resource` and
+  `read_review` for editors and admins, as the app lets them; a lead has app data
+  only, gets no Resource list, can attach nothing, and learns nothing from a
+  guessed Resource id. There is no deck tool.
+- **Cost grows with access:** more people can now start model calls. Each call is
+  still charged to that person's hourly AI limit, and the monthly budget still caps
+  the total. Telemetry: feature `draft-assistant`.
+- **Text given to the model** can't open or close the tags data comes in: documents,
+  `read_review` (now a `<document>`), and the month prompt's review, checklist,
+  Resource titles and suggestions.
+- **Carried fixes (B-2 round 2).** N1: the card wraps anywhere; runs of 10 or more
+  wide blanks and more than three blank lines in a row are refused. N2: a cut diff
+  shows the first difference and says what was cut. N3: hidden characters in labels,
+  names and the basis are spelled out; a Resource as basis is quoted, its id kept in
+  the audit trail only. N4: a cell that could pass for another column is quoted. N5:
+  text that reads "(blank)" is quoted. N6: tests for named columns in `list_changes`
+  and the Changes list, and for an Add mixing two plans.
+- **Found and fixed:** messages saved in one millisecond could swap order in the
+  history the model gets (both assistants); ties are now broken by id.
+- **Defaults taken:** the button is on the Changes tab, not Versions or publish; a
+  lead's basis is "user asked" only; no file upload in this panel; the two panels
+  decide their own threads' rows, through separate actions; someone who loses a
+  right keeps their past conversation text, without its attachments; the limits in N1.
+
 ## Local, not pushed: B-2, the assistant stages draft changes (2026-12-02, branch `feat/assistant-into-draft`)
 
 - **Needs engineering review under AGENTS.md §1** (a new write path into the
@@ -51,7 +96,7 @@
   assistant value or reason are refused. `read_resource` can't be closed by the
   document's own text. Rows replaced are audited by id.
 - **Pre-existing, left:** step back has no retired-SI check (undo and redo do);
-  `read_review`'s `<review>` text isn't escaped as documents are; the charter
+  (`read_review`'s escaping is fixed in B-3); the charter
   form's "It is now: …" and the Changes list's one-line summary still join a
   row's cells without column names.
 

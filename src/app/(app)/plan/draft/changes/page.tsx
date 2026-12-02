@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DraftAssistant } from "@/components/review/draft-assistant";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SubmitButton } from "@/components/ui/submit-button";
+import { assistantDraft } from "@/lib/assistant-draft";
 import { loadDraftAccess } from "@/lib/plan-draft-access";
 import { DraftRefused, MAX_CHANGES_PER_CALL, type Tx } from "@/lib/plan-draft-load";
 import { countOpen, filterQuery, fullValue, GROUPS, loadChangeList, loadConfirm, readFilters, SEARCH_ROWS, SOURCE_LABEL, stateOf, STATES, type ChangeList, type Confirm, type Filters, type Row } from "@/lib/plan-draft-list";
@@ -42,7 +44,10 @@ export default async function PlanDraftChangesPage({ searchParams }: { searchPar
   const f = readFilters(params);
   const draft = await prisma.planDraft.findUnique({ where: { planVersionId: plan.id }, select: { id: true, baseRelease: { select: { number: true, publishedAt: true, publishedBy: true } } } });
   const db = prisma as unknown as Tx;
-  const access = await loadDraftAccess(db, { id: user.id, name: user.name, role: user.role }, plan.id);
+  const actor = { id: user.id, name: user.name, role: user.role };
+  const access = await loadDraftAccess(db, actor, plan.id);
+  // The panel, for whoever may use it here; its route and actions check again.
+  const assistant = (await assistantDraft(actor, "draft")) !== null;
 
   let list: ChangeList | null = null;
   let confirm: Confirm | null = null;
@@ -74,11 +79,16 @@ export default async function PlanDraftChangesPage({ searchParams }: { searchPar
             : "The plan has no draft yet."
         }
         actions={
-          user.role === "admin" && open > 0 ? (
-            <Button asChild size="sm">
-              <Link href="/plan/draft/publish">Review and publish</Link>
-            </Button>
-          ) : undefined
+          (assistant || (user.role === "admin" && open > 0)) && (
+            <>
+              {assistant && <DraftAssistant planCode={plan.code} />}
+              {user.role === "admin" && open > 0 && (
+                <Button asChild size="sm">
+                  <Link href="/plan/draft/publish">Review and publish</Link>
+                </Button>
+              )}
+            </>
+          )
         }
       />
       <DraftTabs />

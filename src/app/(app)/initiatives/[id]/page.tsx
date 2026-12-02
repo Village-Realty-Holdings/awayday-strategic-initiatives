@@ -51,8 +51,10 @@ import {
   TrendingUp,
   TriangleAlert,
 } from "@/components/icons";
+import { DraftAssistant } from "@/components/review/draft-assistant";
 import { DraftNotice } from "@/components/draft-notice";
 import { savedToDraft, siDraftNotice } from "@/lib/plan-draft-edits";
+import { assistantDraft } from "@/lib/assistant-draft";
 import { BreadcrumbTitle } from "@/components/shell/breadcrumbs";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 
@@ -89,7 +91,10 @@ export default async function InitiativeDetail({
   // An SI's own lead also keeps its measures and monthly status up to date.
   const canUpdate = editable || initiativeOwnerMatches(i, session.user);
   // While the plan draft holds this SI its charter is edited there, by its lead too.
-  const notice = canUpdate ? await siDraftNotice(i.id, { id: session.user.id, name: session.user.name, role: session.user.role }) : null;
+  const actor = { id: session.user.id, name: session.user.name, role: session.user.role };
+  const notice = canUpdate ? await siDraftNotice(i.id, actor) : null;
+  // The draft's assistant, where this person may edit this charter in the draft; its route and actions check again.
+  const assistant = notice?.edits === true && (await assistantDraft(actor, "draft")) !== null;
   // In the draft by the draft's own check alone, whatever the session's role says.
   const editsCharter = notice ? notice.edits : editable;
   const { periods, home, published } = await resolvePeriod(null, "updates");
@@ -141,6 +146,7 @@ export default async function InitiativeDetail({
         actions={
           editsCharter && (
             <>
+              {assistant && notice && <DraftAssistant planCode={notice.planCode} si={notice.code} />}
               <Button asChild variant="secondary" size="sm">
                 <Link href={editHref}>
                   <Pencil size={13} aria-hidden /> Edit

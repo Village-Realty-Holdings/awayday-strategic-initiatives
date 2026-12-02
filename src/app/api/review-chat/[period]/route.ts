@@ -5,7 +5,8 @@ import { chargeAiCall } from "@/lib/ai-rate-limit";
 import { getAiFeatures } from "@/lib/ai-features";
 import { PERIOD_PATTERN } from "@/lib/review-model";
 import { prisma } from "@/lib/prisma";
-import { CHAT_LIMITS, runChatTurn, type ChatEvent } from "@/lib/review-chat";
+import { eventStream } from "@/lib/assistant-stream";
+import { CHAT_LIMITS, runChatTurn } from "@/lib/review-chat";
 
 // One turn of the review assistant, streamed as server-sent events (text deltas,
 // tool steps, suggestion counts, done/error). Admins only; cookie-authenticated
@@ -39,29 +40,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ period:
   if (refused) return json({ ok: false, error: refused }, 429);
 
   const actor = { id: session.user.id, name: session.user.name ?? session.user.email ?? "Admin", role: session.user.role };
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let closed = false;
-      const emit = (e: ChatEvent) => {
-        if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(e)}\n\n`));
-        } catch {
-          closed = true;
-        }
-      };
-      try {
-        await runChatTurn(actor, period, { text: body.text, attachments: body.attachments }, emit, req.signal);
-      } catch {
-        emit({ type: "error", error: "Claude could not answer. Try again in a moment." });
-      } finally {
-        closed = true;
-        try {
-          controller.close();
-        } catch {}
-      }
-    },
-  });
-  return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
+  return eventStream((emit) => runChatTurn(actor, period, { text: body.text, attachments: body.attachments }, emit, req.signal));
 }

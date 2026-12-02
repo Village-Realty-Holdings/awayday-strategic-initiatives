@@ -102,11 +102,16 @@ export const COLUMNS: Record<Table, Record<string, string>> = {
   milestones: { title: "Milestone", owner: "Owner", dueAt: "Due" },
 };
 
-/** One cell: blank as "—", a line break as "⏎". One that could pass for either, or for the gap between columns, is quoted. */
+// Text in a cell that could pass for a blank one, a line break, the gap between columns (a slash or its look-alike) or a
+// column's own name; and the braille blank, which shows as nothing.
+const COLUMN_NAME = Object.values(COLUMNS).flatMap((c) => Object.values(c)).join("|");
+const AMBIGUOUS = new RegExp(`^["—]|[⏎\\u2800\\u2044\\u2215\\u2571\\u27CB\\u29F8\\uFF0F]|(^|\\s)/(\\s|$)|(?:${COLUMN_NAME})\\s*[:\\u02D0\\u02F8\\u05C3\\u2236\\uA789\\uFE13\\uFE55\\uFF1A]`, "i");
+
+/** One cell: blank as "—", a line break as "⏎". One that could pass for either, or for the next column, is quoted. */
 function cell(v: unknown, max: number): string {
   const s = v === null || v === undefined ? "" : String(v);
   if (s.trim() === "") return "—";
-  const text = /^["—]|⏎|(^|\s)\/(\s|$)/.test(s) ? JSON.stringify(s) : s.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, "⏎");
+  const text = AMBIGUOUS.test(s) ? JSON.stringify(s) : s.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, "⏎");
   return cutTo(text, max, (n) => `… [cut, ${n} characters]`);
 }
 
@@ -116,11 +121,14 @@ export function rowLines(table: Table, value: unknown, cellMax = Infinity): stri
   return value.map((row: Record<string, unknown> | null) => Object.entries(COLUMNS[table]).map(([c, label]) => `${label}: ${cell(row?.[c], cellMax)}`).join(" / "));
 }
 
+/** Text that reads "(blank)" itself, quoted, so it isn't taken for a cleared field. */
+export const literalBlank = (s: string): string => (s.replace(/["\\]/g, "").trim().toLowerCase() === "(blank)" ? JSON.stringify(s) : s);
+
 /** A value in full, as plain text (rows one per line), cut at `max`. Given a table's field, each row names its columns. */
 export function fullValue(value: unknown, max = 8000, field?: string): string {
   if (field !== undefined && isTable(field) && Array.isArray(value) && value.length > 0) return fullValue(rowLines(field, value).join("\n"), max);
   const line = (v: unknown): string => (v === null || v === undefined || v === "" ? "—" : v === Object(v) && !Array.isArray(v) ? Object.values(v as object).filter((x) => x !== null && x !== "").map(line).join(" · ") : String(v));
-  const text = Array.isArray(value) ? (value.length ? value.map(line).join("\n") : "(no rows)") : value && typeof value === "object" ? Object.entries(value).map(([k, v]) => `${k}: ${v && typeof v === "object" ? JSON.stringify(v) : line(v)}`).join("\n") : value === null || value === undefined || value === "" ? "(blank)" : String(value);
+  const text = Array.isArray(value) ? (value.length ? value.map(line).join("\n") : "(no rows)") : value && typeof value === "object" ? Object.entries(value).map(([k, v]) => `${k}: ${v && typeof v === "object" ? JSON.stringify(v) : line(v)}`).join("\n") : value === null || value === undefined || value === "" ? "(blank)" : literalBlank(String(value));
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 

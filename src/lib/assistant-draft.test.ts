@@ -5,7 +5,7 @@ vi.mock("@/lib/ai", () => ({ aiConfigured: () => true }));
 
 import type { ImportSnapshot } from "./charter-import-plan";
 import { stagedKey, stagedLabel, stagedTarget, stageRefusal } from "./assistant-draft";
-import { mayStage, mayUseAssistant, type DraftAccess } from "./plan-draft-access";
+import { mayReadDocuments, mayStage, mayUseAssistant, type DraftAccess } from "./plan-draft-access";
 import type { Target } from "./plan-draft";
 
 // Neutral fixtures, not business data.
@@ -34,8 +34,11 @@ describe("stageRefusal: what the assistant may change for each person", () => {
     }
   });
 
-  it("is for admins to use for now", () => {
-    expect(Object.entries(WHO).filter(([, a]) => mayUseAssistant(a)).map(([who]) => who)).toEqual(["admin"]);
+  it("is for whoever may write something in the draft, in its own thread; in a month's, for admins", () => {
+    const who = (may: (a: DraftAccess) => boolean) => Object.entries(WHO).filter(([, a]) => may(a)).map(([k]) => k);
+    expect(who((a) => mayUseAssistant(a, "draft"))).toEqual(["admin", "editor", "lead"]);
+    expect(who((a) => mayUseAssistant(a, "month"))).toEqual(["admin"]);
+    expect(who(mayReadDocuments)).toEqual(["admin", "editor"]);
   });
 
   it("never adds, retires or brings back an SI, for anyone", () => {
@@ -56,6 +59,22 @@ describe("stageRefusal: what the assistant may change for each person", () => {
       expect([code, no({ ...charter, field: "risks" }, [{ risk: "R", mitigation: null, owner: `O${String.fromCodePoint(c)}` }])]).toEqual([code, expect.stringContaining(code)]);
     }
     for (const fine of ["Ünïcode — “quoted” €5", "line\nbreak\ttab", "⚠\uFE0F 😀", "中文"]) expect([fine, no(charter, fine)]).toEqual([fine, null]);
+  });
+
+  it("refuses long runs of blanks and of blank lines, which would push a value's end out of view", () => {
+    const no = (t: Target, after: unknown) => stageRefusal(WHO.admin, state)({ ...t, after });
+    const long: Target = { ...charter, field: "valueWhenComplete" };
+    for (const c of ["\u00a0", "\u2800", "\u3000", "\u2003"]) {
+      const code = `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
+      expect([code, no(long, `a${c.repeat(10)}b`)]).toEqual([code, expect.stringContaining(`long run of blank characters (${code})`)]);
+      expect(no(long, `a${`${c}  `.repeat(10)}b`)).toContain("long run of blank");
+      expect(no({ ...charter, field: "risks" }, [{ risk: "R", mitigation: `a${c.repeat(10)}b`, owner: null }])).toContain("long run of blank");
+      expect(no(long, `a${c.repeat(9)}b`)).toBeNull();
+    }
+    expect(no(long, `a${"\n".repeat(5)}b`)).toContain("more than three blank lines");
+    expect(no(long, `a\n \n\u00a0\n\t\n\u2800\nb`)).toContain("more than three blank lines");
+    expect(no(long, `a${"\r\n".repeat(5)}b`)).toContain("more than three blank lines");
+    for (const fine of [`a${"\r\n".repeat(4)}b`, `a${"\n".repeat(4)}b`, "a\n\nb\n\nc\n\nd", `a${" ".repeat(40)}b`]) expect([fine, no(long, fine)]).toEqual([fine, null]);
   });
 
   it("copies the state once, and never changes it", () => {
