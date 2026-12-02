@@ -84,7 +84,7 @@ describe("review page section order", () => {
     expect(html).not.toContain("Executive summary ·");
   });
 
-  it("links the sections the reviewed report links, in its order and words", () => {
+  it("links every pillar, then every enabler, in page order", () => {
     const area = (code: string, name: string, kind: "VALUE_DRIVER" | "ENABLER", number: number | null): ReviewArea => ({
       id: null, code, name, kind, number, goal: null, owner: null, ownerLine: null, measure: null, sis: [],
     });
@@ -95,13 +95,19 @@ describe("review page section order", () => {
       area("TREVPAR", "TRevPAR Expansion", "VALUE_DRIVER", 4),
       area("MARGIN", "Margin Expansion", "VALUE_DRIVER", 5),
       area("TECH", "Tech & AI", "ENABLER", null),
+      area("TALENT", "Talent", "ENABLER", null),
+      area("FINANCE", "Finance", "ENABLER", null),
+      area("MARKETING", "Marketing", "ENABLER", null),
       area("GUEST", "Guest Experience", "ENABLER", null),
     ];
     const html = render(period, { ...plan, areas });
     const start = html.indexOf('aria-label="On this page"');
     const nav = html.slice(start, html.indexOf("</nav>", start));
     const links = [...nav.matchAll(/href="#([^"]+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2].replace("&amp;", "&")]);
-    expect(links.map(([, label]) => label)).toEqual(["Summary", "Financials", "M&A", "New Units", "Retention", "TRevPAR", "Margin", "Guest", "Sources"]);
+    expect(links.map(([, label]) => label)).toEqual([
+      "Summary", "Financials", "M&A", "New Units", "Retention", "TRevPAR", "Margin",
+      "Tech & AI", "Talent", "Finance", "Marketing", "Guest", "Sources",
+    ]);
     for (const [id] of links) expect(html, id).toContain(`id="${id}"`);
   });
 
