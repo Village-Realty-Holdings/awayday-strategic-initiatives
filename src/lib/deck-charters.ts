@@ -236,11 +236,14 @@ function readPillars(slide: Slide): DeckPillar[] {
   return out;
 }
 
+/** The end of the problem reported for a value dropped as markup; it follows the value's path ("siLead", "risks[0].owner"). */
+export const DROPPED_AS_MARKUP = "looks like markup or has control characters; it was left out.";
+
 /** Strings that fail the plain-text rule are dropped (and reported), never stored. */
 function scrub<T>(value: T, slide: number, problems: DeckContent["problems"], path = ""): T {
   if (typeof value === "string") {
     if (isPlainText(value)) return value;
-    problems.push({ slide, message: `${path || "a value"} looks like markup or has control characters; it was left out.` });
+    problems.push({ slide, message: `${path || "a value"} ${DROPPED_AS_MARKUP}` });
     return null as T;
   }
   if (Array.isArray(value)) return value.map((v, i) => scrub(v, slide, problems, `${path}[${i}]`)) as T;
