@@ -18,9 +18,27 @@
     including each round of a turn and the source-values reading (which
     skipped it before);
   - the **conversation prefix is cached** each round, not only the system
-    prompt.
+    prompt;
+  - a trace holds **metadata only** (tool, ids, counts), never document or
+    user text, since it is replayed as the assistant's own words.
 - **No migration** (`toolTrace` shipped in M1, #43). Admin-only and behind
   the AI switch, as before.
+
+## Merged: deck AI fill, pure part, PR A-1 (#44, `9ae90f8`, 2026-12-02)
+
+- **Scope approved by Angel (2026-12-02):** for a charter field the deck
+  leaves blank, Claude may propose a value only with a **word-for-word quote
+  from the same slide**; proposals enter the draft only when accepted and reach
+  live only through an admin publish. No AI fill for risk, dependency or
+  milestone tables, status, retirements or new SIs.
+- **A-1 adds only pure code:** `src/lib/deck-ai-fill.ts` finds the gaps (never
+  a value the parser dropped as markup), builds the prompt with slide text as
+  escaped data, parses the JSON answer strictly, and checks every proposal:
+  requested gap on its own slide, plain text within the field's limit, quote on
+  that slide word for word, every number and (for people) every word of the
+  value in the quote. Nothing calls it yet; no AI call, migration or data step.
+- **Next:** A-2 (after P4 and P5) runs it behind the AI switch and rate limit
+  and shows the proposals with their quotes.
 
 ## Merged: plan draft database layer, PR P2 (#43, `272c701`, 2026-12-02)
 
@@ -44,9 +62,10 @@
   both retire on the same day, and reports version values the draft would
   refuse instead of restoring them. Measure vs area KPI decided for P4: the
   measure's own name and target win for the measure.
-- **Rollout:** Neon backup branch → `prisma migrate status` (only this
-  migration pending) → `prisma migrate deploy` → merge (Workers Builds
-  deploys) → signed-out live checks.
+- **Released 2026-12-02:** Neon backup branch `pre-si-43-2026-12-01` and a
+  dump under `~/Backup/si-prod-db-before-43-2026-12-01/`; `migrate status`
+  showed only this migration; `migrate deploy` applied it to production
+  before the squash merge.
 
 ## Merged: plan draft core, PR P1 (#42, `ae8761d`, 2026-12-02)
 
