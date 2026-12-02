@@ -53,6 +53,9 @@ const NO_LIVE_APPLY = "The plan draft is on: accept the deck's proposals into th
 export type DeckResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status?: number };
 type Decided = Map<string, "APPROVE" | "REJECT">;
 
+/** The items the review against live reads, decides and applies: the parser's, never the AI's (the plan draft's). */
+const PARSED = { origin: "PARSER" } as const;
+
 const isAdmin = (actor: Actor) => actor.role === "admin";
 
 /** The active plan as the deck review compares against it: areas, SIs and each SI's charter values. */
@@ -236,6 +239,8 @@ export async function refreshDeckItems(id: string, actor: Actor): Promise<DeckRe
     where: { id },
     include: {
       items: {
+        // AI items are the plan draft's: this review (against live) leaves them as they are.
+        where: PARSED,
         select: {
           key: true,
           current: true,
@@ -260,7 +265,7 @@ export async function refreshDeckItems(id: string, actor: Actor): Promise<DeckRe
   }
   const previous = new Map(ex.items.map((i) => [i.key, i]));
   await prisma.$transaction(async (tx) => {
-    await tx.deckExtractionItem.deleteMany({ where: { extractionId: id } });
+    await tx.deckExtractionItem.deleteMany({ where: { extractionId: id, ...PARSED } });
     await tx.deckExtractionItem.createMany({
       data: result.items.map((item, order) => {
         const before = previous.get(item.key);
@@ -447,6 +452,7 @@ export async function decideDeckItems(actor: Actor, input: { id: unknown; keys: 
   if (!all && keys!.length === 0) return { ok: false, error: "Nothing chosen.", status: 400 };
   const where: Prisma.DeckExtractionItemWhereInput = {
     extractionId: d.ex.id,
+    ...PARSED,
     status: { in: ["DIFF", "NEW", "RETIRE"] },
     ...(all ? { decision: null } : { key: { in: keys! } }),
   };
@@ -518,6 +524,8 @@ export async function applyDeck(actor: Actor, id: unknown): Promise<DeckResult<{
     where: { id },
     include: {
       items: {
+        // Never an AI value: those reach live only through the draft and a publish.
+        where: PARSED,
         select: {
           key: true,
           current: true,

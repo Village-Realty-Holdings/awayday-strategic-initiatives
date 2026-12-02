@@ -5,14 +5,17 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { NEW_SI, deckLabels, type DeckContent, type DeckMapping } from "@/lib/deck-charters";
-import { draftValueOf, isProposal, isWaiting, itemToken, namesRetirement, proposalState, type ItemEvidence, type ProposalState } from "@/lib/deck-draft";
+import { askableGaps, draftValueOf, fillsOf, isProposal, isWaiting, itemToken, namesRetirement, proposalState, type ItemEvidence, type ProposalState } from "@/lib/deck-draft";
 import type { DeckDraftView } from "@/lib/deck-draft-db";
 import type { DeckExtraction, DeckExtractionItem } from "@/generated/prisma/client";
-import { acceptAction, compareAction, decideAction, discardAction, setMappingAction, undoAction } from "../actions";
+import { acceptAction, compareAction, decideAction, discardAction, fillGapsAction, setMappingAction, undoAction } from "../actions";
 import { MappingSection } from "./mapping-section";
 
 // The deck review while the plan draft is on (design §8, §11; PR P5): what the
 // deck would change in the draft, by slide and SI, and the SIs not in the deck.
+// With AI features on (A-2), an admin can ask Claude for the fields the slides
+// leave blank; each value it can quote is listed with that quote and accepted
+// on its own. With AI off, only those already in the draft stay listed.
 
 const SECTION = "scroll-mt-24 rounded-xl border border-border bg-surface p-5";
 const STATUS_LABEL: Record<string, string> = { MATCH: "Matches", DIFF: "Differs", NEW: "New", RETIRE: "Retire", MISSING: "Not in deck", UNREADABLE: "Couldn't read" };
@@ -32,18 +35,24 @@ export function DraftDeckReview({
   mapping,
   view,
   show: rawShow,
+  ai,
 }: {
   deck: DeckExtraction & { items: DeckExtractionItem[] };
   content: DeckContent;
   mapping: DeckMapping;
   view: DeckDraftView;
   show: string | undefined;
+  /** AI features are on and configured (admin switch). */
+  ai: boolean;
 }) {
   const show: Show = (SHOW as readonly string[]).includes(rawShow ?? "") ? (rawShow as Show) : "open";
   const stateOf = (i: DeckExtractionItem) => proposalState(i.decision, i.changeId ? view.changes[i.changeId] : undefined);
   const isOpen = (i: DeckExtractionItem) => isProposal(i.status) && isWaiting(stateOf(i));
 
-  const proposals = deck.items.filter((i) => isProposal(i.status));
+  const items = deck.items.filter((i) => i.origin !== "AI" || ai || stateOf(i) === "active" || stateOf(i) === "published");
+  const gaps = ai ? askableGaps(content, fillsOf(deck.items)) : [];
+  const gapSlides = new Set(gaps.map((g) => g.slide)).size;
+  const proposals = items.filter((i) => isProposal(i.status));
   const count = (state: ProposalState) => proposals.filter((i) => stateOf(i) === state).length;
   const waiting = proposals.filter(isOpen).length;
   const inDraft = count("active");
@@ -53,7 +62,7 @@ export function DraftDeckReview({
   const deckDate = deckLabels(deck.fileName).deckDate;
   const notedSlides = content.charters.filter((c) => c.notes && namesRetirement(c));
 
-  const visible = deck.items.filter((i) => i.status !== "MISSING" && (show === "all" || (show === "open" ? i.status !== "MATCH" : i.status === show)));
+  const visible = items.filter((i) => i.status !== "MISSING" && (show === "all" || (show === "open" ? i.status !== "MATCH" : i.status === show)));
   // By slide, then by SI (or pillar) within it.
   const slides = new Map<number, Map<string, DeckExtractionItem[]>>();
   for (const item of [...visible].sort((a, b) => (a.slide ?? 9999) - (b.slide ?? 9999))) {
@@ -76,7 +85,7 @@ export function DraftDeckReview({
             Deck proposals
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
-            <strong className="text-ink">{waiting} to decide</strong> · {inDraft} in the draft · {count("published")} published · {count("rejected")} rejected or kept · {deck.items.filter((i) => i.status === "MATCH").length} match · {deck.items.filter((i) => i.status === "UNREADABLE").length} couldn&apos;t read
+            <strong className="text-ink">{waiting} to decide</strong> · {inDraft} in the draft · {count("published")} published · {count("rejected")} rejected or kept · {items.filter((i) => i.status === "MATCH").length} match · {items.filter((i) => i.status === "UNREADABLE").length} couldn&apos;t read
           </p>
           <p className="mt-1 text-xs text-ink-faint">
             Source:{" "}
@@ -101,6 +110,14 @@ export function DraftDeckReview({
                 Compare with the draft again
               </SubmitButton>
             </form>
+            {gaps.length > 0 && deck.storageKey && (
+              <form action={fillGapsAction}>
+                <input type="hidden" name="id" value={deck.id} />
+                <SubmitButton size="sm" variant="secondary">
+                  Fill gaps with AI
+                </SubmitButton>
+              </form>
+            )}
             <Button asChild size="sm" variant="outline">
               <Link href="/plan/draft/publish">Review and publish the draft</Link>
             </Button>
@@ -113,6 +130,18 @@ export function DraftDeckReview({
               </form>
             )}
           </div>
+          {ai && gaps.length > 0 && (
+            <p className="mt-2 text-xs text-ink-faint">
+              {deck.storageKey
+                ? `${gaps.length} charter field${gaps.length === 1 ? " is" : "s are"} blank on ${gapSlides} slide${gapSlides === 1 ? "" : "s"}. Fill gaps with AI sends those slides' text to Claude, which proposes a value only where it can quote the slide word for word. Nothing is added to the draft until you accept it.`
+                : "Fill gaps with AI needs the deck's file; this deck was uploaded as a SharePoint link."}
+            </p>
+          )}
+          {deck.aiRunAt && ai && (
+            <p className="mt-1 text-xs text-ink-faint">
+              Last AI fill: {deck.aiRunAt.toISOString().slice(0, 16).replace("T", " ")} UTC by {deck.aiRunBy ?? "?"}
+            </p>
+          )}
         </section>
 
         <section id="not-in-deck" className={SECTION} aria-labelledby="missing-title">
@@ -202,8 +231,8 @@ export function DraftDeckReview({
                 <h3 className="mb-2 text-xs font-semibold text-ink-muted">{slide === 9999 ? "No slide" : `Slide ${slide}${nameOf(slide) ? ` · ${nameOf(slide)}` : ""}`}</h3>
                 <div className="flex flex-col gap-3">
                   {[...groups].map(([subject, items], gi) => {
-                    // A retirement is confirmed one by one, with its reason.
-                    const together = items.filter((i) => isOpen(i) && i.status !== "RETIRE");
+                    // A retirement is confirmed one by one, with its reason; so is an AI-inferred value, against its quote.
+                    const together = items.filter((i) => isOpen(i) && i.status !== "RETIRE" && i.origin !== "AI");
                     const open = items.filter(isOpen).length;
                     const anchor = `#s${slide}g${gi}`;
                     return (
@@ -232,6 +261,7 @@ export function DraftDeckReview({
                             <li key={i.id} className="grid gap-2 px-3 py-2 text-xs md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,1fr)_auto]">
                               <div>
                                 <span className={`mr-1 rounded-full px-2 py-0.5 text-micro ${STATUS_CLASS[i.status] ?? ""}`}>{STATUS_LABEL[i.status] ?? i.status}</span>
+                                {i.origin === "AI" && <span className="inline-block rounded-full border border-navy/40 px-2 py-0.5 text-micro text-navy-deep">AI-inferred · slide {i.slide}</span>}
                                 <span className="block pt-1 text-ink-muted">{i.target}</span>
                               </div>
                               <div>
@@ -239,8 +269,9 @@ export function DraftDeckReview({
                                 <p className="whitespace-pre-wrap text-ink-muted">{i.current ?? "—"}</p>
                               </div>
                               <div>
-                                <span className="block text-micro uppercase tracking-eyebrow text-ink-faint">Deck says</span>
+                                <span className="block text-micro uppercase tracking-eyebrow text-ink-faint">{i.origin === "AI" ? "AI proposes" : "Deck says"}</span>
                                 <p className="whitespace-pre-wrap text-ink">{i.incoming ?? "—"}</p>
+                                {i.origin === "AI" && <AiQuote deckId={deck.id} kept={deck.storageKey !== null} evidence={i.evidence as ItemEvidence | null} />}
                                 {i.status === "RETIRE" && isOpen(i) && (
                                   <RetireForm deckId={deck.id} item={i} anchor={anchor} reason={(i.evidence as ItemEvidence | null)?.reason ?? ""} effectiveDate={deckDate} notedSlides={[]} />
                                 )}
@@ -270,6 +301,27 @@ export function DraftDeckReview({
         </section>
       </div>
     </div>
+  );
+}
+
+/** The slide's own words an AI-inferred value rests on. */
+function AiQuote({ deckId, kept, evidence }: { deckId: string; kept: boolean; evidence: ItemEvidence | null }) {
+  if (!evidence?.quote) return null;
+  return (
+    <blockquote className="mt-1 border-l-2 border-border pl-2 text-ink-muted">
+      <p className="whitespace-pre-wrap">“{evidence.quote}”</p>
+      <footer className="text-micro text-ink-faint">
+        Quoted from slide {evidence.slide}
+        {kept && (
+          <>
+            {" · "}
+            <a className="text-navy-deep underline" href={`/api/decks/${deckId}`}>
+              download the deck to check it
+            </a>
+          </>
+        )}
+      </footer>
+    </blockquote>
   );
 }
 

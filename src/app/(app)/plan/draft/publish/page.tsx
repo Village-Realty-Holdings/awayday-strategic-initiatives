@@ -119,6 +119,28 @@ export default async function PublishPage({ searchParams }: { searchParams: Prom
             </ul>
           </section>
         )}
+        {p.aiInferred.length > 0 && (
+          <section aria-label="AI-inferred values" className="flex flex-col gap-2">
+            <h2 className="text-sm font-semibold text-ink">AI-inferred values ({p.aiInferred.length})</h2>
+            <p className="text-xs text-ink-muted">Claude proposed these from the deck&apos;s slides, and someone accepted each one. Check each against its slide before publishing.</p>
+            <ul className="flex flex-col gap-2">
+              {p.aiInferred.map((c) => (
+                <li key={c.id} className="rounded-xl border border-border bg-surface p-3 text-xs">
+                  <p className="font-medium text-ink">
+                    {c.subject} · {FIELD_LABEL[c.field] ?? c.field}
+                  </p>
+                  <p className="text-ink-faint">{showValue(c.before)}</p>
+                  <p className="text-ink">→ {showValue(c.after)}</p>
+                  {c.note && <p className="mt-1 whitespace-pre-wrap text-ink-muted">{c.note}</p>}
+                  {c.replaced && <p className="text-ink-faint">Replaced by a later change in the draft.</p>}
+                </li>
+              ))}
+            </ul>
+            <label className="flex items-center gap-1.5 text-sm text-ink">
+              <input type="checkbox" name="aiChecked" value="yes" required /> {p.aiInferred.length} AI-inferred value{p.aiInferred.length === 1 ? "" : "s"}, I checked them
+            </label>
+          </section>
+        )}
         {p.warnings.length > 0 && (
           <details className="text-xs text-ink-muted">
             <summary className="cursor-pointer">Notes from the importer ({p.warnings.length})</summary>

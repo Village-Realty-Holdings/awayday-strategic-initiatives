@@ -1,8 +1,9 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { deckLabels, NEW_SI, type DeckContent, type DeckMapping, type StoredPlan } from "@/lib/deck-charters";
-import { isProposal, isWaiting, itemToken, namesRetirement, PROPOSES, proposalState, quoteNote, retireChange, retiringCode, sameProposal, storedFromState, type Proposal } from "@/lib/deck-draft";
+import { isAiKey, isProposal, isWaiting, itemToken, namesRetirement, PROPOSES, proposalState, quoteNote, retireChange, retiringCode, sameProposal, storedFromState, type Proposal } from "@/lib/deck-draft";
 import { DECK_SELECT, deckChanges, readDeckInDraft, refreshInDraft, type DeckInDraft, type DeckRow } from "@/lib/deck-draft-plan";
 import { addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, mayWriteDraft, planDraftEnabled, run, undoChangesIn, type DraftResult, type NewChange, type Tx } from "@/lib/plan-draft-db";
+import { getAiFeatures } from "@/lib/ai-features";
 import { prisma } from "@/lib/prisma";
 import type { Actor } from "@/lib/review-edits";
 
@@ -15,9 +16,11 @@ import type { Actor } from "@/lib/review-edits";
 // share it), so the draft can't move while a deck is compared with it, and two
 // people can't accept the same proposal. Permissions are the draft's own:
 // addChangesIn and undoChangesIn check them; mapping stays with admins.
+// An AI-inferred proposal (deck-ai-fill-db.ts) is accepted the same way, but
+// only on its own, with AI features on, and its change is marked aiInferred.
 // ---------------------------------------------------------------------------
 
-const OPEN = ["DRAFT", "IN_DRAFT"];
+export const OPEN = ["DRAFT", "IN_DRAFT"];
 /** At most this many of the open decks' changes are read for the list's counts. */
 const MAX_STANDING = 20_000;
 const FORBIDDEN = "Only admins can review charter decks.";
@@ -41,7 +44,7 @@ export async function draftStoredPlan(db: Tx, draft: { draftId: string; plan: { 
 }
 
 /** Runs one deck write under the draft's lock, with the deck read after it. */
-function withDeck<T extends object>(actor: Actor, id: unknown, work: (tx: Tx, deck: DeckRow, draftId: string) => Promise<T>): Promise<DraftResult<T>> {
+export function withDeck<T extends object>(actor: Actor, id: unknown, work: (tx: Tx, deck: DeckRow, draftId: string) => Promise<T>): Promise<DraftResult<T>> {
   return run(async (tx) => {
     if (!mayWriteDraft(actor)) throw new DraftRefused(FORBIDDEN, 403);
     if (typeof id !== "string" || !id) throw new DraftRefused("Not found.", 404);
@@ -59,7 +62,7 @@ function withDeck<T extends object>(actor: Actor, id: unknown, work: (tx: Tx, de
   }, 60_000);
 }
 
-const auditDeck = (tx: Tx, actor: Actor, deckId: string, before: object, after: object) =>
+export const auditDeck = (tx: Tx, actor: Actor, deckId: string, before: object, after: object) =>
   tx.auditLog.create({ data: { userId: actor.id, action: "UPDATE", entity: "DeckExtraction", entityId: deckId, before: before as Prisma.InputJsonValue, after: after as Prisma.InputJsonValue } });
 
 /** Compares the deck with the draft as it is now. */
@@ -105,15 +108,22 @@ function readRetirement(deck: DeckRow, input: RetirementInput | undefined): { re
  * Accepts proposals into the draft as one batch (one change when there is one).
  * Each is worked out again from the draft as it is now: one whose draft value,
  * or the deck's value, is no longer what the person saw refuses the whole call.
- * A retirement is accepted on its own, with its own reason.
+ * A retirement is accepted on its own, with its own reason; an AI-inferred
+ * value on its own too, so each is checked against its quote.
  */
-export function acceptDeckItems(actor: Actor, input: { id: unknown; keys: unknown; tokens: unknown; retirement?: RetirementInput }): Promise<DraftResult<{ accepted: number; changeIds: string[] }>> {
+export async function acceptDeckItems(actor: Actor, input: { id: unknown; keys: unknown; tokens: unknown; retirement?: RetirementInput }): Promise<DraftResult<{ accepted: number; changeIds: string[] }>> {
+  const chosen = readChosen(input.keys, input.tokens);
+  const keys = [...chosen.keys()];
+  const ai = keys.some(isAiKey);
+  if (ai && mayWriteDraft(actor)) {
+    const features = await getAiFeatures();
+    if (!features.available) return { ok: false, error: features.reason ?? "AI features are unavailable.", status: 409 };
+  }
   return withDeck(actor, input.id, async (tx, deck, draftId) => {
-    const chosen = readChosen(input.keys, input.tokens);
-    const keys = [...chosen.keys()];
     if (keys.length === 0) throw new DraftRefused("Nothing chosen.", 400);
     if (keys.length > MAX_CHANGES_PER_CALL) throw new DraftRefused(`At most ${MAX_CHANGES_PER_CALL} proposals at once.`, 400);
     if (keys.length > 1 && keys.some((k) => retiringCode(k))) throw new DraftRefused("Retire one SI at a time, with its own reason.", 400);
+    if (keys.length > 1 && ai) throw new DraftRefused("Accept AI-inferred values one at a time, each checked against its slide.", 400);
     const now = await readDeckInDraft(tx, deck, draftId, actor.name);
     const stored = new Map(deck.items.map((i) => [i.key, i]));
     const active = new Set(now.changes.filter((c) => !c.undone).map((c) => c.id));
@@ -135,13 +145,13 @@ export function acceptDeckItems(actor: Actor, input: { id: unknown; keys: unknow
         const change = retireChange(now.loaded.state, code, { effectiveDate: r.effectiveDate, reason: r.reason, note: charter?.notes ? quoteNote(charter.slide, charter.notes) : null });
         return { ...change, expectedBefore: change.before, deck: { itemKey: key, slide } };
       }
-      if (!f.change) throw new DraftRefused(`${label} can't be accepted.`, 400);
+      if (!f.change || (f.origin === "AI") !== ai) throw new DraftRefused(`${label} can't be accepted.`, 400);
       return { ...f.change, expectedBefore: f.change.before, deck: { itemKey: key, slide: f.slide } };
     });
 
     let added: Awaited<ReturnType<typeof addChangesIn>>;
     try {
-      added = await addChangesIn(tx, actor, draftId, changes, { source: "DECK", deck: { extractionId: deck.id } });
+      added = await addChangesIn(tx, actor, draftId, changes, { source: "DECK", deck: { extractionId: deck.id }, aiInferred: ai });
     } catch (e) {
       // Name the proposal the draft refused.
       if (e instanceof DraftRefused && e.conflict?.index !== undefined) throw new DraftRefused(`${stored.get(keys[e.conflict.index])!.target}: ${e.message}`, e.status, e.conflict);
@@ -189,6 +199,9 @@ export function undoDeckItem(actor: Actor, input: { id: unknown; key: unknown; c
     const item = deck.items.find((i) => i.key === input.key);
     // Only the change their page showed: undone and accepted again since, it is another one.
     if (!item?.changeId || item.changeId !== input.changeId) throw new DraftRefused(item ? `${CHANGED} (${item.target})` : CHANGED);
+    // A published change isn't among the draft's own any more, so the undo below wouldn't find it.
+    const change = await tx.planChange.findUnique({ where: { id: item.changeId }, select: { releaseId: true } });
+    if (change?.releaseId) throw new DraftRefused("That change is published; restore an earlier version instead.");
     const { ids } = await undoChangesIn(tx, actor, draftId, [item.changeId]);
     await refreshInDraft(tx, deck.id, draftId, actor.name);
     return { undone: ids.length };
@@ -233,24 +246,31 @@ export function mapDeckSlide(actor: Actor, input: MapInput): Promise<DraftResult
 /**
  * How many proposals of each open deck wait for a decision, as its page counts
  * them: against the draft, one whose change was undone waits again (and one only
- * approved before the draft still has to be accepted).
+ * approved before the draft still has to be accepted). A deck that isn't
+ * against the draft waits only while it is in review, and for the values that
+ * review decides. AI proposals count only where they can be decided: against
+ * the draft, with AI features on.
  */
 export async function deckWaiting(db: Tx, decks: readonly { id: string; planCode: string; status: string }[]): Promise<Map<string, number>> {
-  const open = decks.filter((d) => OPEN.includes(d.status));
-  const ids = open.map((d) => d.id);
-  if (ids.length === 0) return new Map();
+  const opened = decks.filter((d) => OPEN.includes(d.status));
+  if (opened.length === 0) return new Map();
   const draft = await deckDraft(db);
-  const againstDraft = new Set(open.filter((d) => d.planCode === draft?.plan.code).map((d) => d.id));
+  const againstDraft = new Set(opened.filter((d) => d.planCode === draft?.plan.code).map((d) => d.id));
+  const ids = opened.filter((d) => againstDraft.has(d.id) || d.status === "DRAFT").map((d) => d.id);
+  if (ids.length === 0) return new Map();
+  const ai = (await getAiFeatures()).available;
   const items = await db.deckExtractionItem.findMany({
     where: { extractionId: { in: ids }, status: { in: [...PROPOSES] }, OR: [{ decision: null }, { decision: "APPROVE" }] },
     take: ids.length * 2000,
-    select: { extractionId: true, decision: true, changeId: true },
+    select: { extractionId: true, status: true, origin: true, decision: true, changeId: true },
   });
   const standing = await db.planChange.findMany({ where: { deckExtractionId: { in: [...againstDraft] }, undoneAt: null }, take: MAX_STANDING, select: { id: true, releaseId: true } });
   const change = new Map(standing.map((c) => [c.id, c.releaseId ? ("published" as const) : ("active" as const)]));
   const out = new Map(ids.map((id) => [id, 0]));
   for (const i of items) {
-    const waits = againstDraft.has(i.extractionId) ? isWaiting(proposalState(i.decision, i.changeId ? (change.get(i.changeId) ?? "undone") : undefined)) : i.decision === null;
+    const waits = againstDraft.has(i.extractionId)
+      ? (ai || i.origin !== "AI") && isWaiting(proposalState(i.decision, i.changeId ? (change.get(i.changeId) ?? "undone") : undefined))
+      : i.origin !== "AI" && i.status !== "MISSING" && i.decision === null;
     if (waits) out.set(i.extractionId, out.get(i.extractionId)! + 1);
   }
   return out;

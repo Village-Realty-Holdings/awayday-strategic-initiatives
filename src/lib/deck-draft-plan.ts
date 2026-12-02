@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { deckLabels, type DeckContent, type DeckMapping } from "./deck-charters";
-import { mergeItems, planDeckDraft, type DeckDraftPlan, type ItemChange, type ItemDecision, type ItemEvidence, type ItemRow } from "./deck-draft";
+import { fillsOf, mergeItems, planDeckDraft, type AiFill, type DeckDraftPlan, type ItemChange, type ItemDecision, type ItemEvidence, type ItemRow } from "./deck-draft";
 import { DraftRefused, loadDraft, type LoadedDraft, type Tx } from "./plan-draft-load";
 
 // ---------------------------------------------------------------------------
@@ -9,7 +9,7 @@ import { DraftRefused, loadDraft, type LoadedDraft, type Tx } from "./plan-draft
 // (prisma/deck-v3-into-draft.ts) share it. The caller holds the draft's lock.
 // ---------------------------------------------------------------------------
 
-const ITEM_SELECT = { key: true, slide: true, subject: true, target: true, field: true, current: true, incoming: true, status: true, decision: true, decidedBy: true, decidedAt: true, changeId: true, evidence: true } as const;
+const ITEM_SELECT = { key: true, slide: true, subject: true, target: true, field: true, current: true, incoming: true, status: true, decision: true, decidedBy: true, decidedAt: true, changeId: true, origin: true, evidence: true } as const;
 export const DECK_SELECT = { id: true, fileName: true, contentHash: true, planCode: true, status: true, content: true, mapping: true, draftId: true, items: { orderBy: { order: "asc" }, take: 2000, select: ITEM_SELECT } } as const satisfies Prisma.DeckExtractionSelect;
 export type DeckRow = Prisma.DeckExtractionGetPayload<{ select: typeof DECK_SELECT }>;
 
@@ -31,8 +31,8 @@ export async function deckChanges(tx: Tx, deckId: string, draftId: string): Prom
 
 export type DeckInDraft = DeckDraftPlan & { loaded: LoadedDraft; plan: { id: string; code: string; title: string }; areaNames: Record<string, string>; changes: Awaited<ReturnType<typeof deckChanges>> };
 
-/** What the deck proposes against the draft as it is now. Reads only. */
-export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, reviewer: string): Promise<DeckInDraft> {
+/** What the deck proposes against the draft as it is now, with the AI fills its items keep (and `added` ones). Reads only. */
+export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, reviewer: string, added: readonly AiFill[] = []): Promise<DeckInDraft> {
   const loaded = await loadDraft(tx, draftId);
   if (!loaded) throw new DraftRefused("Not found.", 404);
   const plan = await tx.planVersion.findUniqueOrThrow({ where: { id: loaded.draft.planVersionId }, select: { id: true, code: true, title: true } });
@@ -52,6 +52,7 @@ export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, re
     createdFromDeck: new Set(changes.filter((c) => c.field === "create").map((c) => c.targetKey)),
     skipSlides: new Set(deck.items.flatMap((i) => (i.decision === "REJECT" && /^create:slide\d+$/.test(i.key) ? [Number(i.key.slice("create:slide".length))] : []))),
     source: { name: deck.fileName, revision: labels.revision, deckDate: labels.deckDate, reviewedBy: reviewer },
+    fills: [...fillsOf(deck.items), ...added],
   });
   const areaNames = Object.fromEntries(Object.entries(loaded.state.areas).map(([code, f]) => [code, String(f.name ?? code)]));
   return { ...result, loaded, plan, areaNames, changes };
@@ -74,6 +75,7 @@ export const itemData = (extractionId: string, rows: readonly ItemRow[]) =>
     decidedBy: r.decidedBy,
     decidedAt: r.decidedAt,
     changeId: r.changeId,
+    origin: r.origin ?? "PARSER",
     ...(r.evidence ? { evidence: r.evidence as unknown as Prisma.InputJsonValue } : {}),
   }));
 
@@ -83,11 +85,11 @@ export async function writeItems(tx: Tx, deckId: string, rows: readonly ItemRow[
   await tx.deckExtractionItem.createMany({ data: itemData(deckId, rows) });
 }
 
-/** Compares the deck with the draft again and stores the result, keeping decisions (mergeItems). */
-export async function refreshInDraft(tx: Tx, deckId: string, draftId: string, reviewer: string): Promise<{ items: number }> {
+/** Compares the deck with the draft again and stores the result, keeping decisions (mergeItems) and AI fills, with `added` ones. */
+export async function refreshInDraft(tx: Tx, deckId: string, draftId: string, reviewer: string, added: readonly AiFill[] = []): Promise<{ items: number }> {
   const deck = await tx.deckExtraction.findUnique({ where: { id: deckId }, select: DECK_SELECT });
   if (!deck) throw new DraftRefused("Not found.", 404);
-  const now = await readDeckInDraft(tx, deck, draftId, reviewer);
+  const now = await readDeckInDraft(tx, deck, draftId, reviewer, added);
   const rows = mergeItems(itemRows(deck), now.items, now.changes, now.areaNames);
   await writeItems(tx, deckId, rows);
   return { items: rows.length };

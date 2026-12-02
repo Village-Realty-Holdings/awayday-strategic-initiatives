@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { applyCharterPlan, loadCharterState } from "@/lib/charter-import-db";
 import { planCharterImport, readyToApply, readSnapshot, type Flag, type ImportPlan, type ImportSnapshot } from "@/lib/charter-import-plan";
 import { baselineCounts, loadPlanRows } from "@/lib/plan-baseline";
-import { openChanges, restoreChanges, snapshotFromRows, snapshotHash, stableJson, type ChangeInput } from "@/lib/plan-draft";
+import { openChanges, restoreChanges, slotOf, snapshotFromRows, snapshotHash, stableJson, type ChangeInput } from "@/lib/plan-draft";
 import { addChangesIn, DraftRefused, loadDraft, lock, MAX_CHANGES_PER_CALL, planDraftEnabled, run, type LoadedDraft, type Tx } from "@/lib/plan-draft-db";
 import { classifyFlags, draftToExport, exportHash, PUBLISH_SOURCE, previewHash, previewLines, publishWarnings, reconcileLive, type LiveDrift, type PreviewLine, type Reconciled } from "@/lib/plan-publish";
 import { prisma } from "@/lib/prisma";
@@ -29,6 +29,9 @@ import { createHash } from "node:crypto";
 export type DriftItem = { key: string; subject: string; field: string; reason: Flag["reason"] | LiveDrift["reason"]; live: unknown; draft: unknown; base: unknown };
 export type DriftChoice = "keep" | "take";
 
+/** An unpublished change accepted from an AI-inferred proposal, for the admin to check; `note` quotes its slide. */
+export type AiInferredLine = { id: string; subject: string; field: string; before: unknown; after: unknown; note: string | null; replaced: boolean };
+
 export type PublishPreview = {
   draftId: string;
   baseNumber: number;
@@ -37,6 +40,8 @@ export type PublishPreview = {
   hash: string;
   lines: PreviewLine[];
   drift: DriftItem[];
+  /** The publish needs the admin's tick when there are any. */
+  aiInferred: AiInferredLine[];
   errors: string[];
   warnings: string[];
 };
@@ -113,7 +118,26 @@ async function prepare(tx: Tx, draftId: string, choices: Readonly<Record<string,
 const driftItems = (p: Prepared): DriftItem[] => [...(p.live?.drift ?? []), ...p.drift.map((f) => ({ key: f.key, subject: f.subject, field: f.field, reason: f.reason, live: f.current, draft: f.incoming, base: f.prior ?? null }))];
 const driftKeys = (p: Prepared) => driftItems(p).map((d) => d.key);
 
-function toPreview(p: Prepared): PublishPreview {
+/** The draft's unpublished changes that came from AI-inferred proposals, replaced ones too. */
+const aiInferredIn = (p: Prepared) => openChanges(p.loaded.changes).filter((c) => c.aiInferred);
+
+async function aiInferredLines(tx: Tx, p: Prepared): Promise<AiInferredLine[]> {
+  const open = openChanges(p.loaded.changes);
+  const ai = aiInferredIn(p);
+  if (ai.length === 0) return [];
+  const notes = new Map((await tx.planChange.findMany({ where: { id: { in: ai.map((c) => c.id) } }, select: { id: true, note: true } })).map((r) => [r.id, r.note]));
+  return ai.map((c) => ({
+    id: c.id,
+    subject: `${c.key} ${c.entity === "INITIATIVE" ? String(p.loaded.state.sis[c.key]?.fields.name ?? "") : ""}`.trim(),
+    field: c.field,
+    before: c.before,
+    after: c.after,
+    note: notes.get(c.id) ?? null,
+    replaced: open.some((later) => later.seq > c.seq && slotOf(later) === slotOf(c)),
+  }));
+}
+
+async function toPreview(tx: Tx, p: Prepared): Promise<PublishPreview> {
   return {
     draftId: p.loaded.draft.id,
     baseNumber: p.baseNumber,
@@ -122,6 +146,7 @@ function toPreview(p: Prepared): PublishPreview {
     hash: p.hash,
     lines: p.importPlan ? [...previewLines(p.importPlan), ...(p.live?.writes ?? []).map((w) => ({ subject: w.code, field: w.field, from: w.from, to: w.to }))] : [],
     drift: driftItems(p),
+    aiInferred: await aiInferredLines(tx, p),
     errors: p.errors,
     warnings: p.warnings,
   };
@@ -133,7 +158,7 @@ export async function previewPublish(actor: Actor, draftId: string): Promise<{ o
     const preview = await prisma.$transaction(
       async (tx) => {
         await guardAdmin(tx, actor);
-        return toPreview(await prepare(tx, draftId, {}));
+        return toPreview(tx, await prepare(tx, draftId, {}));
       },
       { isolationLevel: "RepeatableRead", timeout: 60_000 },
     );
@@ -144,7 +169,13 @@ export async function previewPublish(actor: Actor, draftId: string): Promise<{ o
   }
 }
 
-export type PublishInput = { hash: string; choices: Readonly<Record<string, DriftChoice>>; note?: string | null };
+export type PublishInput = {
+  hash: string;
+  choices: Readonly<Record<string, DriftChoice>>;
+  note?: string | null;
+  /** "n AI-inferred values, I checked them": required when the draft has any. The hash ties it to the ones the preview listed. */
+  aiChecked?: boolean;
+};
 
 /** Publishes the draft as the next version. Refused, writing nothing, if the draft or live moved since the preview or anything is undecided. */
 export async function publishDraft(actor: Actor, draftId: string, input: PublishInput) {
@@ -157,6 +188,8 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
     if (p.errors.length) throw new DraftRefused(`Can't publish: ${p.errors.slice(0, 5).join(" ")}`, 409);
     const undecided = driftKeys(p).filter((key) => !input.choices[key]);
     if (undecided.length) throw new DraftRefused(`Choose keep live or take draft for ${undecided.length} changed value${undecided.length === 1 ? "" : "s"}.`, 400);
+    const ai = aiInferredIn(p);
+    if (ai.length > 0 && input.aiChecked !== true) throw new DraftRefused(`Tick that you checked the ${ai.length} AI-inferred value${ai.length === 1 ? "" : "s"}. Nothing was published.`, 400);
     if (!p.importPlan || !p.state || !p.data || !readyToApply(p.importPlan)) throw new DraftRefused("The publish isn't ready; review it again.", 409);
 
     const open = openChanges(p.loaded.changes);
@@ -200,7 +233,7 @@ export async function publishDraft(actor: Actor, draftId: string, input: Publish
     if (count !== open.length) throw new DraftRefused("The draft changed while publishing; nothing was published. Review it again.", 409);
     await tx.planDraft.update({ where: { id: draftId }, data: { baseReleaseId: release.id } });
     await tx.auditLog.create({
-      data: { userId: actor.id, action: "CREATE", entity: "PlanRelease", entityId: release.id, after: { plan: p.plan.code, release: p.nextNumber, importRun: written.run, changes: open.map((c) => c.id), keptLive: kept, source: PUBLISH_SOURCE } },
+      data: { userId: actor.id, action: "CREATE", entity: "PlanRelease", entityId: release.id, after: { plan: p.plan.code, release: p.nextNumber, importRun: written.run, changes: open.map((c) => c.id), keptLive: kept, ...(ai.length > 0 ? { aiInferredChecked: ai.map((c) => c.id) } : {}), source: PUBLISH_SOURCE } },
     });
     return { number: p.nextNumber, releaseId: release.id, importRun: written.run, changes: open.length };
   }, PUBLISH_TIMEOUT, "Serializable");

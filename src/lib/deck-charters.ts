@@ -562,7 +562,10 @@ export type ReviewItem = {
   status: ItemStatus;
   /** True when the value is written only with an admin's approval (every DIFF, NEW and RETIRE). */
   needsDecision: boolean;
+  /** PARSER (the default), or AI for a value the AI fallback proposed (deck-ai-fill.ts; the plan draft only). */
+  origin?: ItemOrigin;
 };
+export type ItemOrigin = "PARSER" | "AI";
 
 export const FIELD_LABEL: Record<string, string> = {
   name: "Name",

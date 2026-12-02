@@ -1,5 +1,42 @@
 # Status
 
+## Local, not pushed: Fill gaps with AI on the deck review, A-2 (2026-12-02, branch `feat/deck-ai-draft`)
+
+- **Built locally for Angel to test first;** no push, PR or production step, no
+  schema change, no new dependency. Builds on P5 (`stable/si-p5`) and A-1
+  (`deck-ai-fill.ts`, unchanged). The model is mocked in every test: no real
+  API call was made.
+- **Fill gaps with AI** (admins, `plan.draft` on, AI features on; never on
+  upload): Claude is asked only about charter fields the parser left blank,
+  about ten slides a call, from the stored .pptx read again (its hash must
+  match). What passes A-1's checks (a word-for-word quote from the same slide)
+  is stored as a deck item with origin AI and its quote, slide, model and time
+  (`src/lib/deck-ai-fill-db.ts`). One count of the shared AI limit (40 an hour)
+  before each call; budget and telemetry through `complete()` (`deck-ai-fill`);
+  one audit row per run with counts only. A run that stops early keeps what it
+  found; another run asks only about the gaps still open.
+- **Own keys (`ai:…`):** AI items never mix with the parser's, whose output is
+  unchanged. They survive every refresh, follow their slide when it is mapped
+  again, and keep a rejection while value and quote are the same. The page's
+  token covers the target, slide and quote too.
+- **Accept** is one at a time, refused otherwise on the server; the change is
+  marked `aiInferred` and its note quotes the slide. It follows the manual
+  rules and needs AI features on. A redo keeps the mark.
+- **Publish** lists the AI-inferred changes and refuses without the tick "n
+  AI-inferred values, I checked them", checked in `publishDraft`; the version's
+  audit row names them.
+- **Never live:** the review against live (`plan.draft` off) neither shows,
+  decides, counts, refreshes away nor applies AI items. With AI off the deck
+  review is as before; AI values already in the draft stay listed, to undo.
+- **Carried P5 fixes:** undoing a published change answers 409 "That change is
+  published; restore an earlier version instead." (was 404); a deck that isn't
+  against the draft counts as waiting only while in review, and only its DIFF,
+  NEW and RETIRE rows.
+- **Known limits:** "Sits under (AOP objective)" isn't asked about (the app
+  stores no such field). A skipped slide's suggested name, and a new charter's
+  values until its SI is in the draft, are listed but can't be accepted. A deck
+  uploaded as a SharePoint link has no file to read. Text in images isn't read.
+
 ## Local, not pushed: deck review writes into the plan draft, PR P5 (2026-12-02, branch `feat/deck-proposals`)
 
 - **Built locally for Angel to test first;** no push, PR or production step, no

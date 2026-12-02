@@ -46,6 +46,7 @@ type ChangeRow = {
   source: string;
   undoneAt: Date | null;
   releaseId: string | null;
+  aiInferred: boolean;
 };
 
 const toChange = (r: ChangeRow): DraftChange => ({
@@ -60,6 +61,7 @@ const toChange = (r: ChangeRow): DraftChange => ({
   source: r.source as ChangeSource,
   undone: r.undoneAt !== null,
   releaseId: r.releaseId,
+  aiInferred: r.aiInferred,
 });
 
 export type LoadedDraft = {
@@ -83,7 +85,7 @@ export async function loadDraft(db: Tx, draftId: string): Promise<LoadedDraft | 
     where: { draftId, releaseId: null },
     orderBy: { seq: "asc" },
     take: MAX_OPEN_CHANGES + 1,
-    select: { id: true, seq: true, batchId: true, entity: true, targetKey: true, field: true, before: true, after: true, source: true, undoneAt: true, releaseId: true },
+    select: { id: true, seq: true, batchId: true, entity: true, targetKey: true, field: true, before: true, after: true, source: true, undoneAt: true, releaseId: true, aiInferred: true },
   });
   if (rows.length > MAX_OPEN_CHANGES) throw new DraftRefused(`The draft has more than ${MAX_OPEN_CHANGES} unpublished changes; publish before adding more.`);
   const changes = rows.map(toChange);

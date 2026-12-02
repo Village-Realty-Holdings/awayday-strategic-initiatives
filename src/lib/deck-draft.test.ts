@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ImportSnapshot } from "./charter-import-plan";
 import type { DeckCharter, DeckContent, DeckMapping } from "./deck-charters";
-import { draftValueHash, effectiveMapping, isProposal, isWaiting, itemToken, mergeItems, planDeckDraft, proposalState, retirementSentences, sameProposal, targetOf, type ItemChange, type ItemRow, type Proposal } from "./deck-draft";
+import { askableGaps, draftValueHash, effectiveMapping, fillsOf, isAiKey, isProposal, isWaiting, itemToken, mergeItems, planDeckDraft, proposalState, retirementSentences, sameProposal, targetOf, type AiFill, type ItemChange, type ItemRow, type Proposal } from "./deck-draft";
 import { applyChange, validateChange } from "./plan-draft";
 
 // Test fixtures only: neutral codes and names, not business data.
@@ -130,6 +130,80 @@ describe("mapping and keys", () => {
     expect(targetOf("kpi:FY27:M&A:target")).toEqual({ entity: "KPI", key: "FY27:M&A", field: "target" });
     expect(targetOf("FY27-SI-001:risks")).toEqual({ entity: "INITIATIVE", key: "FY27-SI-001", field: "risks" });
     for (const key of ["create:slide3", "retire:FY27-SI-001", "missing:FY27-SI-001", "area:M&A:kind"]) expect(targetOf(key)).toBeNull();
+  });
+});
+
+describe("AI fills as proposals (A-2)", () => {
+  const fill = (slide: number, field: AiFill["field"], value: string, over: Partial<AiFill> = {}): AiFill => ({ slide, field, value, quote: `The slide says ${value}`, model: "m", at: "2026-12-02T00:00:00.000Z", ...over });
+  const d = deck([
+    charter(4, "Widget coaching", "Alpha Growth", { baseline: null, ebitdaValue: "1" }),
+    charter(5, "Gadget program", "Alpha Growth", { siLead: null }),
+    charter(6, "Brand new idea", "Alpha Growth", { metric: null }),
+  ]);
+  d.problems.push({ slide: 8, message: "Charter slide without an initiative name; skipped." });
+  const mapping = { 4: "TEST-SI-001", 5: "TEST-SI-002", 6: "new" };
+  const fills = [fill(4, "baseline", "7"), fill(5, "siLead", "Mel Maker"), fill(6, "metric", "Ideas"), fill(8, "name", "Nameless thing")];
+
+  it("proposes a gap's value for the SI its slide updates, quoting the slide, and leaves the parser's rows alone", () => {
+    const without = plan(d, mapping).items;
+    const all = plan(d, mapping, { fills }).items;
+    expect(all.filter((i) => !isAiKey(i.key))).toEqual(without);
+    const ai = by(all.filter((i) => i.origin === "AI"));
+    expect([...ai.keys()]).toEqual(["ai:TEST-SI-001:baseline", "ai:TEST-SI-002:teamLead", "ai:slide6:quantMetric", "ai:slide8:name"]);
+    const item = ai.get("ai:TEST-SI-001:baseline")!;
+    expect(item).toMatchObject({ slide: 4, status: "DIFF", current: "5", incoming: "7", change: { entity: "INITIATIVE", key: "TEST-SI-001", field: "baseline", before: "5", after: "7", note: "AI-inferred from slide 4: “The slide says 7”" } });
+    expect(item.evidence).toEqual({ draftValue: draftValueHash("5"), slide: 4, field: "baseline", value: "7", quote: "The slide says 7", model: "m", at: "2026-12-02T00:00:00.000Z" });
+    expect(validateChange(item.change!)).toBeNull();
+    // A charter the parser couldn't place for its blank lead still takes its lead.
+    expect(all.find((i) => i.key === "unplaced:slide5")).toBeTruthy();
+    expect(ai.get("ai:TEST-SI-002:teamLead")).toMatchObject({ status: "DIFF", current: "Lee Lead", incoming: "Mel Maker" });
+    // A new charter's and a skipped slide's are listed, with nothing to accept.
+    for (const key of ["ai:slide6:quantMetric", "ai:slide8:name"]) expect(ai.get(key)).toMatchObject({ status: "UNREADABLE", change: null, needsDecision: false });
+    // Once the new SI is in the draft, its slide's fill is a proposal for it.
+    expect(by(plan(d, { ...mapping, 6: "TEST-SI-003" }, { fills }).items).get("ai:TEST-SI-003:quantMetric")).toMatchObject({ status: "DIFF", incoming: "Ideas" });
+  });
+
+  it("merges gap fields only: never a field the slide gives, a status, a retirement, a create or an unstored field", () => {
+    const bad = [fill(4, "target", "99"), fill(4, "status" as never, "Off track"), fill(6, "create" as never, "x"), fill(7, "baseline", "1")];
+    expect(plan(d, mapping, { fills: bad }).items.some((i) => i.origin === "AI")).toBe(false);
+    const asked = askableGaps(d, []);
+    expect(asked.map((g) => `${g.slide}:${g.field}`)).toEqual(["4:baseline", "4:investmentCost", "5:siLead", "5:ebitdaValue", "5:investmentCost", "6:metric", "6:ebitdaValue", "6:investmentCost", "8:name"]);
+    // One that has a fill is not asked again.
+    expect(askableGaps(d, fills).map((g) => `${g.slide}:${g.field}`)).toEqual(["4:investmentCost", "5:ebitdaValue", "5:investmentCost", "6:ebitdaValue", "6:investmentCost"]);
+  });
+
+  it("matches what the draft already holds, refuses a retired SI's, and gives each SI one slide's fills", () => {
+    expect(by(plan(d, mapping, { fills: [fill(4, "baseline", "5")] }).items).get("ai:TEST-SI-001:baseline")?.status).toBe("MATCH");
+    const s = state();
+    s.sis["TEST-SI-001"].retiredAt = "2026-11-01";
+    expect(by(plan(d, mapping, { fills, state: s }).items).get("ai:TEST-SI-001:baseline")?.problem).toMatch(/retired in the draft/);
+    const twice = deck([charter(4, "One", "Alpha Growth", { siLead: null }), charter(5, "Two", "Alpha Growth", { siLead: null })]);
+    const keys = plan(twice, { 4: "TEST-SI-001", 5: "TEST-SI-001" }, { fills: [fill(4, "siLead", "Ann Able"), fill(5, "siLead", "Bob Baker")] }).items.filter((i) => i.origin === "AI").map((i) => i.key);
+    expect(keys).toEqual(["ai:TEST-SI-001:teamLead", "ai:slide5:teamLead"]);
+  });
+
+  it("keeps the fills on the items across a recompute, with a rejection while the value and quote are the same", () => {
+    const first = mergeItems([], plan(d, mapping, { fills }).items, []);
+    expect(fillsOf(first)).toEqual(fills);
+    const rejected = first.map((r) => (r.key === "ai:TEST-SI-001:baseline" ? { ...r, decision: "REJECT" as const, decidedBy: "Ada" } : r));
+    const again = mergeItems(rejected, plan(d, mapping, { fills: fillsOf(rejected) }).items, []);
+    expect(fillsOf(again)).toEqual(fills);
+    expect(again.find((r) => r.key === "ai:TEST-SI-001:baseline")).toMatchObject({ decision: "REJECT", origin: "AI" });
+    // Remapped, the fills follow their slides; the rejection was of the other SI's value.
+    const moved = mergeItems(rejected, plan(d, { ...mapping, 4: "TEST-SI-003" }, { fills: fillsOf(rejected) }).items, []);
+    expect(moved.find((r) => r.key === "ai:TEST-SI-003:baseline")).toMatchObject({ decision: null, incoming: "7" });
+    expect(fillsOf(moved)).toEqual(fills);
+    const requoted = mergeItems(rejected, plan(d, mapping, { fills: [fill(4, "baseline", "7", { quote: "Baseline 7" })] }).items, []);
+    expect(requoted.find((r) => r.key === "ai:TEST-SI-001:baseline")).toMatchObject({ decision: null });
+    // A parser row never counts as a fill, whatever its evidence.
+    expect(fillsOf([{ origin: "PARSER", evidence: { slide: 1, field: "baseline", value: "1", quote: "1" } }])).toEqual([]);
+  });
+
+  it("covers the target, slide and quote in an AI item's token", () => {
+    const row = mergeItems([], plan(d, mapping, { fills }).items, []).find((r) => r.key === "ai:TEST-SI-001:baseline")!;
+    const token = itemToken(row);
+    for (const over of [{ origin: "PARSER" }, { target: "elsewhere" }, { incoming: "8" }, { current: "6" }, { evidence: { ...row.evidence!, quote: "Other words" } }, { evidence: { ...row.evidence!, slide: 5 } }]) expect(itemToken({ ...row, ...over })).not.toBe(token);
+    expect(sameProposal(row, { ...row, evidence: { ...row.evidence!, quote: "Other words" } })).toBe(false);
   });
 });
 

@@ -56,6 +56,8 @@ export type DraftChange = Target & {
   undone: boolean;
   /** The published version that made it live; null while it is only in the draft. */
   releaseId: string | null;
+  /** Accepted from an AI-inferred deck proposal: a publish asks the admin to confirm it. Replay ignores it. */
+  aiInferred?: boolean;
 };
 
 /** A change to add: the caller gives it an id, a seq and its source. */

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { areaKpiKey, incomingSiFields, incomingTables, planCharterImport, TABLES, type CurrentSi, type ImportSnapshot, type PlanInput, type SiField, type Table } from "./charter-import-plan";
+import { findGaps, type AiFillField, type Fill, type Gap } from "./deck-ai-fill";
 import {
   buildDeckExport,
+  FIELD_LABEL,
   matchArea,
   NEW_SI,
   reviewItems,
@@ -16,7 +18,7 @@ import {
   type ReviewItem,
   type StoredPlan,
 } from "./deck-charters";
-import { DRAFT_AREA_FIELDS, DRAFT_KPI_FIELDS, DRAFT_SI_FIELDS, stableJson, valueAt, type ChangeInput, type DraftSiField, type NewSi, type Retirement } from "./plan-draft";
+import { DRAFT_AREA_FIELDS, DRAFT_KPI_FIELDS, DRAFT_SI_FIELDS, sameValue, stableJson, valueAt, type ChangeInput, type DraftSiField, type NewSi, type Retirement } from "./plan-draft";
 
 // ---------------------------------------------------------------------------
 // A charter deck compared with the plan draft (design §8; PR P5). Pure: no
@@ -31,6 +33,8 @@ import { DRAFT_AREA_FIELDS, DRAFT_KPI_FIELDS, DRAFT_SI_FIELDS, stableJson, value
 // - An active SI no slide maps to is MISSING: listed as "Not in deck", and left
 //   as it is until an admin chooses.
 // - SI status isn't in the draft, so a deck's status is not proposed.
+// - AI fills (deck-ai-fill.ts; A-2) come back as proposals under their own
+//   "ai:" keys, for the slide's gap fields only. The parser's rows are unchanged.
 // ---------------------------------------------------------------------------
 
 export type PlanRef = { code: string; title: string };
@@ -38,9 +42,11 @@ export type PlanRef = { code: string; title: string };
 /**
  * What an item keeps besides its text: a fingerprint of the draft value it was
  * computed from (the text can hide a difference, e.g. a date's note), and, for
- * a retirement, the note it quotes and the suggested reason. Plain text only.
+ * a retirement, the note it quotes and the suggested reason. An AI item keeps
+ * its fill: the charter field and value, the quoted slide, the model and when.
+ * Plain text only.
  */
-export type ItemEvidence = { draftValue: string; slide?: number; quote?: string; reason?: string };
+export type ItemEvidence = { draftValue: string; slide?: number; quote?: string; reason?: string; field?: AiFillField; value?: string; model?: string; at?: string };
 export type Proposal = ReviewItem & {
   evidence: ItemEvidence;
   /** The draft change accepting it makes; null for a retirement (it needs a reason) and for rows that propose nothing. */
@@ -192,6 +198,98 @@ export function suggestRetirements(deck: DeckContent, stored: StoredPlan, mapped
   return out;
 }
 
+// --- AI fills (A-2) --------------------------------------------------------------------
+
+/** A checked fill as it is kept: with the model that proposed it and when. */
+export type AiFill = Fill & { model: string; at: string };
+
+/** The draft field each charter field the AI may fill goes to. "Sits under (AOP objective)" has none: the app doesn't store it. */
+const AI_DRAFT_FIELD: Partial<Record<AiFillField, DraftSiField>> = {
+  siLead: "teamLead",
+  eltSponsor: "secondaryLead",
+  objective: "valueWhenComplete",
+  metric: "quantMetric",
+  baseline: "baseline",
+  target: "quantTarget",
+  ebitdaValue: "ebitdaValue",
+  investmentCost: "investmentCost",
+};
+
+/** True for an AI item's key: "ai:<SI code>:<field>", or "ai:slide<n>:<field>" while the slide has no SI in the draft. */
+export const isAiKey = (key: string) => key.startsWith("ai:");
+const gapKey = (g: { slide: number; field: string }) => `${g.slide}:${g.field}`;
+
+/** The gaps worth asking Claude about: blank fields the draft holds (and a skipped charter's name) that have no fill yet. */
+export function askableGaps(deck: DeckContent, fills: readonly AiFill[]): Gap[] {
+  const have = new Set(fills.map(gapKey));
+  return findGaps(deck).filter((g) => (g.field === "name" || AI_DRAFT_FIELD[g.field]) && !have.has(gapKey(g)));
+}
+
+/** The AI fills a deck's stored items hold, one per gap. */
+export function fillsOf(items: readonly { origin?: string | null; evidence: unknown }[]): AiFill[] {
+  const out = new Map<string, AiFill>();
+  for (const i of items) {
+    const e = i.evidence as Partial<ItemEvidence> | null;
+    if (i.origin !== "AI" || !e || typeof e.slide !== "number" || typeof e.field !== "string" || typeof e.value !== "string" || typeof e.quote !== "string") continue;
+    const fill: AiFill = { slide: e.slide, field: e.field, value: e.value, quote: e.quote, model: e.model ?? "", at: e.at ?? "" };
+    if (!out.has(gapKey(fill))) out.set(gapKey(fill), fill);
+  }
+  return [...out.values()];
+}
+
+export const quoteAi = (slide: number, quote: string) => `AI-inferred from slide ${slide}: “${quote}”`;
+
+/**
+ * One row per AI fill. It is a proposal when its slide's SI is in the draft and
+ * holds another value; until then (a new charter not accepted yet, a slide
+ * skipped for having no name) it is only listed. Never a create, a retirement
+ * or a status, and only for a field the parser left blank.
+ */
+function aiItems(opts: { deck: DeckContent; fills: readonly AiFill[]; mapping: DeckMapping; codes: Readonly<Record<string, string>>; state: ImportSnapshot; areaNames: Readonly<Record<string, string>> }): Proposal[] {
+  const { deck, state } = opts;
+  const gaps = new Set(findGaps(deck).map(gapKey));
+  // Each SI takes one slide's fills: the slide that updates it, or else the first mapped to it (one the parser couldn't place, say for its blank lead).
+  const slideOf = new Map(Object.entries(opts.codes).map(([slide, code]) => [code, Number(slide)]));
+  for (const c of deck.charters) {
+    const code = opts.mapping[c.slide];
+    if (code && code !== NEW_SI && !slideOf.has(code)) slideOf.set(code, c.slide);
+  }
+  const codeOf = new Map([...slideOf].flatMap(([code, slide]) => (Object.hasOwn(state.sis, code) ? [[slide, code] as const] : [])));
+  return [...opts.fills]
+    .filter((f) => gaps.has(gapKey(f)))
+    .sort((a, b) => a.slide - b.slide)
+    .map((f): Proposal => {
+      const evidence = { slide: f.slide, field: f.field, value: f.value, quote: f.quote, model: f.model, at: f.at };
+      const field = AI_DRAFT_FIELD[f.field];
+      const charter = deck.charters.find((c) => c.slide === f.slide);
+      const code = field && charter ? codeOf.get(f.slide) : undefined;
+      const row = { slide: f.slide, incoming: f.value, origin: "AI" as const };
+      if (!field || !code) {
+        const label = field ? (FIELD_LABEL[field] ?? field) : "Initiative name";
+        const why = !charter ? "a suggestion: name the charter on its slide and upload the deck again" : "listed until the slide updates an initiative in the draft";
+        return { ...row, key: `ai:slide${f.slide}:${field ?? f.field}`, subject: charter ? charter.name : `Slide ${f.slide}`, target: `Slide ${f.slide} › ${label} (${why})`, field: field ?? f.field, current: null, status: "UNREADABLE", needsDecision: false, change: null, evidence: { draftValue: draftValueHash(null), ...evidence } };
+      }
+      const si = state.sis[code];
+      const before = valueAt(state, { entity: "INITIATIVE", key: code, field }) ?? null;
+      const diff = !sameValue(before, f.value);
+      const area = String(si.fields.strategicArea ?? "");
+      return {
+        ...row,
+        key: `ai:${code}:${field}`,
+        subject: `${code} ${String(si.fields.name ?? "")}`,
+        target: `${opts.areaNames[area] ?? area} › ${code} › ${FIELD_LABEL[field] ?? field}`,
+        field,
+        current: showValue(field, before),
+        status: diff ? "DIFF" : "MATCH",
+        needsDecision: diff,
+        change: { entity: "INITIATIVE", key: code, field, before, after: f.value, note: quoteAi(f.slide, f.quote) },
+        evidence: { draftValue: draftValueHash(before), ...evidence },
+        // A retired SI's values can't be published: it has to be active again first.
+        ...(diff && si.retiredAt ? { problem: `${code} is retired in the draft; bring it back first.` } : {}),
+      };
+    });
+}
+
 // --- The proposals -------------------------------------------------------------------
 
 export type DeckDraftPlan = { items: Proposal[]; built: DeckExportResult; mapping: DeckMapping };
@@ -208,6 +306,8 @@ export function planDeckDraft(opts: {
   /** New charters the admin rejected. */
   skipSlides: ReadonlySet<number>;
   source: DeckSource;
+  /** What the AI filled in, kept on the deck's items. */
+  fills?: readonly AiFill[];
 }): DeckDraftPlan {
   const { deck, state, plan } = opts;
   const mapping = effectiveMapping(opts.mapping, state, opts.createdFromDeck);
@@ -275,6 +375,8 @@ export function planDeckDraft(opts: {
     push({ ...row, slide: pillar.slide }, { entity, key, field, before: valueAt(state, { entity, key, field }) ?? null, after: exportAreas.get(areaCode)?.kpiTarget ?? null });
   }
 
+  items.push(...aiItems({ deck, fills: opts.fills ?? [], mapping, codes: built.codes, state, areaNames: stored.areaNames }));
+
   // Retirements the notes name, then the SIs no slide maps to.
   const mapped = new Set([...Object.values(mapping), ...Object.values(built.codes)]);
   const suggested = new Map(suggestRetirements(deck, stored.plan, mapped, built.codes).map((s) => [s.code, s]));
@@ -328,6 +430,8 @@ export type ItemRow = {
   decidedBy: string | null;
   decidedAt: Date | null;
   changeId: string | null;
+  /** PARSER (the default), or AI. */
+  origin?: string;
   evidence: ItemEvidence | null;
 };
 /** A draft change made from one of this deck's items (a redo's copy keeps the item key). */
@@ -349,19 +453,26 @@ export const draftValueOf = (evidence: unknown): string | null => {
   return typeof v === "string" ? v : null;
 };
 
-type Shown = { current: string | null; incoming: string | null; status: string; evidence: unknown };
-const sameText = (a: Shown, b: Shown) => a.status === b.status && (a.current ?? "") === (b.current ?? "") && (a.incoming ?? "") === (b.incoming ?? "");
+type Shown = { current: string | null; incoming: string | null; status: string; origin?: string | null; evidence: unknown };
+/** An AI item's slide and quote are part of what a person saw; null for the parser's. */
+const aiSource = (i: Shown) => {
+  if (i.origin !== "AI") return null;
+  const e = i.evidence as Partial<ItemEvidence> | null;
+  return [e?.slide ?? null, e?.quote ?? null];
+};
+const sameText = (a: Shown, b: Shown) => a.status === b.status && (a.current ?? "") === (b.current ?? "") && (a.incoming ?? "") === (b.incoming ?? "") && stableJson(aiSource(a)) === stableJson(aiSource(b));
 
 /** An item is still what a person saw: its text, status and draft value are unchanged. A row compared with live (before the draft) never is. */
 export const sameProposal = (a: Shown, b: Shown) => sameText(a, b) && draftValueOf(a.evidence) !== null && draftValueOf(a.evidence) === draftValueOf(b.evidence);
 /**
  * A short fingerprint of what the page showed of an item. The form posts it
  * back, so a decision counts only for what that person saw, whatever has
- * refreshed the stored rows since. A new SI's also covers its code and pillar.
+ * refreshed the stored rows since. A new SI's also covers its code and pillar;
+ * an AI item's, its target, slide and quote.
  */
 export const itemToken = (i: Shown & { key: string; target: string }) =>
   createHash("sha256")
-    .update(stableJson([i.key, i.status, i.current || null, i.incoming || null, draftValueOf(i.evidence), i.key.startsWith("create:") ? i.target.slice(0, 500) : null]))
+    .update(stableJson([i.key, i.status, i.current || null, i.incoming || null, draftValueOf(i.evidence), i.key.startsWith("create:") ? i.target.slice(0, 500) : null, ...(i.origin === "AI" ? ["AI", i.target.slice(0, 500), aiSource(i)] : [])]))
     .digest("hex")
     .slice(0, 32);
 /** A decision carries over while the proposal is the same; one made before the draft, while its text is. */
@@ -404,7 +515,7 @@ export function mergeItems(previous: readonly ItemRow[], fresh: readonly Proposa
     done.add(f.key);
     const p = before.get(f.key);
     const c = changeFor(f.key);
-    const row: ItemRow = { key: f.key, slide: f.slide, subject: f.subject, target: f.target, field: f.field, current: f.current, incoming: f.incoming, status: f.status, decision: null, decidedBy: null, decidedAt: null, changeId: null, evidence: f.evidence };
+    const row: ItemRow = { key: f.key, slide: f.slide, subject: f.subject, target: f.target, field: f.field, current: f.current, incoming: f.incoming, status: f.status, decision: null, decidedBy: null, decidedAt: null, changeId: null, ...(f.origin === "AI" ? { origin: "AI" } : {}), evidence: f.evidence };
     if (c && !c.undone) {
       // Accepted: the draft holds the deck's value, so the fresh row only matches.
       out.push(p && isProposal(p.status) && !isProposal(f.status) ? keep(p, c) : row);

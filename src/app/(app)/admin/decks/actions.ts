@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { flash } from "@/lib/flash";
 import { requireSession } from "@/lib/session";
+import { fillDeckGaps } from "@/lib/deck-ai-fill-db";
 import { acceptDeckItems, refreshDeckDraft, undoDeckItem } from "@/lib/deck-draft-db";
 import { applyDeck, decideDeckItems, discardDeck, setDeckMapping } from "@/lib/deck-extraction";
 
@@ -69,6 +70,16 @@ export async function compareAction(fd: FormData): Promise<void> {
   const actor = await admin();
   const id = String(fd.get("id") ?? "");
   await done(id, await refreshDeckDraft(actor, id), "Compared with the draft again.");
+}
+
+/** Asks Claude for the deck's blank charter fields (A-2). Only ever on this button; it adds proposals, never draft changes. */
+export async function fillGapsAction(fd: FormData): Promise<void> {
+  const actor = await admin();
+  const id = String(fd.get("id") ?? "");
+  const r = await fillDeckGaps(actor, id);
+  if (!r.ok) return done(id, r, "");
+  const found = `AI proposed ${r.items} value${r.items === 1 ? "" : "s"} (${r.dropped} left out by the checks). Check each one against its slide.`;
+  await done(id, r.stopped ? { ok: false, error: `${found} It stopped early: ${r.stopped}` } : r, found, "#values");
 }
 
 export async function applyAction(fd: FormData): Promise<void> {

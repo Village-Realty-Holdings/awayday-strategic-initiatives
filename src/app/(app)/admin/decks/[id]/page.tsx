@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/session";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { type DeckContent, type DeckMapping } from "@/lib/deck-charters";
+import { getAiFeatures } from "@/lib/ai-features";
 import { loadDeckDraftView } from "@/lib/deck-draft-db";
 import { applyAction, decideAction, discardAction } from "../actions";
 import { DraftDeckReview } from "./draft-review";
@@ -36,7 +37,9 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
   const mapping = deck.mapping as DeckMapping;
   // While the plan draft is on, the deck's proposals go into it (PR P5).
   const inDraft = await loadDeckDraftView(deck);
-  if (inDraft) return <DraftDeckReview deck={deck} content={content} mapping={mapping} view={inDraft} show={rawShow} />;
+  if (inDraft) return <DraftDeckReview deck={deck} content={content} mapping={mapping} view={inDraft} show={rawShow} ai={(await getAiFeatures()).available} />;
+  // AI items are the plan draft's: the review against live neither shows nor applies them.
+  const parsed = deck.items.filter((i) => i.origin !== "AI");
   const plan = await prisma.planVersion.findUnique({ where: { code: deck.planCode }, select: { id: true } });
   const [areas, sis] = plan
     ? await Promise.all([
@@ -46,14 +49,14 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
     : [[], []];
   const storedAreas = areas.map((a) => ({ ...a, kind: a.kind as "VALUE_DRIVER" | "ENABLER", goal: a.goal ?? "", owner: a.owner ?? "" }));
 
-  const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((s) => [s, deck.items.filter((i) => i.status === s).length]));
-  const decisionItems = deck.items.filter((i) => i.status === "DIFF" || i.status === "NEW" || i.status === "RETIRE");
+  const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((s) => [s, parsed.filter((i) => i.status === s).length]));
+  const decisionItems = parsed.filter((i) => i.status === "DIFF" || i.status === "NEW" || i.status === "RETIRE");
   const undecided = decisionItems.filter((i) => !i.decision).length;
   const approved = decisionItems.filter((i) => i.decision === "APPROVE").length;
   const rejected = decisionItems.filter((i) => i.decision === "REJECT").length;
   const draft = deck.status === "DRAFT";
 
-  const visible = deck.items.filter((i) => {
+  const visible = parsed.filter((i) => {
     if (show === "all") return true;
     if (show === "open") return i.status !== "MATCH";
     return i.status === show;

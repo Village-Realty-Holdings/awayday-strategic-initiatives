@@ -338,6 +338,19 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
     await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
   });
 
+  it("answers that a published change can't be undone here, not that it isn't found", async () => {
+    const id = await own([charter(4, "Widget coaching", { target: "T-25" })], { 4: si(1) });
+    const key = `${si(1)}:quantTarget`;
+    expect(await deckDb.acceptDeckItems(admin, await seen([key], id))).toMatchObject({ ok: true });
+    const shown = await undoing(key, id);
+    const { baseReleaseId } = await db.planDraft.findUniqueOrThrow({ where: { id: draftId } });
+    await db.planChange.update({ where: { id: shown.changeId! }, data: { releaseId: baseReleaseId } });
+    expect(await deckDb.undoDeckItem(admin, shown)).toMatchObject({ ok: false, status: 409, error: "That change is published; restore an earlier version instead." });
+    await db.planChange.update({ where: { id: shown.changeId! }, data: { releaseId: null } });
+    expect(await deckDb.undoDeckItem(admin, shown)).toMatchObject({ ok: true, undone: 1 });
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+  });
+
   it("retires one SI per call, whatever the form posts", async () => {
     const id = await own([charter(4, "Widget coaching")], { 4: si(1) });
     const keys = [...(await items(id)).keys()].filter((k) => /^(missing|retire):/.test(k));

@@ -329,4 +329,32 @@ describe.skipIf(!url)("plan publish and restore on real Postgres", () => {
     expect(row.valueWhenComplete).toBeNull();
     expect(await db.auditLog.count({ where: { entity: "Initiative", entityId: row.id, before: { path: ["valueWhenComplete"], equals: "Value one" } } })).toBe(1);
   });
+
+  it("publishes AI-inferred values only with the admin's tick, checked on the server", async () => {
+    const added = await drafts.addDraftChanges(admin, draftId, [{ entity: "INITIATIVE", key: si1, field: "ebitdaValue", before: null, after: "None yet", expectedBefore: null, note: "AI-inferred from slide 4: “EBITDA: None yet”" }], { source: "DECK", aiInferred: true });
+    expect(added.ok).toBe(true);
+    const p = await preview();
+    expect(p.aiInferred).toMatchObject([{ subject: `${si1} Si 1`, field: "ebitdaValue", before: null, after: "None yet", note: "AI-inferred from slide 4: “EBITDA: None yet”", replaced: false }]);
+    // However the call is made, a missing tick, or anything but true, refuses and writes nothing.
+    for (const aiChecked of [undefined, false, "yes" as unknown as boolean]) {
+      expect(await pub.publishDraft(admin, draftId, { hash: p.hash, choices: {}, aiChecked })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/Tick that you checked the 1 AI-inferred value/) });
+    }
+    expect((await db.initiative.findUniqueOrThrow({ where: { code: si1 } })).ebitdaValue).toBeNull();
+    // Undone and redone it is still AI-inferred; a later edit replaces it, and the tick is still asked.
+    const id = added.ok ? added.ids[0] : "";
+    expect((await drafts.undoDraftChanges(admin, draftId, [id])).ok).toBe(true);
+    expect((await preview()).aiInferred).toEqual([]);
+    expect((await drafts.redoDraftChange(admin, draftId, id)).ok).toBe(true);
+    expect((await preview()).aiInferred).toHaveLength(1);
+    expect((await add("ebitdaValue", "None yet", "None")).ok).toBe(true);
+    const replaced = await preview();
+    expect(replaced.aiInferred).toMatchObject([{ replaced: true }]);
+    expect(await pub.publishDraft(admin, draftId, { hash: replaced.hash, choices: {} })).toMatchObject({ ok: false, status: 400 });
+    const done = await pub.publishDraft(admin, draftId, { hash: replaced.hash, choices: {}, aiChecked: true });
+    expect(done).toMatchObject({ ok: true });
+    expect((await db.initiative.findUniqueOrThrow({ where: { code: si1 } })).ebitdaValue).toBe("None");
+    const audit = await db.auditLog.findFirstOrThrow({ where: { entity: "PlanRelease", entityId: done.ok ? done.releaseId : "" } });
+    expect(audit.after).toMatchObject({ aiInferredChecked: [expect.any(String)] });
+    expect((await preview()).aiInferred).toEqual([]);
+  });
 });

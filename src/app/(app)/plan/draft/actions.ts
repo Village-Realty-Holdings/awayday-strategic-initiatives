@@ -24,7 +24,7 @@ export async function publishAction(fd: FormData): Promise<void> {
   for (const [name, value] of fd.entries()) {
     if (name.startsWith("drift:") && (value === "keep" || value === "take")) choices[name.slice(6)] = value;
   }
-  const result = await publishDraft(actor, draftId, { hash: String(fd.get("hash") ?? ""), choices, note: String(fd.get("note") ?? "") });
+  const result = await publishDraft(actor, draftId, { hash: String(fd.get("hash") ?? ""), choices, note: String(fd.get("note") ?? ""), aiChecked: fd.get("aiChecked") === "yes" });
   if (!result.ok) back("/plan/draft/publish", result.error);
   else {
     await flash(`Published version ${result.number} (${result.changes} change${result.changes === 1 ? "" : "s"}).`);
