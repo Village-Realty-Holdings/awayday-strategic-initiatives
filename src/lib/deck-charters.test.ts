@@ -173,6 +173,14 @@ describe("reading the deck", () => {
     expect(second.missing[0].kept).toBe(true);
   });
 
+  it("keeps every SI missing from the deck when told to (the plan draft), and never reuses a reserved code", () => {
+    const source = { name: "261124 Deck v3.pptx", revision: "v3", deckDate: "2026-11-24", reviewedBy: "Ada" };
+    const built = buildDeckExport(deck, { ...plan, reservedCodes: ["FY27-SI-012", "OTHER-SI-900"] }, suggestMapping(deck, plan), { skipSlides: new Set(), keepCodes: new Set(), keepMissing: true }, source);
+    expect(built.data.retired).toEqual([]);
+    expect(built.missing).toEqual([{ code: "FY27-SI-004", name: "Old thing nobody kept", areaCode: "GROW", kept: true }]);
+    expect(built.codes[5]).toBe("FY27-SI-013");
+  });
+
   it("reads revision and date from the file name", () => {
     expect(deckLabels("261124 Awayday SI master - post-board charters v3.pptx")).toEqual({ revision: "v3", deckDate: "2026-11-24" });
     expect(deckLabels("charters.pptx")).toEqual({ revision: "deck", deckDate: null });

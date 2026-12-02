@@ -1,5 +1,38 @@
 # Status
 
+## Local, not pushed: deck review writes into the plan draft, PR P5 (2026-12-02, branch `feat/deck-proposals`)
+
+- **Built locally for Angel to test first;** no push, PR or production step, no
+  schema change. Builds on P4 (`feat/plan-publish`).
+- **With `plan.draft` on and an FY27 draft,** a charter deck is compared with
+  the **draft** (base version plus open changes), not with live
+  (`src/lib/deck-draft.ts` pure, `deck-draft-db.ts`). With the setting off the
+  deck review works as before. While it is on, `applyDeck` refuses, so a deck
+  can't write live.
+- **Retirements** come only from an explicit charter note: the parser suggests,
+  the item quotes the note, and an admin confirms with a reason (required) and
+  a date (the deck's, or the admin's). Active SIs no slide maps to are **Not in
+  deck**: Keep, Retire… or Map to slide…; nothing retires by omission.
+- **Accept** adds draft changes (source DECK, with the deck, item and slide) in
+  one batch, through the draft's own write check (`mayWriteDraft`, not
+  widened). "Accept all" is per SI and leaves retirements out. If the draft's
+  value moved since the proposal was made, the accept is refused as stale.
+  **Reject** only marks the item. An undone change shows "Undone in the draft"
+  and can be accepted again; a redo moves the item to the new change.
+- **Provenance:** each item keeps its proposal, its evidence and the change it
+  became; the deck is linked to the draft (`draftId`, IN_DRAFT) at the first
+  accept, or by the data step.
+- **Data step prepared, not run:** `prisma/deck-v3-into-draft.ts` moves the open
+  v3 review into the draft (slide 40 remapped from "new" to FY27-SI-010). On a
+  scratch copy: 12 proposed retirements become 6 from notes plus 5 "Not in
+  deck"; apply, re-apply (nothing to do) and revert (rows identical) all
+  checked. Every proposal was then accepted and published on a second copy.
+- **Carried P4 fixes:** the exported objective is trimmed like live's (a blank
+  one is none); restore resets base SIs the restored version lacks; a
+  misplaced comment.
+- **Known limit:** items approved before the draft stay approved but are not
+  turned into changes; accept them by hand.
+
 ## Local, not pushed: publish and restore the plan draft, PR P4 (2026-12-02, branch `feat/plan-publish`)
 
 - **Built locally for Angel to test first;** no push, PR or production step.

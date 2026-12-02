@@ -1,0 +1,93 @@
+import type { Prisma } from "@/generated/prisma/client";
+import { deckLabels, type DeckContent, type DeckMapping } from "./deck-charters";
+import { mergeItems, planDeckDraft, type DeckDraftPlan, type ItemChange, type ItemDecision, type ItemEvidence, type ItemRow } from "./deck-draft";
+import { DraftRefused, loadDraft, type LoadedDraft, type Tx } from "./plan-draft-load";
+
+// ---------------------------------------------------------------------------
+// Reads a stored deck against the plan draft and writes its review items
+// (PR P5). Only types are imported from Prisma, so the app and the data step
+// (prisma/deck-v3-into-draft.ts) share it. The caller holds the draft's lock.
+// ---------------------------------------------------------------------------
+
+const ITEM_SELECT = { key: true, slide: true, subject: true, target: true, field: true, current: true, incoming: true, status: true, decision: true, decidedBy: true, decidedAt: true, changeId: true, evidence: true } as const;
+export const DECK_SELECT = { id: true, fileName: true, contentHash: true, planCode: true, status: true, content: true, mapping: true, draftId: true, items: { orderBy: { order: "asc" }, take: 2000, select: ITEM_SELECT } } as const satisfies Prisma.DeckExtractionSelect;
+export type DeckRow = Prisma.DeckExtractionGetPayload<{ select: typeof DECK_SELECT }>;
+
+/** At most this many codes or deck changes are read. */
+const MAX_ROWS = 5000;
+
+export const itemRows = (deck: DeckRow): ItemRow[] => deck.items.map((i) => ({ ...i, decision: i.decision as ItemDecision, evidence: i.evidence as ItemEvidence | null }));
+
+/** The draft changes made from a deck's items, in order. */
+export async function deckChanges(tx: Tx, deckId: string, draftId: string): Promise<(ItemChange & { field: string; targetKey: string })[]> {
+  const rows = await tx.planChange.findMany({
+    where: { draftId, deckExtractionId: deckId },
+    orderBy: { seq: "desc" },
+    take: MAX_ROWS,
+    select: { id: true, seq: true, deckItemKey: true, field: true, targetKey: true, undoneAt: true, releaseId: true },
+  });
+  return rows.reverse().map((r) => ({ id: r.id, seq: r.seq, itemKey: r.deckItemKey, field: r.field, targetKey: r.targetKey, undone: r.undoneAt !== null, released: r.releaseId !== null }));
+}
+
+export type DeckInDraft = DeckDraftPlan & { loaded: LoadedDraft; plan: { id: string; code: string; title: string }; changes: ItemChange[] };
+
+/** What the deck proposes against the draft as it is now. Reads only. */
+export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, reviewer: string): Promise<DeckInDraft> {
+  const loaded = await loadDraft(tx, draftId);
+  if (!loaded) throw new DraftRefused("Not found.", 404);
+  const plan = await tx.planVersion.findUniqueOrThrow({ where: { id: loaded.draft.planVersionId }, select: { id: true, code: true, title: true } });
+  if (deck.planCode !== plan.code) throw new DraftRefused(`This deck was read against ${deck.planCode}, not ${plan.code}. Upload it again.`);
+  const changes = await deckChanges(tx, deck.id, draftId);
+  // A code assigned once is never reused: live ones, and any a draft change created (undone too).
+  const prefix = `${plan.code}-SI-`;
+  const live = await tx.initiative.findMany({ where: { code: { startsWith: prefix } }, take: MAX_ROWS, select: { code: true } });
+  const created = await tx.planChange.findMany({ where: { draftId, entity: "INITIATIVE", field: "create" }, take: MAX_ROWS, select: { targetKey: true } });
+  const labels = deckLabels(deck.fileName);
+  const result = planDeckDraft({
+    deck: deck.content as unknown as DeckContent,
+    mapping: deck.mapping as DeckMapping,
+    state: loaded.state,
+    plan,
+    reservedCodes: [...live.map((r) => r.code), ...created.map((r) => r.targetKey)],
+    createdFromDeck: new Set(changes.filter((c) => c.field === "create").map((c) => c.targetKey)),
+    skipSlides: new Set(deck.items.flatMap((i) => (i.decision === "REJECT" && /^create:slide\d+$/.test(i.key) ? [Number(i.key.slice("create:slide".length))] : []))),
+    source: { name: deck.fileName, revision: labels.revision, deckDate: labels.deckDate, reviewedBy: reviewer },
+  });
+  return { ...result, loaded, plan, changes };
+}
+
+/** The columns an item row is stored with. */
+export const itemData = (extractionId: string, rows: readonly ItemRow[]) =>
+  rows.map((r, order) => ({
+    extractionId,
+    order,
+    key: r.key.slice(0, 300),
+    slide: r.slide,
+    subject: r.subject.slice(0, 300),
+    target: r.target.slice(0, 500),
+    field: r.field,
+    current: r.current,
+    incoming: r.incoming,
+    status: r.status,
+    decision: r.decision,
+    decidedBy: r.decidedBy,
+    decidedAt: r.decidedAt,
+    changeId: r.changeId,
+    ...(r.evidence ? { evidence: r.evidence as unknown as Prisma.InputJsonValue } : {}),
+  }));
+
+/** Replaces the deck's stored items with these rows. */
+export async function writeItems(tx: Tx, deckId: string, rows: readonly ItemRow[]): Promise<void> {
+  await tx.deckExtractionItem.deleteMany({ where: { extractionId: deckId } });
+  await tx.deckExtractionItem.createMany({ data: itemData(deckId, rows) });
+}
+
+/** Compares the deck with the draft again and stores the result, keeping decisions (mergeItems). */
+export async function refreshInDraft(tx: Tx, deckId: string, draftId: string, reviewer: string): Promise<{ items: number }> {
+  const deck = await tx.deckExtraction.findUnique({ where: { id: deckId }, select: DECK_SELECT });
+  if (!deck) throw new DraftRefused("Not found.", 404);
+  const now = await readDeckInDraft(tx, deck, draftId, reviewer);
+  const rows = mergeItems(itemRows(deck), now.items, now.changes);
+  await writeItems(tx, deckId, rows);
+  return { items: rows.length };
+}

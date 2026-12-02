@@ -4,8 +4,11 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
-import { NEW_SI, matchArea, type DeckContent, type DeckMapping } from "@/lib/deck-charters";
-import { applyAction, decideAction, discardAction, setMappingAction } from "../actions";
+import { type DeckContent, type DeckMapping } from "@/lib/deck-charters";
+import { loadDeckDraftView } from "@/lib/deck-draft-db";
+import { applyAction, decideAction, discardAction } from "../actions";
+import { DraftDeckReview } from "./draft-review";
+import { MappingSection } from "./mapping-section";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Deck review — Awayday" };
@@ -31,6 +34,9 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
   if (!deck) notFound();
   const content = deck.content as DeckContent;
   const mapping = deck.mapping as DeckMapping;
+  // While the plan draft is on, the deck's proposals go into it (PR P5).
+  const inDraft = await loadDeckDraftView(deck);
+  if (inDraft) return <DraftDeckReview deck={deck} content={content} mapping={mapping} view={inDraft} show={rawShow} />;
   const plan = await prisma.planVersion.findUnique({ where: { code: deck.planCode }, select: { id: true } });
   const [areas, sis] = plan
     ? await Promise.all([
@@ -65,7 +71,7 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
       <div className="mt-5 flex flex-col gap-6">
         <section className={SECTION} aria-labelledby="summary-title">
           <h2 id="summary-title" className="text-sm font-semibold text-ink">
-            {deck.status === "APPLIED" ? "Applied" : deck.status === "DISCARDED" ? "Discarded" : "Review"}
+            {deck.status === "APPLIED" ? "Applied" : deck.status === "DISCARDED" ? "Discarded" : deck.status === "IN_DRAFT" ? "In the plan draft (switched off)" : "Review"}
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
             {counts.MATCH} match · {counts.DIFF} differ · {counts.NEW} new · {counts.RETIRE} not in the deck · {counts.UNREADABLE} couldn&apos;t read
@@ -126,60 +132,7 @@ export default async function DeckReviewPage({ params, searchParams }: { params:
           )}
         </section>
 
-        <section id="mapping" className={SECTION} aria-labelledby="mapping-title">
-          <h2 id="mapping-title" className="text-sm font-semibold text-ink">
-            Which initiative each charter updates
-          </h2>
-          <p className="mt-1 mb-3 text-note text-ink-muted">Suggested by name within each pillar. Change any of them; the values are compared again.</p>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[40rem] text-left text-xs">
-              <thead className="text-ink-faint">
-                <tr>
-                  <th className="py-1 pr-2 font-medium">Slide</th>
-                  <th className="py-1 pr-2 font-medium">Charter in the deck</th>
-                  <th className="py-1 pr-2 font-medium">Pillar</th>
-                  <th className="py-1 font-medium">Updates</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {content.charters.map((c) => {
-                  const area = matchArea(c.section, storedAreas);
-                  const choice = mapping[c.slide] ?? NEW_SI;
-                  const options = [...sis].sort((a, b) => Number(b.strategicArea?.code === area?.code) - Number(a.strategicArea?.code === area?.code));
-                  return (
-                    <tr key={c.slide}>
-                      <td className="py-1.5 pr-2 text-ink-muted">{c.slide}</td>
-                      <td className="py-1.5 pr-2 text-ink">{c.name}</td>
-                      <td className="py-1.5 pr-2 text-ink-muted">{area?.name ?? `? (${c.section})`}</td>
-                      <td className="py-1.5">
-                        {draft ? (
-                          <form action={setMappingAction} className="flex items-center gap-2">
-                            <input type="hidden" name="id" value={deck.id} />
-                            <input type="hidden" name="slide" value={c.slide} />
-                            <select name="code" defaultValue={choice} aria-label={`Initiative for slide ${c.slide}`} className="max-w-72 rounded-md border border-border bg-surface px-2 py-1 text-xs text-ink">
-                              <option value={NEW_SI}>New initiative</option>
-                              {options.map((si) => (
-                                <option key={si.code} value={si.code}>
-                                  {si.code} {si.name}
-                                  {si.retiredAt ? " (retired)" : ""}
-                                </option>
-                              ))}
-                            </select>
-                            <Button type="submit" size="xs" variant="outline">
-                              Save
-                            </Button>
-                          </form>
-                        ) : (
-                          <span className="text-ink">{choice === NEW_SI ? "New initiative" : choice}</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        <MappingSection id={deck.id} charters={content.charters} mapping={mapping} areas={storedAreas} sis={sis.map((si) => ({ code: si.code, name: si.name, retired: si.retiredAt !== null, areaCode: si.strategicArea?.code ?? null }))} editable={draft} />
 
         <section id="values" className={SECTION} aria-labelledby="values-title">
           <h2 id="values-title" className="text-sm font-semibold text-ink">

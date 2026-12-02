@@ -26,6 +26,8 @@ import {
   type DeckMapping,
   type StoredPlan,
 } from "@/lib/deck-charters";
+import { deckDraft, draftStoredPlan, mapDeckSlide, refreshDeckDraft, rejectDeckItems } from "@/lib/deck-draft-db";
+import { DraftRefused, planDraftEnabled } from "@/lib/plan-draft-db";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -35,11 +37,18 @@ import type { Actor } from "@/lib/review-edits";
 // Apply, and Apply writes only approved values, through the same importer the
 // CLI uses (charter-import-db.ts) in one serializable transaction, with an
 // ImportRun that names the deck and an audit row per write.
+//
+// While the `plan.draft` setting is on and the active plan has a draft (PR P5),
+// the deck is compared with the draft instead, accepting a proposal adds a
+// draft change (deck-draft-db.ts), and Apply refuses: the draft is published
+// instead. With the setting off, everything below works as it did.
 // ---------------------------------------------------------------------------
 
 export const DECK_MAX_BYTES = 25 * 1024 * 1024;
 export const DECK_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const FORBIDDEN = "Only admins can review charter decks.";
+const IN_DRAFT = "This deck's proposals are in the plan draft.";
+const NO_LIVE_APPLY = "The plan draft is on: accept the deck's proposals into the draft, then publish it. Nothing was written.";
 
 export type DeckResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status?: number };
 type Decided = Map<string, "APPROVE" | "REJECT">;
@@ -217,7 +226,12 @@ const itemSignature = (i: { key: string; current: string | null; incoming: strin
   `${i.key}\u0000${i.current ?? ""}\u0000${i.incoming ?? ""}\u0000${i.status}`;
 
 /** Recompute the items and store them, keeping each decision whose value is unchanged. */
-export async function refreshDeckItems(id: string, reviewer: string): Promise<DeckResult<{ items: number }>> {
+export async function refreshDeckItems(id: string, actor: Actor): Promise<DeckResult<{ items: number }>> {
+  const reviewer = actor.name;
+  if (await deckDraft(prisma)) {
+    const r = await refreshDeckDraft(actor, id);
+    return r.ok ? { ok: true, items: r.items } : { ok: false, error: r.error, status: r.status };
+  }
   const ex = await prisma.deckExtraction.findUnique({
     where: { id },
     include: {
@@ -303,7 +317,19 @@ export async function createDeckExtraction(actor: Actor, input: { file: unknown;
       error: "No charter or pillar slides were found in this deck.",
       status: 400,
     };
-  const stored = await prisma.$transaction((tx) => loadStoredPlan(tx));
+  let stored: { plan: StoredPlan } | null;
+  try {
+    stored = await prisma.$transaction(
+      async (tx) => {
+        const inDraft = await deckDraft(tx);
+        return inDraft ? { plan: await draftStoredPlan(tx, inDraft) } : loadStoredPlan(tx);
+      },
+      { isolationLevel: "RepeatableRead", timeout: 30_000 },
+    );
+  } catch (e) {
+    if (e instanceof DraftRefused) return { ok: false, error: e.message, status: e.status };
+    throw e;
+  }
   if (!stored)
     return {
       ok: false,
@@ -350,7 +376,7 @@ export async function createDeckExtraction(actor: Actor, input: { file: unknown;
       pillars: deck.pillars.length,
     },
   });
-  const refreshed = await refreshDeckItems(row.id, actor.name);
+  const refreshed = await refreshDeckItems(row.id, actor);
   if (!refreshed.ok) return refreshed;
   return { ok: true, id: row.id };
 }
@@ -372,7 +398,7 @@ async function draft(id: string) {
   if (ex.status !== "DRAFT")
     return {
       ok: false as const,
-      error: "This deck review is closed.",
+      error: ex.status === "IN_DRAFT" ? IN_DRAFT : "This deck review is closed.",
       status: 409,
     };
   return { ok: true as const, ex };
@@ -382,6 +408,10 @@ async function draft(id: string) {
 export async function setDeckMapping(actor: Actor, input: { id: unknown; slide: unknown; code: unknown }): Promise<DeckResult> {
   if (!isAdmin(actor)) return { ok: false, error: FORBIDDEN, status: 403 };
   if (typeof input.id !== "string" || typeof input.code !== "string") return { ok: false, error: "Choose an initiative.", status: 400 };
+  if (await deckDraft(prisma)) {
+    const r = await mapDeckSlide(actor, input);
+    return r.ok ? { ok: true } : { ok: false, error: r.error, status: r.status };
+  }
   const slide = Number(input.slide);
   const d = await draft(input.id);
   if (!d.ok) return d;
@@ -397,7 +427,7 @@ export async function setDeckMapping(actor: Actor, input: { id: unknown; slide: 
     before: { slide, code: (d.ex.mapping as DeckMapping)[slide] ?? null },
     after: { slide, code: input.code },
   });
-  return refreshDeckItems(d.ex.id, actor.name);
+  return refreshDeckItems(d.ex.id, actor);
 }
 
 /** Approves or rejects items (by key), or every undecided one when `keys` is "all". */
@@ -405,6 +435,11 @@ export async function decideDeckItems(actor: Actor, input: { id: unknown; keys: 
   if (!isAdmin(actor)) return { ok: false, error: FORBIDDEN, status: 403 };
   if (typeof input.id !== "string" || (input.decision !== "APPROVE" && input.decision !== "REJECT" && input.decision !== "CLEAR"))
     return { ok: false, error: "Choose approve or reject.", status: 400 };
+  if (await deckDraft(prisma)) {
+    if (input.decision === "APPROVE") return { ok: false, error: "The plan draft is on: accept the proposal into the draft.", status: 409 };
+    const r = await rejectDeckItems(actor, { id: input.id, keys: input.keys, decision: input.decision });
+    return r.ok ? { ok: true, decided: r.decided } : { ok: false, error: r.error, status: r.status };
+  }
   const d = await draft(input.id);
   if (!d.ok) return d;
   const all = input.keys === "all";
@@ -436,7 +471,7 @@ export async function decideDeckItems(actor: Actor, input: { id: unknown; keys: 
   // New SIs and retirements change what goes into the export: plan again.
   const shapes = all || keys!.some((k) => k.startsWith("create:") || k.startsWith("retire:"));
   if (shapes) {
-    const r = await refreshDeckItems(d.ex.id, actor.name);
+    const r = await refreshDeckItems(d.ex.id, actor);
     if (!r.ok) return r;
   }
   return { ok: true, decided: count };
@@ -447,10 +482,12 @@ export async function discardDeck(actor: Actor, id: unknown): Promise<DeckResult
   if (typeof id !== "string") return { ok: false, error: "Not found.", status: 404 };
   const d = await draft(id);
   if (!d.ok) return d;
-  await prisma.deckExtraction.update({
-    where: { id },
+  // Only while it is still in review: a proposal accepted meanwhile put it in the draft.
+  const { count } = await prisma.deckExtraction.updateMany({
+    where: { id, status: "DRAFT" },
     data: { status: "DISCARDED" },
   });
+  if (count === 0) return { ok: false, error: "This deck review changed; reload it.", status: 409 };
   await audit(actor.id, "UPDATE", "DeckExtraction", id, {
     before: { status: "DRAFT" },
     after: { status: "DISCARDED" },
@@ -492,7 +529,8 @@ export async function applyDeck(actor: Actor, id: unknown): Promise<DeckResult<{
     },
   });
   if (!ex) return { ok: false, error: "Not found.", status: 404 };
-  if (ex.status !== "DRAFT") return { ok: false, error: "This deck review is closed.", status: 409 };
+  if (await planDraftEnabled(prisma)) return { ok: false, error: NO_LIVE_APPLY, status: 409 };
+  if (ex.status !== "DRAFT") return { ok: false, error: ex.status === "IN_DRAFT" ? IN_DRAFT : "This deck review is closed.", status: 409 };
   const waiting = ex.items.filter((i) => ["DIFF", "NEW", "RETIRE"].includes(i.status) && !i.decision);
   if (waiting.length)
     return {
@@ -506,6 +544,8 @@ export async function applyDeck(actor: Actor, id: unknown): Promise<DeckResult<{
   try {
     outcome = await prisma.$transaction(
       async (tx) => {
+        // Switched on since the check above: still never live.
+        if (await planDraftEnabled(tx)) return { error: NO_LIVE_APPLY };
         const result = await planDeck(tx, ex, decided, actor.name);
         if (result.exportErrors.length)
           return {
@@ -560,7 +600,7 @@ export async function applyDeck(actor: Actor, id: unknown): Promise<DeckResult<{
     throw e;
   }
   if ("drift" in outcome) {
-    await refreshDeckItems(ex.id, actor.name);
+    await refreshDeckItems(ex.id, actor);
     return {
       ok: false,
       error: "The stored plan changed since this review. The values have been refreshed; check the ones marked undecided and apply again.",

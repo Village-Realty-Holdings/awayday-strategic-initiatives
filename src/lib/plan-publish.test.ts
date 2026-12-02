@@ -78,6 +78,13 @@ describe("draftToExport", () => {
     expect(!bad.ok && bad.errors.join(" | ")).toMatch(/TEST-SI-002 has no source key.*\| TEST-SI-001 siLead/);
   });
 
+  it("exports a whitespace-only objective as none, so the importer doesn't write it and a publish then clear it", () => {
+    const state = structuredClone(base());
+    state.sis["TEST-SI-001"].fields.valueWhenComplete = "  \n ";
+    const exp = draftToExport(state, { code: "TEST", title: "Synthetic plan" }, 2);
+    expect(exp.ok && exp.data.initiatives.find((i) => i.code === "TEST-SI-001")?.objective).toBeNull();
+  });
+
   it("refuses a dependency whose date and note disagree, instead of publishing it differently", () => {
     const state = structuredClone(base());
     state.sis["TEST-SI-001"].tables.dependencies = [{ title: "Need", owner: null, dueAt: "2027-02-28", byWhen: "End of Q1 2027" }];

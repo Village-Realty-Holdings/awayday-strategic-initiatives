@@ -4,7 +4,7 @@ import type { ImportSnapshot } from "./charter-import-plan";
 // An in-memory stand-in for the few tables the draft writes. Test fixtures only: neutral codes, not business data.
 type Row = Record<string, unknown>;
 const db = vi.hoisted(() => {
-  const state = { settings: new Map<string, string>(), drafts: new Map<string, Row>(), releases: new Map<string, Row>(), changes: [] as Row[], audit: [] as Row[], failNextWith: null as unknown, failTimes: 0 };
+  const state = { settings: new Map<string, string>(), drafts: new Map<string, Row>(), releases: new Map<string, Row>(), changes: [] as Row[], audit: [] as Row[], deckItems: [] as Row[], failNextWith: null as unknown, failTimes: 0 };
   const pick = (row: Row | undefined, select?: Record<string, boolean>) => (row && select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k] ?? null])) : (row ?? null));
   const matches = (row: Row, where: Record<string, unknown>) =>
     Object.entries(where).every(([k, v]) => (v && typeof v === "object" && "in" in v ? (v.in as unknown[]).includes(row[k]) : (row[k] ?? null) === v));
@@ -38,6 +38,13 @@ const db = vi.hoisted(() => {
       updateMany: async ({ where, data }: { where: Row; data: Row }) => {
         const hit = state.changes.filter((c) => matches(c, where));
         for (const c of hit) Object.assign(c, data);
+        return { count: hit.length };
+      },
+    },
+    deckExtractionItem: {
+      updateMany: async ({ where, data }: { where: Row; data: Row }) => {
+        const hit = state.deckItems.filter((i) => matches(i, where));
+        for (const i of hit) Object.assign(i, data);
         return { count: hit.length };
       },
     },
@@ -93,6 +100,7 @@ beforeEach(() => {
   db.state.releases = new Map([["r1", { id: "r1", planVersionId: "pv1", snapshot: snapshot() }]]);
   db.state.changes = [];
   db.state.audit = [];
+  db.state.deckItems = [];
   db.state.failNextWith = null;
   db.state.failTimes = 0;
 });
@@ -263,6 +271,31 @@ describe("undo, step back and redo", () => {
     await undoDraftChanges(admin, "d1", [one.ok ? one.ids[0] : ""]);
     await addDraftChanges(admin, "d1", [name("TEST-SI-001", "A1", "C1")], { source: "MANUAL" });
     expect(await redoDraftChange(admin, "d1", one.ok ? one.ids[0] : "")).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("moves a deck item onto the redone copy of its change, along a chain of redos", async () => {
+    const r = await addDraftChanges(
+      admin,
+      "d1",
+      [
+        { ...name("TEST-SI-001", "Alpha one", "A1"), deck: { itemKey: "TEST-SI-001:name", slide: 3 } },
+        { ...name("TEST-SI-002", "Alpha two", "A2"), deck: { itemKey: "TEST-SI-002:name", slide: null } },
+      ],
+      { source: "DECK", deck: { extractionId: "x1" } },
+    );
+    const ids = r.ok ? r.ids : [];
+    expect(db.state.changes.map((c) => [c.deckExtractionId, c.deckItemKey, c.deckSlide])).toEqual([
+      ["x1", "TEST-SI-001:name", 3],
+      ["x1", "TEST-SI-002:name", null],
+    ]);
+    db.state.deckItems = ids.map((id, i) => ({ key: `TEST-SI-00${i + 1}:name`, changeId: id, decision: null }));
+    for (let i = 0; i < 2; i++) {
+      const first = db.state.deckItems[0].changeId as string;
+      await undoDraftChanges(admin, "d1", [first]);
+      expect((await redoDraftChange(admin, "d1", first)).ok).toBe(true);
+      expect(db.state.deckItems.map((x) => x.changeId)).toEqual(active().map((c) => c.id));
+      expect(db.state.deckItems[0]).toMatchObject({ decision: "APPROVE", decidedBy: "Ada Admin" });
+    }
   });
 
   it("refuses redoing a change that isn't undone or doesn't exist", async () => {

@@ -283,7 +283,14 @@ export function readDeck(slides: readonly Slide[]): DeckContent {
 
 export type StoredArea = { code: string; kind: "VALUE_DRIVER" | "ENABLER"; name: string; goal: string; kpiName: string | null; kpiTarget: string | null; owner: string; order: number };
 export type StoredSi = { code: string; name: string; areaCode: string | null; sourceKey: string | null; sourceManaged: boolean; retiredAt: Date | null; teamLead: string | null };
-export type StoredPlan = { planCode: string; title: string; areas: StoredArea[]; sis: StoredSi[] };
+export type StoredPlan = {
+  planCode: string;
+  title: string;
+  areas: StoredArea[];
+  sis: StoredSi[];
+  /** Other codes a new SI must not take (live ones, and any a draft change ever assigned). */
+  reservedCodes?: readonly string[];
+};
 
 const STOP = new Set(["and", "the", "of", "in", "to", "a", "an", "for", "via", "with", "at", "every", "each", "our", "we", "on", "by", "most", "top"]);
 /** Words for matching: lower case, hyphens joined ("roll-out" = "rollout"), stopwords and plural "s" out, cut to 5 letters. */
@@ -398,8 +405,12 @@ export function suggestMapping(deck: DeckContent, plan: StoredPlan, earlier: rea
 
 // --- 3. The export ------------------------------------------------------------
 
-/** Decisions that change what goes into the export: rejected new SIs, and missing SIs kept rather than retired. */
-export type BuildDecisions = { skipSlides: ReadonlySet<number>; keepCodes: ReadonlySet<string> };
+/**
+ * Decisions that change what goes into the export: rejected new SIs, and missing
+ * SIs kept rather than retired. `keepMissing` keeps every missing SI (the plan
+ * draft: retirements come only from explicit notes, see deck-draft.ts).
+ */
+export type BuildDecisions = { skipSlides: ReadonlySet<number>; keepCodes: ReadonlySet<string>; keepMissing?: boolean };
 
 export type DeckSource = { name: string; revision: string; deckDate: string | null; reviewedBy: string };
 
@@ -451,7 +462,8 @@ export function buildDeckExport(deck: DeckContent, plan: StoredPlan, mapping: De
 
   const byCode = new Map(plan.sis.map((si) => [si.code, si]));
   const prefix = `${plan.planCode}-SI-`;
-  let next = Math.max(0, ...plan.sis.filter((si) => si.code.startsWith(prefix)).map((si) => Number(si.code.slice(prefix.length)) || 0)) + 1;
+  const taken = [...plan.sis.map((si) => si.code), ...(plan.reservedCodes ?? [])];
+  let next = Math.max(0, ...taken.filter((code) => code.startsWith(prefix)).map((code) => Number(code.slice(prefix.length)) || 0)) + 1;
   const usedCodes = new Set<string>();
   const initiatives: CharterExportInitiative[] = [];
 
@@ -517,7 +529,7 @@ export function buildDeckExport(deck: DeckContent, plan: StoredPlan, mapping: De
 
   const missing = plan.sis
     .filter((si) => si.sourceManaged && !si.retiredAt && !usedCodes.has(si.code))
-    .map((si) => ({ code: si.code, name: si.name, areaCode: si.areaCode, kept: decisions.keepCodes.has(si.code) }));
+    .map((si) => ({ code: si.code, name: si.name, areaCode: si.areaCode, kept: decisions.keepMissing === true || decisions.keepCodes.has(si.code) }));
   const today = new Date().toISOString().slice(0, 10);
   const retired = missing
     .filter((m) => !m.kept)
@@ -537,7 +549,8 @@ export function buildDeckExport(deck: DeckContent, plan: StoredPlan, mapping: De
 
 // --- 4. Review items ------------------------------------------------------------
 
-export type ItemStatus = "MATCH" | "DIFF" | "NEW" | "RETIRE" | "UNREADABLE";
+/** MISSING: an SI in the plan draft that no slide maps to (the plan draft only). */
+export type ItemStatus = "MATCH" | "DIFF" | "NEW" | "RETIRE" | "MISSING" | "UNREADABLE";
 export type ReviewItem = {
   key: string;
   slide: number | null;

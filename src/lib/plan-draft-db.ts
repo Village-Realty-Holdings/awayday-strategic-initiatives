@@ -1,6 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { readSnapshot, type ImportSnapshot } from "@/lib/charter-import-plan";
 import {
   CHANGE_SOURCES,
   applyChange,
@@ -9,16 +8,14 @@ import {
   planRedo,
   planStepBack,
   planUndo,
-  replay,
   slotOf,
   validateChange,
   type ChangeInput,
   type ChangeSource,
   type DraftChange,
-  type Entity,
-  type Problem,
   type Target,
 } from "@/lib/plan-draft";
+import { DraftRefused, loadDraft, lock, planDraftEnabled, type Conflict, type Tx } from "@/lib/plan-draft-load";
 import type { Actor } from "@/lib/review-edits";
 
 // ---------------------------------------------------------------------------
@@ -30,113 +27,24 @@ import type { Actor } from "@/lib/review-edits";
 // merely waited (serializable did, under load). Every write is audited inside
 // the same transaction. The rules themselves are in plan-draft.ts.
 //
-// Dark in P2: nothing in the app calls this yet, writes need the
-// `plan.draft` setting "on", and only admins may write. P6 opens the draft to
-// editors and leads through the permission matrix (design §9).
+// Writes need the `plan.draft` setting "on", and only admins may write. P6 opens
+// the draft to editors and leads through the permission matrix (design §9).
 // ---------------------------------------------------------------------------
 
-export type Tx = Prisma.TransactionClient;
-/** Why a write was refused: which change in the call was stale (and the draft's value now), or what an undo would also take. */
-export type Conflict = { index?: number; current?: unknown; setBy?: { changeId: string; by: string | null; at: Date } | null; cascade?: string[] };
+// Reading and locking live in plan-draft-load.ts (the CLI uses them too); re-exported here for the app.
+export { DraftRefused, loadDraft, lock, MAX_OPEN_CHANGES, PLAN_DRAFT_SETTING_KEY, planDraftEnabled, type Conflict, type LoadedDraft, type Tx } from "@/lib/plan-draft-load";
+
 export type DraftResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status: number; conflict?: Conflict };
 
-/** Setting that switches draft writes on ("on"); anything else, or none, keeps them off. */
-export const PLAN_DRAFT_SETTING_KEY = "plan.draft";
 /** At most this many changes in one call (an accept-all, a restore). */
 export const MAX_CHANGES_PER_CALL = 500;
-/** At most this many unpublished changes are read for one draft. */
-export const MAX_OPEN_CHANGES = 5000;
-
 const FORBIDDEN = "Only admins can change the plan draft for now.";
 const OFF = "The plan draft is switched off.";
-
-/** A refusal to show the person, not a crash. Thrown inside a transaction to roll it back. */
-export class DraftRefused extends Error {
-  constructor(
-    message: string,
-    readonly status = 409,
-    readonly conflict?: Conflict,
-  ) {
-    super(message);
-  }
-}
-
-export async function planDraftEnabled(db: Pick<Tx, "setting">): Promise<boolean> {
-  const row = await db.setting.findUnique({ where: { key: PLAN_DRAFT_SETTING_KEY } });
-  return row?.value === "on";
-}
 
 /** Who may write the draft in P2: admins. P6 replaces this with the per-target matrix. */
 export const mayWriteDraft = (actor: Actor) => actor.role === "admin";
 
-type ChangeRow = {
-  id: string;
-  seq: number;
-  batchId: string | null;
-  entity: string;
-  targetKey: string;
-  field: string;
-  before: unknown;
-  after: unknown;
-  source: string;
-  undoneAt: Date | null;
-  releaseId: string | null;
-};
-
-const toChange = (r: ChangeRow): DraftChange => ({
-  id: r.id,
-  seq: r.seq,
-  batchId: r.batchId,
-  entity: r.entity as Entity,
-  key: r.targetKey,
-  field: r.field,
-  before: r.before,
-  after: r.after,
-  source: r.source as ChangeSource,
-  undone: r.undoneAt !== null,
-  releaseId: r.releaseId,
-});
-
 const json = (v: unknown) => (v === undefined || v === null ? undefined : (JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue));
-
-export type LoadedDraft = {
-  draft: { id: string; planVersionId: string; baseReleaseId: string; revision: number; nextSeq: number };
-  base: ImportSnapshot;
-  /** The draft's unpublished changes, active and undone, in order. */
-  changes: DraftChange[];
-  state: ImportSnapshot;
-  problems: Problem[];
-};
-
-/** The draft, its base version and its unpublished changes, and the state they make. Null when there is no such draft. */
-export async function loadDraft(db: Tx, draftId: string): Promise<LoadedDraft | null> {
-  const draft = await db.planDraft.findUnique({ where: { id: draftId }, select: { id: true, planVersionId: true, baseReleaseId: true, revision: true, nextSeq: true } });
-  if (!draft) return null;
-  if (!draft.baseReleaseId) throw new DraftRefused("The plan has no published version yet, so the draft has nothing to build on.");
-  const release = await db.planRelease.findUnique({ where: { id: draft.baseReleaseId }, select: { snapshot: true, planVersionId: true } });
-  const base = release ? readSnapshot(release.snapshot) : null;
-  if (!release || release.planVersionId !== draft.planVersionId || !base || base.version !== 2) throw new DraftRefused("The draft's base version can't be read.");
-  const rows = await db.planChange.findMany({
-    where: { draftId, releaseId: null },
-    orderBy: { seq: "asc" },
-    take: MAX_OPEN_CHANGES + 1,
-    select: { id: true, seq: true, batchId: true, entity: true, targetKey: true, field: true, before: true, after: true, source: true, undoneAt: true, releaseId: true },
-  });
-  if (rows.length > MAX_OPEN_CHANGES) throw new DraftRefused(`The draft has more than ${MAX_OPEN_CHANGES} unpublished changes; publish before adding more.`);
-  const changes = rows.map(toChange);
-  const { state, problems } = replay(base, changes);
-  return { draft: { ...draft, baseReleaseId: draft.baseReleaseId }, base, changes, state, problems };
-}
-
-/** Takes the draft's write lock (bumps its revision) and returns the next free seq. 404 when there is no such draft. */
-export async function lock(tx: Tx, draftId: string): Promise<{ revision: number; nextSeq: number }> {
-  try {
-    return await tx.planDraft.update({ where: { id: draftId }, data: { revision: { increment: 1 } }, select: { revision: true, nextSeq: true } });
-  } catch (e) {
-    if ((e as { code?: string }).code === "P2025") throw new DraftRefused("Not found.", 404);
-    throw e;
-  }
-}
 
 async function guard(db: Tx, actor: Actor): Promise<void> {
   if (!(await planDraftEnabled(db))) throw new DraftRefused(OFF, 403);
@@ -176,7 +84,11 @@ async function lastSetBy(tx: Tx, changes: readonly DraftChange[], t: Target) {
 }
 
 /** One change to add, with the value the person's screen showed (`expectedBefore`). */
-export type NewChange = ChangeInput & { expectedBefore: unknown };
+export type NewChange = ChangeInput & {
+  expectedBefore: unknown;
+  /** The deck item and slide this one change comes from, when a call accepts several (wins over the call's own). */
+  deck?: { itemKey: string; slide: number | null };
+};
 export type AddOptions = {
   source: ChangeSource;
   /** Several changes always form one batch; set this to make a single change a batch too. */
@@ -229,8 +141,8 @@ export async function addChangesIn(tx: Tx, actor: Actor, draftId: string, input:
       after: json(c.after),
       source: opts.source,
       deckExtractionId: opts.deck?.extractionId ?? null,
-      deckItemKey: opts.deck?.itemKey ?? null,
-      deckSlide: opts.deck?.slide ?? null,
+      deckItemKey: c.deck?.itemKey ?? opts.deck?.itemKey ?? null,
+      deckSlide: c.deck ? c.deck.slide : (opts.deck?.slide ?? null),
       restoredFromReleaseId: opts.restoredFromReleaseId ?? null,
       aiInferred: opts.aiInferred ?? false,
       assistantMessageId: opts.assistantMessageId ?? null,
@@ -340,6 +252,11 @@ export async function redoChangeIn(tx: Tx, actor: Actor, draftId: string, id: st
       };
     }),
   });
+  // A deck proposal follows its change: the copy stands for it now.
+  for (const [i, m] of members.entries()) {
+    if (!provenance.get(m.id)?.deckExtractionId) continue;
+    await tx.deckExtractionItem.updateMany({ where: { changeId: m.id }, data: { changeId: ids[i], decision: "APPROVE", decidedBy: actor.name, decidedAt: new Date() } });
+  }
   await tx.planDraft.update({ where: { id: draftId }, data: { nextSeq: { increment: ids.length } } });
   await tx.auditLog.create({ data: { userId: actor.id, action: "CREATE", entity: "PlanChange", entityId: batchId ?? ids[0], after: { draftId, redoOf: original.batchId ?? original.id, ids, batchId } } });
   return { ids, batchId };
@@ -351,7 +268,6 @@ const ATTEMPTS = 3;
 const SERIALIZABLE_ATTEMPTS = 8;
 const BUSY = "The draft is busy; try again.";
 
-/** Runs one draft write: read committed after the lock, retried on a deadlock, refusals as results. A publish passes a longer timeout. */
 /**
  * A write conflict or deadlock: Prisma's P2034, or one Postgres reports at
  * COMMIT, which the pg adapter raises with no code and kind
@@ -365,6 +281,7 @@ export function isWriteConflict(e: unknown): boolean {
   return false;
 }
 
+/** Runs one draft write: read committed after the lock, retried on a deadlock, refusals as results. A publish passes a longer timeout. */
 export async function run<T extends object>(work: (tx: Tx) => Promise<T>, timeout = 30_000, isolationLevel: "ReadCommitted" | "Serializable" = "ReadCommitted"): Promise<DraftResult<T>> {
   for (let attempt = 1; ; attempt++) {
     try {

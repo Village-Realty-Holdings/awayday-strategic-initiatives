@@ -64,7 +64,8 @@ export function draftToExport(state: ImportSnapshot, plan: { code: string; title
       siLead: str(f.teamLead) as string,
       // SI status isn't in the draft: an unmarked status keeps the live one.
       status: null,
-      objective: str(f.valueWhenComplete),
+      // A whitespace-only objective is none: the importer would write it, and the next publish clear it.
+      objective: text(f.valueWhenComplete),
       metric: str(f.quantMetric),
       baseline: str(f.baseline),
       target: str(f.quantTarget),

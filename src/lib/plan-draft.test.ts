@@ -404,6 +404,24 @@ describe("restoreChanges", () => {
     expect(restoreChanges(draft, version, { number: 4, effectiveDate: "2026-12-05" }).changes.map((c) => c.field)).toEqual(["retire"]);
   });
 
+  it("resets an SI the version doesn't have to its last published values when it retires it, so the draft stays publishable", () => {
+    const version = base();
+    const published = base();
+    published.sis["TEST-SI-004"] = structuredClone(published.sis["TEST-SI-001"]);
+    published.sis["TEST-SI-004"].sourceKey = "alpha:four";
+    const draft = structuredClone(published);
+    draft.sis["TEST-SI-004"].fields.name = "Edited in the draft";
+    draft.sis["TEST-SI-004"].tables.milestones = [];
+    // Created in the draft and never published: nothing to reset it to.
+    draft.sis["TEST-SI-005"] = { ...structuredClone(draft.sis["TEST-SI-004"]), sourceKey: "alpha:five" };
+    const { changes, problems } = restoreChanges(draft, version, { number: 1, effectiveDate: "2026-12-05", base: published });
+    expect(problems).toEqual([]);
+    expect(changes.map((c) => `${c.key} ${c.field}`)).toEqual(["TEST-SI-004 retire", "TEST-SI-005 retire", "TEST-SI-004 name", "TEST-SI-004 milestones"]);
+    for (const c of changes) expect(applyChange(draft, c)).toBeNull();
+    expect(draft.sis["TEST-SI-004"].fields).toEqual(published.sis["TEST-SI-004"].fields);
+    expect(draft.sis["TEST-SI-004"].tables).toEqual(published.sis["TEST-SI-004"].tables);
+  });
+
   it("reports what a restore can't make instead of creating it", () => {
     const version = base();
     const draft = base();

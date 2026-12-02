@@ -483,16 +483,17 @@ export function restoreChanges(draft: ImportSnapshot, version: ImportSnapshot, o
   // A value the draft would refuse (an old one longer than the export allows, say) is reported, not restored.
   const changes: ChangeInput[] = [];
   const problems = [...diff.problems];
-  // An SI the version holds retired comes back retired, with its other values
-  // as last published (`base`), not the version's: a publish can't write a
-  // retired SI's values, so any other value would leave the draft unpublishable.
+  // An SI the version holds retired comes back retired, and one it doesn't have
+  // is retired, with its other values as last published (`base`): a publish
+  // can't write a retired SI's values, so any other value would leave the draft
+  // unpublishable.
   const skipped = new Map<string, string[]>();
   const retiredThere = (c: ChangeInput) => c.entity === "INITIATIVE" && c.field !== "retire" && c.field !== "unretire" && !!own(version.sis, c.key)?.retiredAt;
   const resets: ChangeInput[] = [];
-  for (const [code, v] of Object.entries(version.sis)) {
-    const d = own(draft.sis, code);
+  for (const [code, d] of Object.entries(draft.sis)) {
+    const v = own(version.sis, code);
     const b = opts.base ? own(opts.base.sis, code) : undefined;
-    if (!v.retiredAt || !d || !b) continue;
+    if ((v && !v.retiredAt) || !b) continue;
     for (const field of DRAFT_SI_FIELDS) if (!sameValue(d.fields[field] ?? null, b.fields[field] ?? null)) resets.push({ entity: "INITIATIVE", key: code, field, before: d.fields[field] ?? null, after: b.fields[field] ?? null });
     for (const table of TABLES) if (!sameValue(d.tables[table], b.tables[table])) resets.push({ entity: "INITIATIVE", key: code, field: table, before: clone(d.tables[table]), after: clone(b.tables[table]) });
   }

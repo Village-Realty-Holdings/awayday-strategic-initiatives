@@ -1,0 +1,389 @@
+import { createHash } from "node:crypto";
+import { areaKpiKey, incomingSiFields, incomingTables, planCharterImport, TABLES, type CurrentSi, type ImportSnapshot, type PlanInput, type SiField, type Table } from "./charter-import-plan";
+import {
+  buildDeckExport,
+  matchArea,
+  NEW_SI,
+  reviewItems,
+  words,
+  type CurrentValues,
+  type DeckCharter,
+  type DeckContent,
+  type DeckExportResult,
+  type DeckMapping,
+  type DeckSource,
+  type ReviewItem,
+  type StoredPlan,
+} from "./deck-charters";
+import { DRAFT_AREA_FIELDS, DRAFT_KPI_FIELDS, DRAFT_SI_FIELDS, stableJson, valueAt, type ChangeInput, type DraftSiField, type NewSi, type Retirement } from "./plan-draft";
+
+// ---------------------------------------------------------------------------
+// A charter deck compared with the plan draft (design §8; PR P5). Pure: no
+// database, no AI. Nothing here changes the draft; it works out the proposals.
+//
+// - The deck is compared with the DRAFT state, not live, so a proposal is a
+//   value that differs from the draft. Every difference is listed for a person
+//   to decide: no prior import hides one.
+// - Retirements come only from explicit charter notes ("retired", "merged").
+//   The note's SIs are SUGGESTED (an SI in the charter's own pillar whose name
+//   the note gives in full); an admin confirms each with a reason.
+// - An active SI no slide maps to is MISSING: listed as "Not in deck", and left
+//   as it is until an admin chooses.
+// - SI status isn't in the draft, so a deck's status is not proposed.
+// ---------------------------------------------------------------------------
+
+export type PlanRef = { code: string; title: string };
+
+/**
+ * What an item keeps besides its text: a fingerprint of the draft value it was
+ * computed from (the text can hide a difference, e.g. a date's note), and, for
+ * a retirement, the note it quotes and the suggested reason. Plain text only.
+ */
+export type ItemEvidence = { draftValue: string; slide?: number; quote?: string; reason?: string };
+export type Proposal = ReviewItem & {
+  evidence: ItemEvidence;
+  /** The draft change accepting it makes; null for a retirement (it needs a reason) and for rows that propose nothing. */
+  change: ChangeInput | null;
+  /** Why it can't be accepted, when it can't. */
+  problem?: string;
+};
+
+/** A short fingerprint of a draft value. */
+export const draftValueHash = (value: unknown) => createHash("sha256").update(stableJson(value ?? null)).digest("hex").slice(0, 16);
+
+const PROPOSES: readonly string[] = ["DIFF", "NEW", "RETIRE", "MISSING"];
+/** True for a row an admin decides (accept, reject, keep, retire). */
+export const isProposal = (status: string) => PROPOSES.includes(status);
+
+// --- The draft as the deck review reads it -----------------------------------------
+
+/** The draft state as the stored plan the deck code compares against. */
+export function storedFromState(state: ImportSnapshot, plan: PlanRef, reservedCodes: readonly string[] = []): { plan: StoredPlan; current: CurrentValues; areaNames: Record<string, string> } {
+  const text = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
+  const areas = Object.entries(state.areas)
+    .map(([code, f]) => ({
+      code,
+      kind: f.kind as "VALUE_DRIVER" | "ENABLER",
+      name: String(f.name ?? code),
+      goal: String(f.goal ?? ""),
+      kpiName: text(f.kpiName),
+      kpiTarget: text(f.kpiTarget),
+      owner: String(f.owner ?? ""),
+      order: Number(f.order ?? 0),
+    }))
+    .sort((a, b) => (a.kind === b.kind ? a.order - b.order : a.kind < b.kind ? -1 : 1));
+  const sis = Object.entries(state.sis).sort(([a], [b]) => (a < b ? -1 : 1));
+  return {
+    plan: {
+      planCode: plan.code,
+      title: plan.title,
+      areas,
+      sis: sis.map(([code, si]) => ({
+        code,
+        name: String(si.fields.name ?? code),
+        areaCode: text(si.fields.strategicArea),
+        sourceKey: si.sourceKey ?? null,
+        // Only source-managed SIs are in the draft.
+        sourceManaged: true,
+        retiredAt: si.retiredAt ? new Date(`${si.retiredAt}T00:00:00.000Z`) : null,
+        teamLead: text(si.fields.teamLead),
+      })),
+      reservedCodes: [...reservedCodes],
+    },
+    current: Object.fromEntries(sis.map(([code, si]) => [code, { fields: si.fields as Record<SiField, unknown>, tables: si.tables as Record<Table, unknown[]> }])),
+    areaNames: Object.fromEntries(areas.map((a) => [a.code, a.name])),
+  };
+}
+
+/** The importer's input with the draft state in place of the live rows, and no prior import. */
+function importInput(data: PlanInput["data"], state: ImportSnapshot, stored: StoredPlan): PlanInput {
+  const sis: CurrentSi[] = stored.sis.map((si) => ({
+    code: si.code,
+    name: si.name,
+    planCode: stored.planCode,
+    sourceKey: si.sourceKey,
+    sourceManaged: true,
+    retiredAt: si.retiredAt,
+    fields: state.sis[si.code].fields as CurrentSi["fields"],
+    tables: state.sis[si.code].tables,
+  }));
+  return {
+    data,
+    sis,
+    areas: Object.entries(state.areas).map(([code, fields]) => ({ code, fields: fields as PlanInput["areas"][number]["fields"] })),
+    kpis: Object.entries(state.kpis).map(([metricKey, fields]) => ({ metricKey, fields: fields as PlanInput["kpis"][number]["fields"] })),
+    prior: null,
+    decisions: { accept: [], keep: [] },
+    keepUnlisted: sis.map((s) => s.code),
+  };
+}
+
+/** A new SI's code, once accepted, is the slide's mapping. If that creation is undone, the charter is new again. */
+export function effectiveMapping(mapping: DeckMapping, state: ImportSnapshot, createdFromDeck: ReadonlySet<string>): DeckMapping {
+  return Object.fromEntries(Object.entries(mapping).map(([slide, code]) => [slide, code !== NEW_SI && !Object.hasOwn(state.sis, code) && createdFromDeck.has(code) ? NEW_SI : code]));
+}
+
+// --- Retirements a charter note names ------------------------------------------------
+
+const RETIRES = /\bretir(?:e|es|ed|ing|ement)\b/i;
+const MERGES = /\bmerg(?:e|es|ed|ing|er)\b/i;
+const plainWords = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9&$]+/g, " ")
+    .trim();
+const says = (text: string, phrase: string) => phrase !== "" && ` ${plainWords(text)} `.includes(` ${phrase} `);
+/** A name's parts as a note may give them: "A / B" is A or B. */
+const nameParts = (name: string) => name.split("/").map(plainWords).filter((p) => p.length >= 4);
+
+/** The sentences of a note that name a retirement or a merge. */
+export function retirementSentences(note: string | null): string[] {
+  return (note ?? "").split(/(?<=[.!?;])\s+/).filter((s) => RETIRES.test(s) || MERGES.test(s));
+}
+
+/** True when a charter's note names a retirement or a merge. */
+export const namesRetirement = (c: Pick<DeckCharter, "notes">) => retirementSentences(c.notes).length > 0;
+
+/** Does a note give two of a name's words in a row (or a part of it in full)? A hint for a person, never a decision. */
+function mentions(note: string | null, name: string): boolean {
+  if (!note) return false;
+  if (nameParts(name).some((p) => p.includes(" ") && says(note, p))) return true;
+  const list = plainWords(name).split(" ");
+  // A short linking word ("of", "via") makes no match: words() drops those.
+  return list.some((w, i) => i + 1 < list.length && words(w).size > 0 && words(list[i + 1]).size > 0 && says(note, `${w} ${list[i + 1]}`));
+}
+
+export const quoteNote = (slide: number, note: string) => `Slide ${slide} note: “${note}”`;
+
+export type SuggestedRetirement = { code: string; slide: number; quote: string; reason: string };
+
+/**
+ * The SIs the deck's notes name as retired or merged: active, in the charter's
+ * own pillar, updated by no slide, and named in full in the sentence that says
+ * so. A suggestion only; an admin confirms each one.
+ */
+export function suggestRetirements(deck: DeckContent, stored: StoredPlan, mapped: ReadonlySet<string>, codes: Readonly<Record<string, string>>): SuggestedRetirement[] {
+  const out: SuggestedRetirement[] = [];
+  const seen = new Set<string>();
+  const known = new Set(stored.sis.map((s) => s.code));
+  for (const c of deck.charters) {
+    const area = matchArea(c.section, stored.areas);
+    if (!c.notes || !area) continue;
+    for (const sentence of retirementSentences(c.notes)) {
+      for (const si of stored.sis) {
+        if (si.retiredAt || si.areaCode !== area.code || mapped.has(si.code) || seen.has(si.code)) continue;
+        if (!nameParts(si.name).some((p) => says(sentence, p))) continue;
+        seen.add(si.code);
+        const code = codes[c.slide];
+        // A new SI's code is named only once it is in the draft: before that it can still change.
+        const into = `${code && known.has(code) ? `${code} ` : ""}${c.name}`;
+        out.push({
+          code: si.code,
+          slide: c.slide,
+          quote: c.notes,
+          reason: MERGES.test(sentence) ? `Merged into ${into} (deck slide ${c.slide}).` : `Retired per the deck note on slide ${c.slide}: “${sentence}”`,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+// --- The proposals -------------------------------------------------------------------
+
+export type DeckDraftPlan = { items: Proposal[]; built: DeckExportResult; mapping: DeckMapping };
+
+/** Everything the deck would change in the draft, one row per value. */
+export function planDeckDraft(opts: {
+  deck: DeckContent;
+  mapping: DeckMapping;
+  state: ImportSnapshot;
+  plan: PlanRef;
+  reservedCodes: readonly string[];
+  /** Codes this deck's accepted creations assigned (undone ones too). */
+  createdFromDeck: ReadonlySet<string>;
+  /** New charters the admin rejected. */
+  skipSlides: ReadonlySet<number>;
+  source: DeckSource;
+}): DeckDraftPlan {
+  const { deck, state, plan } = opts;
+  const mapping = effectiveMapping(opts.mapping, state, opts.createdFromDeck);
+  const stored = storedFromState(state, plan, opts.reservedCodes);
+  const built = buildDeckExport(deck, stored.plan, mapping, { skipSlides: opts.skipSlides, keepCodes: new Set(), keepMissing: true }, opts.source);
+  const importPlan = planCharterImport(importInput(built.data, state, stored.plan));
+  const rows = reviewItems({ plan: importPlan, deck, built: { ...built, missing: [] }, current: stored.current, areaNames: stored.areaNames });
+
+  const exported = new Map(built.data.initiatives.map((i) => [i.code, i]));
+  const exportAreas = new Map(built.data.areas.map((a) => [a.code, a]));
+  const pillarOf = (areaCode: string) => deck.pillars.find((p) => matchArea(p.name, stored.plan.areas)?.code === areaCode);
+  const areaOfKpi = (metricKey: string) => stored.plan.areas.find((a) => areaKpiKey(plan.code, a.code) === metricKey)?.code ?? "";
+  const items: Proposal[] = [];
+  const push = (row: ReviewItem, change: ChangeInput | null, extra: Partial<Proposal> = {}) => items.push({ ...row, change, evidence: { draftValue: draftValueHash(change ? change.before : null) }, ...extra });
+
+  for (const row of rows) {
+    if (!isProposal(row.status) && row.status !== "MATCH") {
+      push(row, null);
+      continue;
+    }
+    const target = targetOf(row.key);
+    if (!target) {
+      // A new SI (or one the admin chose not to create).
+      const code = row.slide === null ? undefined : built.codes[row.slide];
+      const item = code ? exported.get(code) : undefined;
+      if (!item) {
+        push(row, null);
+        continue;
+      }
+      const incoming = incomingSiFields(item);
+      const after: NewSi = {
+        sourceKey: item.sourceKey,
+        fields: Object.fromEntries(DRAFT_SI_FIELDS.map((f) => [f, incoming[f] ?? null])) as Record<DraftSiField, unknown>,
+        tables: incomingTables(item),
+      };
+      const clash = Object.entries(state.sis).find(([, si]) => si.sourceKey === item.sourceKey)?.[0];
+      push(row, { entity: "INITIATIVE", key: item.code, field: "create", before: null, after }, clash ? { problem: `Its source key ${item.sourceKey} already belongs to ${clash}; map the slide to ${clash} instead.` } : {});
+      continue;
+    }
+    const { entity, key, field } = target;
+    if (entity === "INITIATIVE") {
+      if (field === "status") continue;
+      const item = exported.get(key)!;
+      if (field === "retiredAt") {
+        const si = state.sis[key];
+        push(row, { entity, key, field: "unretire", before: { retiredAt: si.retiredAt ?? null, retiredReason: si.retiredReason ?? null }, after: null });
+        continue;
+      }
+      const after = (TABLES as readonly string[]).includes(field) ? incomingTables(item)[field as Table] : incomingSiFields(item)[field as DraftSiField];
+      push(row, { entity, key, field, before: valueAt(state, { entity, key, field }) ?? null, after: after ?? null });
+      continue;
+    }
+    if (entity === "AREA") {
+      const area = exportAreas.get(key)!;
+      push(row, { entity, key, field, before: valueAt(state, { entity, key, field }) ?? null, after: (area as Record<string, unknown>)[field] ?? null });
+      continue;
+    }
+    // A measure: the deck only says a pillar's target. Anything else would be
+    // the draft's own area value copied onto the measure, which the deck didn't say.
+    const areaCode = areaOfKpi(key);
+    const pillar = pillarOf(areaCode);
+    if (field !== "target" || !pillar || !(pillar.deliverValue || pillar.deliverText)) continue;
+    push({ ...row, slide: pillar.slide }, { entity, key, field, before: valueAt(state, { entity, key, field }) ?? null, after: exportAreas.get(areaCode)?.kpiTarget ?? null });
+  }
+
+  // Retirements the notes name, then the SIs no slide maps to.
+  const mapped = new Set([...Object.values(mapping), ...Object.values(built.codes)]);
+  const suggested = new Map(suggestRetirements(deck, stored.plan, mapped, built.codes).map((s) => [s.code, s]));
+  for (const si of stored.plan.sis) {
+    if (si.retiredAt || mapped.has(si.code)) continue;
+    const area = si.areaCode ? (stored.areaNames[si.areaCode] ?? si.areaCode) : "No pillar";
+    const base = { subject: `${si.code} ${si.name}`, current: "Active", needsDecision: true };
+    const draftValue = draftValueHash(valueAt(state, { entity: "INITIATIVE", key: si.code, field: "retire" }));
+    const s = suggested.get(si.code);
+    if (s) {
+      items.push({ ...base, key: `retire:${si.code}`, slide: s.slide, target: `${area} › ${si.code} › Retirement`, field: "retire", incoming: quoteNote(s.slide, s.quote), status: "RETIRE", change: null, evidence: { draftValue, slide: s.slide, quote: s.quote, reason: s.reason } });
+      continue;
+    }
+    const hints = deck.charters.filter((c) => mentions(c.notes, si.name)).map((c) => `${quoteNote(c.slide, c.notes!)} This may mean ${si.code}; confirm with its owner.`);
+    items.push({ ...base, key: `missing:${si.code}`, slide: null, target: `${area} › ${si.code}`, field: "missing", incoming: ["No slide in this deck maps to it. It stays active unless you retire it.", ...hints].join("\n"), status: "MISSING", change: null, evidence: { draftValue } });
+  }
+  return { items, built, mapping };
+}
+
+/** The draft target an item key names, or null for a new SI, a retirement or a row that proposes nothing. */
+export function targetOf(key: string): { entity: "INITIATIVE" | "AREA" | "KPI"; key: string; field: string } | null {
+  const cut = key.lastIndexOf(":");
+  const field = key.slice(cut + 1);
+  if (key.startsWith("area:")) return (DRAFT_AREA_FIELDS as readonly string[]).includes(field) ? { entity: "AREA", key: key.slice(5, cut), field } : null;
+  if (key.startsWith("kpi:")) return (DRAFT_KPI_FIELDS as readonly string[]).includes(field) ? { entity: "KPI", key: key.slice(4, cut), field } : null;
+  return /^[A-Z0-9][A-Z0-9&-]{0,39}:[A-Za-z]+$/.test(key) ? { entity: "INITIATIVE", key: key.slice(0, cut), field } : null;
+}
+
+/** The SI a retire or missing row is about. */
+export const retiringCode = (key: string) => /^(?:retire|missing):(.+)$/.exec(key)?.[1] ?? null;
+
+/** The retirement an admin confirmed, as a draft change. */
+export function retireChange(state: ImportSnapshot, code: string, r: { effectiveDate: string; reason: string; note: string | null }): ChangeInput {
+  const after: Retirement = { retiredAt: r.effectiveDate, retiredReason: r.reason };
+  return { entity: "INITIATIVE", key: code, field: "retire", before: valueAt(state, { entity: "INITIATIVE", key: code, field: "retire" }), after, note: r.note };
+}
+
+// --- Keeping decisions across a recompute ----------------------------------------------
+
+export type ItemDecision = "APPROVE" | "REJECT" | null;
+export type ItemRow = {
+  key: string;
+  slide: number | null;
+  subject: string;
+  target: string;
+  field: string;
+  current: string | null;
+  incoming: string | null;
+  status: string;
+  decision: ItemDecision;
+  decidedBy: string | null;
+  decidedAt: Date | null;
+  changeId: string | null;
+  evidence: ItemEvidence | null;
+};
+/** A draft change made from one of this deck's items (a redo's copy keeps the item key). */
+export type ItemChange = { id: string; seq: number; itemKey: string | null; undone: boolean; released: boolean };
+
+/** The fingerprint an item was computed with; null for a row compared with live, before the draft. */
+export const draftValueOf = (evidence: unknown): string | null => {
+  const v = (evidence as Partial<ItemEvidence> | null)?.draftValue;
+  return typeof v === "string" ? v : null;
+};
+
+type Shown = { current: string | null; incoming: string | null; status: string; evidence: unknown };
+const sameText = (a: Shown, b: Shown) => a.status === b.status && (a.current ?? "") === (b.current ?? "") && (a.incoming ?? "") === (b.incoming ?? "");
+
+/** An item is still what a person saw: its text, status and draft value are unchanged. A row compared with live (before the draft) never is. */
+export const sameProposal = (a: Shown, b: Shown) => sameText(a, b) && draftValueOf(a.evidence) !== null && draftValueOf(a.evidence) === draftValueOf(b.evidence);
+/** A decision carries over while the proposal is the same; one made before the draft, while its text is. */
+const carriesOver = (p: Shown, f: Shown) => sameText(p, f) && (draftValueOf(p.evidence) === null || draftValueOf(p.evidence) === draftValueOf(f.evidence));
+
+/**
+ * The stored rows after a recompute:
+ * - an accepted proposal whose change is active (or published) stays listed as
+ *   accepted, while the draft still holds what it set;
+ * - one whose value the draft moved away from is a proposal again;
+ * - one whose change was undone is a proposal again and keeps its change, so it
+ *   shows "undone in the draft";
+ * - a rejection stands while the proposal is the same; so does an approval made
+ *   before the draft (no change yet), which still has to be accepted.
+ */
+export function mergeItems(previous: readonly ItemRow[], fresh: readonly Proposal[], changes: readonly ItemChange[]): ItemRow[] {
+  const before = new Map(previous.map((p) => [p.key, p]));
+  const byKey = new Map<string, ItemChange[]>();
+  for (const c of [...changes].sort((a, b) => a.seq - b.seq)) if (c.itemKey) byKey.set(c.itemKey, [...(byKey.get(c.itemKey) ?? []), c]);
+  const changeFor = (key: string): ItemChange | null => {
+    const list = byKey.get(key) ?? [];
+    const own = list.find((c) => c.id === before.get(key)?.changeId);
+    if (own && !own.undone) return own;
+    return list.filter((c) => !c.undone).at(-1) ?? own ?? list.at(-1) ?? null;
+  };
+  const keep = (p: ItemRow, c: ItemChange): ItemRow => ({ ...p, decision: "APPROVE", changeId: c.id });
+  const out: ItemRow[] = [];
+  const done = new Set<string>();
+  for (const f of fresh) {
+    done.add(f.key);
+    const p = before.get(f.key);
+    const c = changeFor(f.key);
+    const row: ItemRow = { key: f.key, slide: f.slide, subject: f.subject, target: f.target, field: f.field, current: f.current, incoming: f.incoming, status: f.status, decision: null, decidedBy: null, decidedAt: null, changeId: null, evidence: f.evidence };
+    if (c && !c.undone) {
+      // Accepted: the draft holds the deck's value, so the fresh row only matches.
+      out.push(p && isProposal(p.status) && !isProposal(f.status) ? keep(p, c) : row);
+      continue;
+    }
+    if (p && isProposal(f.status) && carriesOver(p, f)) {
+      if (p.decision === "REJECT" || (p.decision === "APPROVE" && !p.changeId && !c)) Object.assign(row, { decision: p.decision, decidedBy: p.decidedBy, decidedAt: p.decidedAt });
+    }
+    out.push(c ? { ...row, changeId: c.id } : row);
+  }
+  for (const p of previous) {
+    if (done.has(p.key) || !isProposal(p.status)) continue;
+    const c = changeFor(p.key);
+    if (c && !c.undone) out.push(keep(p, c));
+  }
+  return out;
+}
