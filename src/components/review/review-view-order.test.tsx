@@ -105,6 +105,16 @@ describe("review page section order", () => {
     for (const [id] of links) expect(html, id).toContain(`id="${id}"`);
   });
 
+  it("puts the month's details in the page header, above Where to go", () => {
+    const html = render({ ...period, preparedBy: "Strategy", dataAsOf: "2026-10-31" }, { ...plan, title: "FY27 plan" });
+    const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+    for (const text of ["FY27 plan", "Prepared by Strategy", "Data as of 31 Oct 2026", "Highly confidential"]) {
+      expect(header).toContain(`<span>${text}</span>`);
+      expect(html.split(`<span>${text}</span>`)).toHaveLength(2);
+    }
+    expect(html.indexOf("</header>")).toBeLessThan(html.indexOf("Where to go"));
+  });
+
   it("lists the finance files in Sources at the bottom, not in the header", () => {
     const html = render({ ...period, sources: ["Flash P&L.xlsx"] });
     const file = html.indexOf("Flash P&amp;L.xlsx");

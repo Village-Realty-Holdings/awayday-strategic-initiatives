@@ -595,12 +595,47 @@ export function ReviewView({
   );
   const values = plan.values.length > 0 && <div className="strategy-house__values">{plan.values.join(" · ")}</div>;
 
+  // The month's details sit in the page header, under the lead, as on the reviewed report.
+  const details = [
+    plan.title ?? "No active plan",
+    period.preparedBy ? `Prepared by ${period.preparedBy}` : null,
+    period.meetingDate ? `ELT meeting ${fmtLong(period.meetingDate)}` : null,
+    period.dataAsOf ? `Data as of ${fmtLong(period.dataAsOf)}` : "No figures loaded for this month",
+    "Highly confidential",
+  ].filter((text): text is string => text !== null);
+  const detailsLine = (
+    <div data-review-scope={DETAILS_SCOPE} className="min-w-0">
+      <Editable
+        label="review details"
+        periodLocked
+        editor={
+          <ReviewDetailsEditor
+            periodId={period.id}
+            periodLabel={period.label}
+            preparedBy={period.preparedBy}
+            meetingDate={period.meetingDate}
+            updatesDueDate={period.updatesDueDate}
+            dataAsOf={period.dataAsOfOverride}
+            observedAsOf={period.observedAsOf}
+          />
+        }
+      >
+        <p className="flex flex-wrap gap-x-5 gap-y-1 pr-20">
+          {details.map((text) => (
+            <span key={text}>{text}</span>
+          ))}
+        </p>
+      </Editable>
+    </div>
+  );
+
   const page = (
     <div className="mx-auto flex max-w-page flex-col gap-8">
       <PageHeader
         eyebrow="Awayday · Monthly Strategy Review"
         title={`${period.label} Strategy Review`}
         description="Where each pillar stands, the SIs behind it, and what the ELT needs to decide next."
+        meta={detailsLine}
         actions={
           <>
             <PeriodStatusBadge status={period.status} />
@@ -623,32 +658,6 @@ export function ReviewView({
           <span className="mt-0.5 block text-xs text-ink-muted">Update your initiatives and submit monthly progress.</span>
         </Link>
       </section>
-
-      <div data-review-scope={DETAILS_SCOPE} className="-mt-4">
-      <Editable
-        label="review details"
-        periodLocked
-        editor={
-          <ReviewDetailsEditor
-            periodId={period.id}
-            periodLabel={period.label}
-            preparedBy={period.preparedBy}
-            meetingDate={period.meetingDate}
-            updatesDueDate={period.updatesDueDate}
-            dataAsOf={period.dataAsOfOverride}
-            observedAsOf={period.observedAsOf}
-          />
-        }
-      >
-        <p className="pr-20 text-xs text-ink-muted">
-          {plan.title ?? "No active plan"}
-          {period.preparedBy ? ` · Prepared by ${period.preparedBy}` : ""}
-          {period.meetingDate ? ` · ELT meeting ${fmtLong(period.meetingDate)}` : ""}
-          {period.dataAsOf ? ` · Data as of ${fmtLong(period.dataAsOf)}` : " · No figures loaded for this month"}
-          {" · Highly confidential"}
-        </p>
-      </Editable>
-      </div>
 
       <nav aria-label="On this page" className="sticky top-0 z-10 -mx-2 flex gap-1 overflow-x-auto border-y border-border bg-bg/95 px-2 py-2 text-xs backdrop-blur">
         {jump.map(([href, label]) => (

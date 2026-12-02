@@ -210,6 +210,13 @@ body {
   text-decoration: none;
   transition: border-color 150ms ease, background-color 150ms ease;
 }
+/* A status can carry the reviewer's own wording, too long for one line of a column. */
+.strategy-house__pillar [data-slot="badge"] {
+  max-width: 100%;
+  border-radius: 0.75rem;
+  line-height: 1.3;
+  white-space: normal;
+}
 .strategy-house__pillar:hover {
   border-color: var(--color-navy);
   background: var(--color-surface-2);

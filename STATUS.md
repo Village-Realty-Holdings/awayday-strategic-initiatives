@@ -5,6 +5,8 @@
 - The review's header no longer lists the finance files; they stay in **Sources** at the bottom.
 - The section links match the reviewed report: Summary, Financials, M&A, New Units, Retention,
   TRevPAR, Margin, Guest, Sources. The other sections stay on the page without a link.
+- The month's details (plan, prepared by, meeting, data as of) moved into the page header, under
+  the lead. Long status wording wraps inside its strategy house column instead of overflowing.
 - No schema, data, auth or KPI change. Not deployed.
 
 ## Local, not pushed: full review of the project, two rounds (2026-12-02, branch `review/si-full`, from `stable/si-p7` `bd79ba5`)
