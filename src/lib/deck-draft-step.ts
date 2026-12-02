@@ -74,7 +74,7 @@ export async function planStep(tx: Tx, input: StepInput): Promise<StepPlan> {
 
   const now = await readDeckInDraft(tx, { ...deck, mapping }, draft.id, input.by);
   const previous = itemRows(deck);
-  const rows = mergeItems(previous, now.items, now.changes);
+  const rows = mergeItems(previous, now.items, now.changes, now.areaNames);
   const decidedBefore = previous.filter((r) => r.decision).length;
   const approved = rows.filter((r) => r.decision === "APPROVE").length;
   const rejected = rows.filter((r) => r.decision === "REJECT").length;

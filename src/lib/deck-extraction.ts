@@ -26,7 +26,7 @@ import {
   type DeckMapping,
   type StoredPlan,
 } from "@/lib/deck-charters";
-import { deckDraft, draftStoredPlan, mapDeckSlide, refreshDeckDraft, rejectDeckItems } from "@/lib/deck-draft-db";
+import { deckDraft, draftStoredPlan, mapDeckSlide, refreshDeckDraft, rejectDeckItems, type MapInput } from "@/lib/deck-draft-db";
 import { DraftRefused, planDraftEnabled } from "@/lib/plan-draft-db";
 import type { Actor } from "@/lib/review-edits";
 
@@ -405,7 +405,7 @@ async function draft(id: string) {
 }
 
 /** Points a charter slide at a stored SI, or at a new one. */
-export async function setDeckMapping(actor: Actor, input: { id: unknown; slide: unknown; code: unknown }): Promise<DeckResult> {
+export async function setDeckMapping(actor: Actor, input: MapInput): Promise<DeckResult> {
   if (!isAdmin(actor)) return { ok: false, error: FORBIDDEN, status: 403 };
   if (typeof input.id !== "string" || typeof input.code !== "string") return { ok: false, error: "Choose an initiative.", status: 400 };
   if (await deckDraft(prisma)) {
@@ -430,14 +430,14 @@ export async function setDeckMapping(actor: Actor, input: { id: unknown; slide: 
   return refreshDeckItems(d.ex.id, actor);
 }
 
-/** Approves or rejects items (by key), or every undecided one when `keys` is "all". */
-export async function decideDeckItems(actor: Actor, input: { id: unknown; keys: unknown; decision: unknown }): Promise<DeckResult<{ decided: number }>> {
+/** Approves or rejects items (by key), or every undecided one when `keys` is "all". Against the draft each key comes with its token (itemToken). */
+export async function decideDeckItems(actor: Actor, input: { id: unknown; keys: unknown; tokens?: unknown; decision: unknown }): Promise<DeckResult<{ decided: number }>> {
   if (!isAdmin(actor)) return { ok: false, error: FORBIDDEN, status: 403 };
   if (typeof input.id !== "string" || (input.decision !== "APPROVE" && input.decision !== "REJECT" && input.decision !== "CLEAR"))
     return { ok: false, error: "Choose approve or reject.", status: 400 };
   if (await deckDraft(prisma)) {
     if (input.decision === "APPROVE") return { ok: false, error: "The plan draft is on: accept the proposal into the draft.", status: 409 };
-    const r = await rejectDeckItems(actor, { id: input.id, keys: input.keys, decision: input.decision });
+    const r = await rejectDeckItems(actor, { id: input.id, keys: input.keys, tokens: input.tokens, decision: input.decision });
     return r.ok ? { ok: true, decided: r.decided } : { ok: false, error: r.error, status: r.status };
   }
   const d = await draft(input.id);

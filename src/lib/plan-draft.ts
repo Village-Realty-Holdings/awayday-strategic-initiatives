@@ -239,6 +239,9 @@ export function applyChange(state: ImportSnapshot, c: ChangeInput): string | nul
       const add = c.after as NewSi;
       const area = String(add.fields.strategicArea);
       if (!own(state.areas, area)) return `There is no pillar or enabler ${area}.`;
+      // A create made again (undone, then redone after its replacement) must not make the SI twice.
+      const holder = add.sourceKey ? Object.keys(state.sis).find((code) => state.sis[code].sourceKey === add.sourceKey) : undefined;
+      if (holder) return `The source key ${add.sourceKey} already belongs to ${holder}.`;
       const fields: SnapshotSi["fields"] = { status: null };
       for (const f of DRAFT_SI_FIELDS) fields[f] = add.fields[f] ?? null;
       state.sis[c.key] = { fields, tables: clone(add.tables), sourceKey: add.sourceKey ?? null, retiredAt: null, retiredReason: null };

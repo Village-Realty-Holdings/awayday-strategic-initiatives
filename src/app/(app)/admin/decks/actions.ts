@@ -32,7 +32,9 @@ const anchorOf = (fd: FormData) => {
 export async function setMappingAction(fd: FormData): Promise<void> {
   const actor = await admin();
   const id = String(fd.get("id") ?? "");
-  const result = await setDeckMapping(actor, { id, slide: fd.get("slide"), code: fd.get("code") });
+  // "slide|the SI it showed", so one picker can carry both.
+  const [slide, from] = String(fd.get("slide") ?? "").split("|");
+  const result = await setDeckMapping(actor, { id, slide, from, code: fd.get("code"), key: fd.get("key"), token: fd.get("token") });
   await done(id, result, "Mapping saved; the values were compared again.", "#mapping");
 }
 
@@ -42,7 +44,7 @@ export async function decideAction(fd: FormData): Promise<void> {
   const scope = String(fd.get("scope") ?? "");
   const keys = scope === "all" ? "all" : fd.getAll("key").map(String);
   const decision = String(fd.get("decision") ?? "");
-  const result = await decideDeckItems(actor, { id, keys, decision });
+  const result = await decideDeckItems(actor, { id, keys, tokens: fd.getAll("token").map(String), decision });
   const kept = keys !== "all" && keys.length > 0 && keys.every((key) => key.startsWith("missing:"));
   const said = kept ? "Kept. Nothing in the draft changed." : "Rejected.";
   await done(id, result, decision === "CLEAR" ? "Decision cleared." : decision === "APPROVE" ? "Approved." : said, anchorOf(fd));
@@ -52,14 +54,14 @@ export async function decideAction(fd: FormData): Promise<void> {
 export async function acceptAction(fd: FormData): Promise<void> {
   const actor = await admin();
   const id = String(fd.get("id") ?? "");
-  const result = await acceptDeckItems(actor, { id, keys: fd.getAll("key").map(String), retirement: { reason: fd.get("reason"), effectiveDate: fd.get("effectiveDate"), noteSlide: fd.get("noteSlide") } });
+  const result = await acceptDeckItems(actor, { id, keys: fd.getAll("key").map(String), tokens: fd.getAll("token").map(String), retirement: { reason: fd.get("reason"), effectiveDate: fd.get("effectiveDate"), noteSlide: fd.get("noteSlide") } });
   await done(id, result, result.ok ? `Added ${result.accepted} change${result.accepted === 1 ? "" : "s"} to the draft. Live after an admin publishes.` : "", anchorOf(fd));
 }
 
 export async function undoAction(fd: FormData): Promise<void> {
   const actor = await admin();
   const id = String(fd.get("id") ?? "");
-  const result = await undoDeckItem(actor, { id, key: fd.get("key") });
+  const result = await undoDeckItem(actor, { id, key: fd.get("key"), changeId: fd.get("changeId") });
   await done(id, result, result.ok ? `Undone in the draft (${result.undone} change${result.undone === 1 ? "" : "s"}).` : "", anchorOf(fd));
 }
 

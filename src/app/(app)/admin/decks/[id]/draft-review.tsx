@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { NEW_SI, deckLabels, type DeckContent, type DeckMapping } from "@/lib/deck-charters";
-import { draftValueOf, isProposal, namesRetirement, type ItemEvidence } from "@/lib/deck-draft";
+import { draftValueOf, isProposal, isWaiting, itemToken, namesRetirement, proposalState, type ItemEvidence, type ProposalState } from "@/lib/deck-draft";
 import type { DeckDraftView } from "@/lib/deck-draft-db";
 import type { DeckExtraction, DeckExtractionItem } from "@/generated/prisma/client";
 import { acceptAction, compareAction, decideAction, discardAction, setMappingAction, undoAction } from "../actions";
@@ -25,7 +25,6 @@ const STATUS_CLASS: Record<string, string> = {
 };
 const SHOW = ["open", "all", "MATCH", "DIFF", "NEW", "RETIRE", "UNREADABLE"] as const;
 type Show = (typeof SHOW)[number];
-type State = "open" | "undone" | "active" | "published" | "rejected";
 
 export function DraftDeckReview({
   deck,
@@ -41,16 +40,11 @@ export function DraftDeckReview({
   show: string | undefined;
 }) {
   const show: Show = (SHOW as readonly string[]).includes(rawShow ?? "") ? (rawShow as Show) : "open";
-  const stateOf = (i: DeckExtractionItem): State => {
-    const change = i.changeId ? view.changes[i.changeId] : undefined;
-    if (change === "active" || change === "published") return change;
-    if (i.decision === "REJECT") return "rejected";
-    return change === "undone" ? "undone" : "open";
-  };
-  const isOpen = (i: DeckExtractionItem) => isProposal(i.status) && (stateOf(i) === "open" || stateOf(i) === "undone");
+  const stateOf = (i: DeckExtractionItem) => proposalState(i.decision, i.changeId ? view.changes[i.changeId] : undefined);
+  const isOpen = (i: DeckExtractionItem) => isProposal(i.status) && isWaiting(stateOf(i));
 
   const proposals = deck.items.filter((i) => isProposal(i.status));
-  const count = (state: State) => proposals.filter((i) => stateOf(i) === state).length;
+  const count = (state: ProposalState) => proposals.filter((i) => stateOf(i) === state).length;
   const waiting = proposals.filter(isOpen).length;
   const inDraft = count("active");
   const missing = proposals.filter((i) => i.status === "MISSING");
@@ -142,22 +136,23 @@ export function DraftDeckReview({
                   <p className="whitespace-pre-wrap text-ink-muted">{i.incoming}</p>
                   {isOpen(i) && (
                     <div className="flex flex-wrap items-start gap-2">
-                      <Decide deckId={deck.id} itemKey={i.key} anchor="#not-in-deck" decision="REJECT" label="Keep" />
+                      <Decide deckId={deck.id} item={i} anchor="#not-in-deck" decision="REJECT" label="Keep" />
                       <details className="rounded-md border border-border px-2 py-1">
                         <summary className="cursor-pointer text-note text-ink-muted">Retire…</summary>
-                        <RetireForm deckId={deck.id} itemKey={i.key} anchor="#not-in-deck" reason="" effectiveDate={deckDate} notedSlides={notedSlides.map((c) => ({ slide: c.slide, name: c.name }))} />
+                        <RetireForm deckId={deck.id} item={i} anchor="#not-in-deck" reason="" effectiveDate={deckDate} notedSlides={notedSlides.map((c) => ({ slide: c.slide, name: c.name }))} />
                       </details>
                       <details className="rounded-md border border-border px-2 py-1">
                         <summary className="cursor-pointer text-note text-ink-muted">Map to slide…</summary>
                         <form action={setMappingAction} className="mt-2 flex flex-wrap items-center gap-2">
                           <input type="hidden" name="id" value={deck.id} />
                           <input type="hidden" name="code" value={i.key.slice("missing:".length)} />
+                          <Seen item={i} />
                           <NativeSelect name="slide" size="xs" required defaultValue="" aria-label={`Slide for ${i.subject}`} className="max-w-96">
                             <option value="" disabled>
                               Choose a slide
                             </option>
                             {content.charters.map((c) => (
-                              <option key={c.slide} value={c.slide}>
+                              <option key={c.slide} value={`${c.slide}|${mapping[c.slide] ?? NEW_SI}`}>
                                 {c.slide} · {c.name} ({(mapping[c.slide] ?? NEW_SI) === NEW_SI ? "new" : mapping[c.slide]})
                               </option>
                             ))}
@@ -225,7 +220,7 @@ export function DraftDeckReview({
                             <input type="hidden" name="id" value={deck.id} />
                             <input type="hidden" name="anchor" value={anchor} />
                             {together.map((i) => (
-                              <input key={i.key} type="hidden" name="key" value={i.key} />
+                              <Seen key={i.key} item={i} />
                             ))}
                             <SubmitButton size="xs" variant="outline">
                               Accept all {together.length} here
@@ -247,7 +242,7 @@ export function DraftDeckReview({
                                 <span className="block text-micro uppercase tracking-eyebrow text-ink-faint">Deck says</span>
                                 <p className="whitespace-pre-wrap text-ink">{i.incoming ?? "—"}</p>
                                 {i.status === "RETIRE" && isOpen(i) && (
-                                  <RetireForm deckId={deck.id} itemKey={i.key} anchor={anchor} reason={(i.evidence as ItemEvidence | null)?.reason ?? ""} effectiveDate={deckDate} notedSlides={[]} />
+                                  <RetireForm deckId={deck.id} item={i} anchor={anchor} reason={(i.evidence as ItemEvidence | null)?.reason ?? ""} effectiveDate={deckDate} notedSlides={[]} />
                                 )}
                               </div>
                               <div className="flex items-start gap-1">
@@ -255,12 +250,12 @@ export function DraftDeckReview({
                                 {isOpen(i) && i.status !== "RETIRE" && (
                                   <form action={acceptAction}>
                                     <input type="hidden" name="id" value={deck.id} />
-                                    <input type="hidden" name="key" value={i.key} />
+                                    <Seen item={i} />
                                     <input type="hidden" name="anchor" value={anchor} />
                                     <SubmitButton size="xs">Accept</SubmitButton>
                                   </form>
                                 )}
-                                {isOpen(i) && <Decide deckId={deck.id} itemKey={i.key} anchor={anchor} decision="REJECT" label="Reject" />}
+                                {isOpen(i) && <Decide deckId={deck.id} item={i} anchor={anchor} decision="REJECT" label="Reject" />}
                               </div>
                             </li>
                           ))}
@@ -278,11 +273,21 @@ export function DraftDeckReview({
   );
 }
 
-function Decide({ deckId, itemKey, anchor, decision, label }: { deckId: string; itemKey: string; anchor: string; decision: "REJECT" | "CLEAR"; label: string }) {
+/** An item's key, and what this page showed of it: the server refuses a decision on anything else. */
+function Seen({ item }: { item: DeckExtractionItem }) {
+  return (
+    <>
+      <input type="hidden" name="key" value={item.key} />
+      <input type="hidden" name="token" value={itemToken(item)} />
+    </>
+  );
+}
+
+function Decide({ deckId, item, anchor, decision, label }: { deckId: string; item: DeckExtractionItem; anchor: string; decision: "REJECT" | "CLEAR"; label: string }) {
   return (
     <form action={decideAction}>
       <input type="hidden" name="id" value={deckId} />
-      <input type="hidden" name="key" value={itemKey} />
+      <Seen item={item} />
       <input type="hidden" name="anchor" value={anchor} />
       <input type="hidden" name="decision" value={decision} />
       <SubmitButton size="xs" variant="outline">
@@ -293,7 +298,7 @@ function Decide({ deckId, itemKey, anchor, decision, label }: { deckId: string; 
 }
 
 /** What became of a proposal, with the way back. */
-function Outcome({ item, state, kept = false, deckId, anchor }: { item: DeckExtractionItem; state: State; kept?: boolean; deckId: string; anchor: string }) {
+function Outcome({ item, state, kept = false, deckId, anchor }: { item: DeckExtractionItem; state: ProposalState; kept?: boolean; deckId: string; anchor: string }) {
   const chip = "rounded-full px-2 py-0.5 text-micro";
   if (state === "open") return item.decision === "APPROVE" ? <span className={`${chip} bg-gold/15 text-navy-deep`}>Approved before the draft</span> : null;
   if (state === "undone") return <span className={`${chip} bg-gold/15 text-navy-deep`}>Undone in the draft</span>;
@@ -302,7 +307,7 @@ function Outcome({ item, state, kept = false, deckId, anchor }: { item: DeckExtr
     return (
       <>
         <span className={`${chip} bg-surface-2 text-ink-muted`}>{kept ? "Kept" : "Rejected"}</span>
-        <Decide deckId={deckId} itemKey={item.key} anchor={anchor} decision="CLEAR" label="Undo" />
+        <Decide deckId={deckId} item={item} anchor={anchor} decision="CLEAR" label="Undo" />
       </>
     );
   return (
@@ -311,6 +316,7 @@ function Outcome({ item, state, kept = false, deckId, anchor }: { item: DeckExtr
       <form action={undoAction}>
         <input type="hidden" name="id" value={deckId} />
         <input type="hidden" name="key" value={item.key} />
+        <input type="hidden" name="changeId" value={item.changeId ?? ""} />
         <input type="hidden" name="anchor" value={anchor} />
         <SubmitButton size="xs" variant="outline" title="Undoes its whole batch when it was accepted with others">
           Undo
@@ -323,24 +329,24 @@ function Outcome({ item, state, kept = false, deckId, anchor }: { item: DeckExtr
 /** Confirms one retirement: its reason, its day (the deck's unless changed), and the note it rests on. */
 function RetireForm({
   deckId,
-  itemKey,
+  item,
   anchor,
   reason,
   effectiveDate,
   notedSlides,
 }: {
   deckId: string;
-  itemKey: string;
+  item: DeckExtractionItem;
   anchor: string;
   reason: string;
   effectiveDate: string | null;
   notedSlides: { slide: number; name: string }[];
 }) {
-  const field = itemKey.replace(/[^\w-]/g, "-");
+  const field = item.key.replace(/[^\w-]/g, "-");
   return (
     <form action={acceptAction} className="mt-2 flex flex-col gap-2">
       <input type="hidden" name="id" value={deckId} />
-      <input type="hidden" name="key" value={itemKey} />
+      <Seen item={item} />
       <input type="hidden" name="anchor" value={anchor} />
       <label className="flex flex-col gap-1 text-micro text-ink-faint" htmlFor={`reason-${field}`}>
         Reason (required)

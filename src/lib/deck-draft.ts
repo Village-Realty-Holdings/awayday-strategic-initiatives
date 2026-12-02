@@ -5,6 +5,7 @@ import {
   matchArea,
   NEW_SI,
   reviewItems,
+  showValue,
   words,
   type CurrentValues,
   type DeckCharter,
@@ -46,12 +47,14 @@ export type Proposal = ReviewItem & {
   change: ChangeInput | null;
   /** Why it can't be accepted, when it can't. */
   problem?: string;
+  /** The item that lifts `problem` when it is accepted in the same call. */
+  unlessWith?: string;
 };
 
 /** A short fingerprint of a draft value. */
 export const draftValueHash = (value: unknown) => createHash("sha256").update(stableJson(value ?? null)).digest("hex").slice(0, 16);
 
-const PROPOSES: readonly string[] = ["DIFF", "NEW", "RETIRE", "MISSING"];
+export const PROPOSES: readonly string[] = ["DIFF", "NEW", "RETIRE", "MISSING"];
 /** True for a row an admin decides (accept, reject, keep, retire). */
 export const isProposal = (status: string) => PROPOSES.includes(status);
 
@@ -254,7 +257,9 @@ export function planDeckDraft(opts: {
         continue;
       }
       const after = (TABLES as readonly string[]).includes(field) ? incomingTables(item)[field as Table] : incomingSiFields(item)[field as DraftSiField];
-      push(row, { entity, key, field, before: valueAt(state, { entity, key, field }) ?? null, after: after ?? null });
+      // A retired SI's values can't be published (reconcileLive): it has to be active again first, or with them.
+      const retired = isProposal(row.status) && state.sis[key].retiredAt;
+      push(row, { entity, key, field, before: valueAt(state, { entity, key, field }) ?? null, after: after ?? null }, retired ? { problem: `${key} is retired in the draft; accept its “Active again” with this, or first.`, unlessWith: `${key}:retiredAt` } : {});
       continue;
     }
     if (entity === "AREA") {
@@ -326,7 +331,17 @@ export type ItemRow = {
   evidence: ItemEvidence | null;
 };
 /** A draft change made from one of this deck's items (a redo's copy keeps the item key). */
-export type ItemChange = { id: string; seq: number; itemKey: string | null; undone: boolean; released: boolean };
+export type ItemChange = { id: string; seq: number; itemKey: string | null; undone: boolean; released: boolean; field: string; before: unknown; after: unknown; by: string | null; at: Date };
+
+/** Where a proposal stands. Its change decides while it stands; an undone one leaves the proposal open. */
+export type ProposalState = "open" | "undone" | "active" | "published" | "rejected";
+export function proposalState(decision: string | null, change: "active" | "published" | "undone" | undefined): ProposalState {
+  if (change === "active" || change === "published") return change;
+  if (decision === "REJECT") return "rejected";
+  return change === "undone" ? "undone" : "open";
+}
+/** True when a proposal waits for a decision. */
+export const isWaiting = (state: ProposalState) => state === "open" || state === "undone";
 
 /** The fingerprint an item was computed with; null for a row compared with live, before the draft. */
 export const draftValueOf = (evidence: unknown): string | null => {
@@ -339,20 +354,39 @@ const sameText = (a: Shown, b: Shown) => a.status === b.status && (a.current ?? 
 
 /** An item is still what a person saw: its text, status and draft value are unchanged. A row compared with live (before the draft) never is. */
 export const sameProposal = (a: Shown, b: Shown) => sameText(a, b) && draftValueOf(a.evidence) !== null && draftValueOf(a.evidence) === draftValueOf(b.evidence);
+/**
+ * A short fingerprint of what the page showed of an item. The form posts it
+ * back, so a decision counts only for what that person saw, whatever has
+ * refreshed the stored rows since. A new SI's also covers its code and pillar.
+ */
+export const itemToken = (i: Shown & { key: string; target: string }) =>
+  createHash("sha256")
+    .update(stableJson([i.key, i.status, i.current || null, i.incoming || null, draftValueOf(i.evidence), i.key.startsWith("create:") ? i.target.slice(0, 500) : null]))
+    .digest("hex")
+    .slice(0, 32);
 /** A decision carries over while the proposal is the same; one made before the draft, while its text is. */
 const carriesOver = (p: Shown, f: Shown) => sameText(p, f) && (draftValueOf(p.evidence) === null || draftValueOf(p.evidence) === draftValueOf(f.evidence));
+
+/** What an accepted proposal set, as its row shows it: from what its change replaced to what it set. */
+function changeText(p: ItemRow, c: ItemChange, areaNames: Readonly<Record<string, string>>): Pick<ItemRow, "current" | "incoming"> {
+  // A new SI's text is its slide's, and a retirement's its note's: neither depends on the draft.
+  if (c.field === "create" || c.field === "retire") return { current: p.current, incoming: p.incoming };
+  if (c.field === "unretire") return { current: `Retired ${String((c.before as Retirement | null)?.retiredAt)}`, incoming: "Active again" };
+  const show = (v: unknown) => showValue(c.field, c.field === "strategicArea" ? (areaNames[String(v)] ?? v) : v);
+  return { current: show(c.before), incoming: show(c.after) };
+}
 
 /**
  * The stored rows after a recompute:
  * - an accepted proposal whose change is active (or published) stays listed as
- *   accepted, while the draft still holds what it set;
+ *   accepted, as its change made it, while the draft still holds what it set;
  * - one whose value the draft moved away from is a proposal again;
  * - one whose change was undone is a proposal again and keeps its change, so it
  *   shows "undone in the draft";
  * - a rejection stands while the proposal is the same; so does an approval made
  *   before the draft (no change yet), which still has to be accepted.
  */
-export function mergeItems(previous: readonly ItemRow[], fresh: readonly Proposal[], changes: readonly ItemChange[]): ItemRow[] {
+export function mergeItems(previous: readonly ItemRow[], fresh: readonly Proposal[], changes: readonly ItemChange[], areaNames: Readonly<Record<string, string>> = {}): ItemRow[] {
   const before = new Map(previous.map((p) => [p.key, p]));
   const byKey = new Map<string, ItemChange[]>();
   for (const c of [...changes].sort((a, b) => a.seq - b.seq)) if (c.itemKey) byKey.set(c.itemKey, [...(byKey.get(c.itemKey) ?? []), c]);
@@ -362,7 +396,8 @@ export function mergeItems(previous: readonly ItemRow[], fresh: readonly Proposa
     if (own && !own.undone) return own;
     return list.filter((c) => !c.undone).at(-1) ?? own ?? list.at(-1) ?? null;
   };
-  const keep = (p: ItemRow, c: ItemChange): ItemRow => ({ ...p, decision: "APPROVE", changeId: c.id });
+  // Its text and decider come from the change: the stored row may be from in between (a later edit, since undone).
+  const keep = (p: ItemRow, c: ItemChange): ItemRow => ({ ...p, ...changeText(p, c, areaNames), decision: "APPROVE", decidedBy: c.by, decidedAt: c.at, changeId: c.id, evidence: { ...p.evidence, draftValue: draftValueHash(c.before) } });
   const out: ItemRow[] = [];
   const done = new Set<string>();
   for (const f of fresh) {

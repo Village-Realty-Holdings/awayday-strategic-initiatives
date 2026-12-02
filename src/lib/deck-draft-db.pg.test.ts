@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DeckCharter, DeckContent } from "./deck-charters";
+import { itemToken } from "./deck-draft";
 
 const code = `TDECK${Date.now().toString(36).toUpperCase()}`;
 
@@ -61,6 +62,12 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
       })
     ).id;
   const items = async (id = deckId) => new Map((await db.deckExtractionItem.findMany({ where: { extractionId: id }, orderBy: { order: "asc" } })).map((i) => [i.key, i]));
+  /** What a page opened now posts with these items. */
+  const seen = async (keys: string[], id = deckId) => {
+    const all = await items(id);
+    return { id, keys, tokens: keys.map((k) => (all.has(k) ? itemToken(all.get(k)!) : "")) };
+  };
+  const undoing = async (key: string, id = deckId) => ({ id, key, changeId: (await items(id)).get(key)!.changeId });
   const state = async () => (await drafts.loadDraft(db as never, draftId))!.state;
   const edit = (key: string, field: string, before: unknown, after: unknown) => drafts.addDraftChanges(admin, draftId, [{ entity: "INITIATIVE", key, field, before, after, expectedBefore: before }], { source: "MANUAL" });
 
@@ -125,33 +132,33 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
 
   it("refuses a non-admin, and refuses to apply or approve live while the draft is on", async () => {
     const editor = { ...admin, role: "editor" };
-    expect(await deckDb.acceptDeckItems(editor, { id: deckId, keys: [`${si(1)}:quantTarget`] })).toMatchObject({ ok: false, status: 403 });
-    expect(await deckDb.rejectDeckItems(editor, { id: deckId, keys: [`${si(1)}:quantTarget`], decision: "REJECT" })).toMatchObject({ ok: false, status: 403 });
+    expect(await deckDb.acceptDeckItems(editor, { ...(await seen([`${si(1)}:quantTarget`])) })).toMatchObject({ ok: false, status: 403 });
+    expect(await deckDb.rejectDeckItems(editor, { ...(await seen([`${si(1)}:quantTarget`])), decision: "REJECT" })).toMatchObject({ ok: false, status: 403 });
     expect(await deckDb.mapDeckSlide(editor, { id: deckId, slide: 6, code: si(3) })).toMatchObject({ ok: false, status: 403 });
     expect(await review.applyDeck(admin, deckId)).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/plan draft is on/) });
-    expect(await review.decideDeckItems(admin, { id: deckId, keys: [`${si(1)}:quantTarget`], decision: "APPROVE" })).toMatchObject({ ok: false, status: 409 });
+    expect(await review.decideDeckItems(admin, { ...(await seen([`${si(1)}:quantTarget`])), decision: "APPROVE" })).toMatchObject({ ok: false, status: 409 });
     expect(await db.planChange.count({ where: { draftId } })).toBe(0);
   });
 
   it("accepts a proposal as a draft change with its deck, item and slide, audited, and leaves live alone", async () => {
-    const r = await deckDb.acceptDeckItems(admin, { id: deckId, keys: [`${si(1)}:quantTarget`] });
+    const r = await deckDb.acceptDeckItems(admin, { ...(await seen([`${si(1)}:quantTarget`])) });
     expect(r.ok ? r : r.error).toMatchObject({ ok: true, accepted: 1 });
     const change = await db.planChange.findFirstOrThrow({ where: { draftId } });
     expect(change).toMatchObject({ source: "DECK", entity: "INITIATIVE", targetKey: si(1), field: "quantTarget", before: "20", after: "25", batchId: null, deckExtractionId: deckId, deckItemKey: `${si(1)}:quantTarget`, deckSlide: 4, createdBy: "Ada Admin" });
-    expect((await items()).get(`${si(1)}:quantTarget`)).toMatchObject({ status: "DIFF", decision: "APPROVE", decidedBy: "Ada Admin", changeId: change.id });
+    expect((await items()).get(`${si(1)}:quantTarget`)).toMatchObject({ status: "DIFF", current: "20", incoming: "25", decision: "APPROVE", decidedBy: "Ada Admin", decidedAt: change.createdAt, changeId: change.id });
     expect(await db.deckExtraction.findUniqueOrThrow({ where: { id: deckId } })).toMatchObject({ status: "IN_DRAFT", draftId });
     expect((await state()).sis[si(1)].fields.quantTarget).toBe("25");
     expect((await db.initiative.findUniqueOrThrow({ where: { code: si(1) } })).quantTarget).toBe("20");
     expect(await db.auditLog.count({ where: { entity: "DeckExtraction", entityId: deckId, action: "UPDATE" } })).toBe(1);
     // Twice is refused.
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: [`${si(1)}:quantTarget`] })).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/already in the draft/) });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([`${si(1)}:quantTarget`])) })).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/already in the draft/) });
   });
 
   it("refuses a proposal whose draft value moved, writing nothing, until it is compared again", async () => {
     expect((await edit(si(1), "baseline", "10", "11")).ok).toBe(true);
     const before = await db.planChange.count({ where: { draftId } });
     // Both in one batch: the one that moved refuses the other too.
-    const r = await deckDb.acceptDeckItems(admin, { id: deckId, keys: [`${si(1)}:quantMetric`, `${si(1)}:baseline`] });
+    const r = await deckDb.acceptDeckItems(admin, { ...(await seen([`${si(1)}:quantMetric`, `${si(1)}:baseline`])) });
     expect(r).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.STALE) });
     expect(await db.planChange.count({ where: { draftId } })).toBe(before);
     expect((await items()).get(`${si(1)}:quantMetric`)).toMatchObject({ decision: null, changeId: null });
@@ -164,7 +171,8 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
 
   it("accepts all of an SI's proposals as one batch, and refuses two people accepting the same one", async () => {
     const keys = [`${si(1)}:quantMetric`, `${si(1)}:baseline`];
-    const results = await Promise.all([deckDb.acceptDeckItems(admin, { id: deckId, keys }), deckDb.acceptDeckItems(admin, { id: deckId, keys })]);
+    const shown = await seen(keys);
+    const results = await Promise.all([deckDb.acceptDeckItems(admin, shown), deckDb.acceptDeckItems(admin, shown)]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     const changes = await db.planChange.findMany({ where: { draftId, deckItemKey: { in: keys } }, orderBy: { seq: "asc" } });
     expect(changes.map((c) => c.deckItemKey)).toEqual(keys);
@@ -185,7 +193,7 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
     expect((await deckDb.loadDeckDraftView(deck))?.changes[copy]).toBe("active");
 
     // Undone from the deck page it is a proposal again, still pointing at what was undone; and can be accepted again.
-    expect(await deckDb.undoDeckItem(admin, { id: deckId, key })).toMatchObject({ ok: true, undone: 1 });
+    expect(await deckDb.undoDeckItem(admin, await undoing(key))).toMatchObject({ ok: true, undone: 1 });
     expect((await items()).get(key)).toMatchObject({ status: "DIFF", current: "20", decision: null, changeId: copy });
     // A redo follows from there too, and a recompute keeps it.
     const again = await drafts.redoDraftChange(admin, draftId, copy);
@@ -195,24 +203,24 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
   });
 
   it("creates a new SI in the draft, maps its slide to it, and makes it new again with a fresh code when undone", async () => {
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: ["create:slide6"] })).toMatchObject({ ok: true });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen(["create:slide6"])) })).toMatchObject({ ok: true });
     expect((await state()).sis[si(5)].fields).toMatchObject({ name: "Joined up gadgets", strategicArea: "ALPHA" });
     expect((await db.deckExtraction.findUniqueOrThrow({ where: { id: deckId } })).mapping).toMatchObject({ 6: si(5) });
     expect((await items()).get("create:slide6")).toMatchObject({ status: "NEW", decision: "APPROVE" });
     // Its code is in the note's suggested reason now; and the slide can't be pointed elsewhere under it.
     expect((await items()).get(`retire:${si(2)}`)?.evidence).toMatchObject({ reason: `Merged into ${si(5)} Joined up gadgets (deck slide 6).` });
-    expect(await deckDb.mapDeckSlide(admin, { id: deckId, slide: 6, code: si(3) })).toMatchObject({ ok: false, status: 409 });
-    expect(await deckDb.undoDeckItem(admin, { id: deckId, key: "create:slide6" })).toMatchObject({ ok: true });
+    expect(await deckDb.mapDeckSlide(admin, { id: deckId, slide: 6, code: si(3), from: si(5) })).toMatchObject({ ok: false, status: 409 });
+    expect(await deckDb.undoDeckItem(admin, await undoing("create:slide6"))).toMatchObject({ ok: true });
     expect((await items()).get("create:slide6")?.target).toContain(si(6));
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: ["create:slide6"] })).toMatchObject({ ok: true });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen(["create:slide6"])) })).toMatchObject({ ok: true });
     expect((await state()).sis[si(6)].fields.name).toBe("Joined up gadgets");
   });
 
   it("retires only with a reason, quoting the note, on the deck's date", async () => {
     const key = `retire:${si(2)}`;
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: [key] })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/reason/) });
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: [key], retirement: { reason: "Merged", effectiveDate: "2026-02-31" } })).toMatchObject({ ok: false, status: 400 });
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: [key], retirement: { reason: "Merged into Joined up gadgets." } })).toMatchObject({ ok: true });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([key])) })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/reason/) });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([key])), retirement: { reason: "Merged", effectiveDate: "2026-02-31" } })).toMatchObject({ ok: false, status: 400 });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([key])), retirement: { reason: "Merged into Joined up gadgets." } })).toMatchObject({ ok: true });
     expect(await db.planChange.findFirstOrThrow({ where: { draftId, deckItemKey: key } })).toMatchObject({ field: "retire", after: { retiredAt: "2026-11-24", retiredReason: "Merged into Joined up gadgets." }, deckSlide: 6, note: "Slide 6 note: “Merged with the Gadget program charter.”" });
     expect((await state()).sis[si(2)].retiredAt).toBe("2026-11-24");
     expect((await db.initiative.findUniqueOrThrow({ where: { code: si(2) } })).retiredAt).toBeNull();
@@ -220,29 +228,200 @@ describe.skipIf(!url)("deck proposals into the draft on real Postgres", () => {
 
   it("keeps a missing SI by marking it only, retires another with a reason and a note, and refuses a slide without one", async () => {
     const before = await db.planChange.count({ where: { draftId } });
-    expect(await review.decideDeckItems(admin, { id: deckId, keys: [`missing:${si(3)}`], decision: "REJECT" })).toMatchObject({ ok: true, decided: 1 });
+    expect(await review.decideDeckItems(admin, { ...(await seen([`missing:${si(3)}`])), decision: "REJECT" })).toMatchObject({ ok: true, decided: 1 });
     expect((await items()).get(`missing:${si(3)}`)).toMatchObject({ decision: "REJECT", changeId: null });
     expect(await db.planChange.count({ where: { draftId } })).toBe(before);
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: [`missing:${si(3)}`], retirement: { reason: "x" } })).toMatchObject({ ok: false, status: 409 });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([`missing:${si(3)}`])), retirement: { reason: "x" } })).toMatchObject({ ok: false, status: 409 });
 
     const key = `missing:${si(4)}`;
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: [key], retirement: { reason: "Dropped", noteSlide: 4 } })).toMatchObject({ ok: false, status: 400 });
-    expect(await deckDb.acceptDeckItems(admin, { id: deckId, keys: [key], retirement: { reason: "Dropped", effectiveDate: "2026-12-01", noteSlide: 6 } })).toMatchObject({ ok: true });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([key])), retirement: { reason: "Dropped", noteSlide: 4 } })).toMatchObject({ ok: false, status: 400 });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([key])), retirement: { reason: "Dropped", effectiveDate: "2026-12-01", noteSlide: 6 } })).toMatchObject({ ok: true });
     expect(await db.planChange.findFirstOrThrow({ where: { draftId, deckItemKey: key } })).toMatchObject({ after: { retiredAt: "2026-12-01", retiredReason: "Dropped" }, deckSlide: 6 });
     // Accepted, it can't be rejected: undo it.
-    expect(await deckDb.rejectDeckItems(admin, { id: deckId, keys: [key], decision: "REJECT" })).toMatchObject({ ok: false, status: 409 });
+    expect(await deckDb.rejectDeckItems(admin, { ...(await seen([key])), decision: "REJECT" })).toMatchObject({ ok: false, status: 409 });
   });
 
   it("maps a missing SI to a slide, so it is compared instead of missing", async () => {
     const id = await newDeck({ mapping: { 4: "new", 6: "new" } });
     expect((await review.refreshDeckItems(id, admin)).ok).toBe(true);
     expect([...(await items(id)).keys()]).toContain(`missing:${si(1)}`);
-    expect(await review.setDeckMapping(admin, { id, slide: "4", code: `${code}-SI-999` })).toMatchObject({ ok: false, status: 400 });
-    expect(await review.setDeckMapping(admin, { id, slide: "4", code: si(1) })).toMatchObject({ ok: true });
+    expect(await review.setDeckMapping(admin, { id, slide: "4", code: `${code}-SI-999`, from: "new" })).toMatchObject({ ok: false, status: 400 });
+    expect(await review.setDeckMapping(admin, { id, slide: "4", code: si(1), from: "new" })).toMatchObject({ ok: true });
     const after = await items(id);
     expect(after.has(`missing:${si(1)}`)).toBe(false);
     expect(after.get(`${si(1)}:quantTarget`)).toMatchObject({ status: "MATCH" });
     await db.deckExtraction.delete({ where: { id } });
+  });
+
+  // --- Review round 1 -----------------------------------------------------------------
+  // Each on its own deck, in the same draft: two decks' proposals are independent.
+
+  const own = async (charters: DeckCharter[], mapping: object, over: object = {}) => {
+    const id = await newDeck({ content: { ...content, charters } as object, mapping, ...over });
+    expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+    return id;
+  };
+  const bob = { id: "u-bob", name: "Bob Admin", role: "admin" };
+  const valueOf = async (n: number, field: string) => ((await state()).sis[si(n)].fields as Record<string, unknown>)[field];
+
+  it("refuses an accept of a value that isn't what that person's page showed, whoever refreshed the rows since", async () => {
+    const id = await own([charter(4, "Widget coaching", { baseline: "B-12", target: "T-9", metric: "M-9" })], { 4: si(1) });
+    const key = `${si(1)}:baseline`;
+    const base = String(await valueOf(1, "baseline"));
+    // Bob's page shows base → B-12. A manual change sets 11, and Ada accepts something else, which refreshes every row.
+    const bobs = await seen([key], id);
+    const bobsTarget = await seen([`${si(1)}:quantMetric`], id);
+    expect((await edit(si(1), "baseline", base, "11")).ok).toBe(true);
+    expect(await deckDb.acceptDeckItems(admin, await seen([`${si(1)}:quantTarget`], id))).toMatchObject({ ok: true });
+    expect((await items(id)).get(key)).toMatchObject({ current: "11", incoming: "B-12" });
+    expect(await deckDb.acceptDeckItems(bob, bobs)).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.CHANGED) });
+    expect(await valueOf(1, "baseline")).toBe("11");
+    // No token, or another item's, is no better.
+    expect(await deckDb.acceptDeckItems(bob, { ...bobs, tokens: [] })).toMatchObject({ ok: false, status: 409 });
+    expect(await deckDb.acceptDeckItems(bob, { ...bobs, tokens: bobsTarget.tokens })).toMatchObject({ ok: false, status: 409 });
+    // Nor can he reject it unseen; a different, unmoved value is his to accept; and once he has reloaded, so is this one.
+    expect(await deckDb.rejectDeckItems(bob, { ...bobs, decision: "REJECT" })).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.CHANGED) });
+    expect((await items(id)).get(key)).toMatchObject({ decision: null });
+    expect(await deckDb.acceptDeckItems(bob, bobsTarget)).toMatchObject({ ok: true });
+    expect(await deckDb.acceptDeckItems(bob, await seen([key], id))).toMatchObject({ ok: true });
+    expect(await valueOf(1, "baseline")).toBe("B-12");
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+  });
+
+  it("refuses an accept of a value that now comes from another slide, and a mapping the page didn't show", async () => {
+    const id = await own([charter(4, "First charter"), charter(5, "Second charter")], { 4: si(1), 5: "new" });
+    const key = `${si(1)}:name`;
+    const bobs = await seen([key], id);
+    expect((await items(id)).get(key)).toMatchObject({ incoming: "First charter" });
+    const before = await valueOf(1, "name");
+    const missing = await seen([`missing:${si(3)}`], id);
+    expect(await deckDb.mapDeckSlide(admin, { id, slide: 4, code: "new", from: si(1) })).toMatchObject({ ok: true });
+    expect(await deckDb.mapDeckSlide(admin, { id, slide: 5, code: si(1), from: "new" })).toMatchObject({ ok: true });
+    expect((await items(id)).get(key)).toMatchObject({ incoming: "Second charter" });
+    expect(await deckDb.acceptDeckItems(bob, bobs)).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.CHANGED) });
+    expect(await valueOf(1, "name")).toBe(before);
+    // A mapping picked against what the page showed before, or none.
+    expect(await deckDb.mapDeckSlide(bob, { id, slide: 5, code: si(3), from: "new" })).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.CHANGED) });
+    expect(await deckDb.mapDeckSlide(bob, { id, slide: 5, code: si(3) })).toMatchObject({ ok: false, status: 409 });
+    // "Map to slide…" from Not in deck: the SI's row must be the one shown, and about that SI.
+    const toSlide4 = { id, slide: 4, code: si(3), from: "new", key: missing.keys[0] };
+    expect(await deckDb.mapDeckSlide(bob, { ...toSlide4, token: "stale" })).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.CHANGED) });
+    expect(await deckDb.mapDeckSlide(bob, { ...toSlide4, code: si(1), token: missing.tokens[0] })).toMatchObject({ ok: false, status: 400 });
+    expect((await db.deckExtraction.findUniqueOrThrow({ where: { id } })).mapping).toEqual({ 4: "new", 5: si(1) });
+    expect(await deckDb.mapDeckSlide(bob, { ...toSlide4, token: missing.tokens[0] })).toMatchObject({ ok: true });
+    // It is on a slide now: Bob's Keep and Retire of it are refused.
+    expect(await deckDb.rejectDeckItems(bob, { ...missing, decision: "REJECT" })).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.CHANGED) });
+    expect(await deckDb.acceptDeckItems(bob, { ...missing, retirement: { reason: "x" } })).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.CHANGED) });
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+  });
+
+  it("undoes only the change the page showed, and says who decided what before", async () => {
+    const id = await own([charter(4, "Widget coaching", { target: "T-20" })], { 4: si(1) });
+    const key = `${si(1)}:quantTarget`;
+    const shown = await seen([key], id);
+    expect(await deckDb.rejectDeckItems(bob, { ...shown, decision: "REJECT" })).toMatchObject({ ok: true });
+    expect(await deckDb.rejectDeckItems(admin, { ...(await seen([key], id)), decision: "CLEAR" })).toMatchObject({ ok: true });
+    const audits = await db.auditLog.findMany({ where: { entity: "DeckExtraction", entityId: id }, orderBy: { createdAt: "asc" } });
+    expect(audits.map((a) => a.before)).toMatchObject([{ items: [{ key, decision: null, decidedBy: null }] }, { items: [{ key, decision: "REJECT", decidedBy: "Bob Admin" }] }]);
+
+    expect(await deckDb.acceptDeckItems(admin, await seen([key], id))).toMatchObject({ ok: true });
+    const first = await undoing(key, id);
+    expect(await deckDb.undoDeckItem(admin, first)).toMatchObject({ ok: true });
+    expect(await deckDb.acceptDeckItems(admin, await seen([key], id))).toMatchObject({ ok: true });
+    // Bob's page still shows the first accept.
+    expect(await deckDb.undoDeckItem(bob, first)).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.CHANGED) });
+    expect(await deckDb.undoDeckItem(bob, { ...first, changeId: undefined })).toMatchObject({ ok: false, status: 409 });
+    expect(await valueOf(1, "quantTarget")).toBe("T-20");
+    const acceptAudit = await db.auditLog.findFirstOrThrow({ where: { entity: "DeckExtraction", entityId: id }, orderBy: { createdAt: "desc" } });
+    expect(acceptAudit.before).toMatchObject({ items: [{ key, decision: null, changeId: first.changeId }] });
+    expect(await deckDb.undoDeckItem(bob, await undoing(key, id))).toMatchObject({ ok: true });
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+  });
+
+  it("retires one SI per call, whatever the form posts", async () => {
+    const id = await own([charter(4, "Widget coaching")], { 4: si(1) });
+    const keys = [...(await items(id)).keys()].filter((k) => /^(missing|retire):/.test(k));
+    const other = [...(await items(id)).values()].find((i) => i.status === "DIFF")!.key;
+    const before = await db.planChange.count({ where: { draftId } });
+    const retirement = { reason: "One reason", effectiveDate: "2026-12-01" };
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([keys[0], `missing:${si(2)}`], id)), retirement })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/one SI at a time/) });
+    expect(await deckDb.acceptDeckItems(admin, { ...(await seen([keys[0], other], id)), retirement })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/one SI at a time/) });
+    expect(await db.planChange.count({ where: { draftId } })).toBe(before);
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+  });
+
+  it("an accept waits for a discard already under way, and is refused by it", async () => {
+    const id = await own([charter(4, "Widget coaching", { target: "T-30" })], { 4: si(1) });
+    const shown = await seen([`${si(1)}:quantTarget`], id);
+    const before = await db.planChange.count({ where: { draftId } });
+    let accepted: ReturnType<typeof deckDb.acceptDeckItems> | null = null;
+    await db.$transaction(async (tx) => {
+      // As discardDeck does, not committed yet when the accept reads the deck.
+      await tx.deckExtraction.updateMany({ where: { id, status: "DRAFT" }, data: { status: "DISCARDED" } });
+      accepted = deckDb.acceptDeckItems(admin, shown);
+      await new Promise((r) => setTimeout(r, 1500));
+    }, { timeout: 30_000 });
+    expect(await accepted!).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/closed/) });
+    expect(await db.deckExtraction.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "DISCARDED", draftId: null });
+    expect(await db.planChange.count({ where: { draftId } })).toBe(before);
+  });
+
+  it("accepts a retired SI's values only with, or after, bringing it back", async () => {
+    expect((await state()).sis[si(4)].retiredAt).toBe("2026-12-01");
+    const id = await own([charter(4, "Another old thing", { target: "T-40", baseline: "B-40" })], { 4: si(4) });
+    const [value, value2, back] = [`${si(4)}:quantTarget`, `${si(4)}:baseline`, `${si(4)}:retiredAt`];
+    expect(await deckDb.acceptDeckItems(admin, await seen([value], id))).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/retired in the draft/) });
+    expect(await deckDb.acceptDeckItems(admin, await seen([value, back], id))).toMatchObject({ ok: true, accepted: 2 });
+    expect((await state()).sis[si(4)]).toMatchObject({ retiredAt: null, fields: { quantTarget: "T-40" } });
+    expect((await items(id)).get(back)).toMatchObject({ current: "Retired 2026-12-01", incoming: "Active again", decision: "APPROVE" });
+    expect(await deckDb.acceptDeckItems(admin, await seen([value2], id))).toMatchObject({ ok: true });
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+  });
+
+  it("refuses to redo a new SI's creation once another creation of it stands", async () => {
+    const id = await own([charter(7, "Twice made thing")], { 7: "new" });
+    const key = "create:slide7";
+    expect(await deckDb.acceptDeckItems(admin, await seen([key], id))).toMatchObject({ ok: true });
+    const first = await undoing(key, id);
+    expect(await deckDb.undoDeckItem(admin, first)).toMatchObject({ ok: true });
+    expect(await deckDb.acceptDeckItems(admin, await seen([key], id))).toMatchObject({ ok: true });
+    expect(await drafts.redoDraftChange(admin, draftId, first.changeId!)).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/source key alpha:twice-made-thing already belongs to/) });
+    expect(Object.values((await state()).sis).filter((s) => s.sourceKey === "alpha:twice-made-thing")).toHaveLength(1);
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+  });
+
+  it("counts an item undone outside the deck page as waiting in the list, as the deck page does", async () => {
+    const id = await own([charter(4, "Widget coaching", { target: "T-50" })], { 4: si(1) });
+    const key = `${si(1)}:quantTarget`;
+    const deck = () => db.deckExtraction.findUniqueOrThrow({ where: { id } });
+    const waiting = async () => (await deckDb.deckWaiting(db as never, [await deck()])).get(id)!;
+    const start = await waiting();
+    expect(start).toBe([...(await items(id)).values()].filter((i) => ["DIFF", "NEW", "RETIRE", "MISSING"].includes(i.status)).length);
+    expect(await deckDb.acceptDeckItems(admin, await seen([key], id))).toMatchObject({ ok: true });
+    expect(await waiting()).toBe(start - 1);
+    expect((await drafts.undoDraftChanges(admin, draftId, [(await undoing(key, id)).changeId!])).ok).toBe(true);
+    expect((await items(id)).get(key)).toMatchObject({ decision: "APPROVE" });
+    expect(await waiting()).toBe(start);
+    const rejected = [...(await items(id)).values()].find((i) => i.status === "MISSING")!.key;
+    expect(await deckDb.rejectDeckItems(admin, { ...(await seen([rejected], id)), decision: "REJECT" })).toMatchObject({ ok: true });
+    expect(await waiting()).toBe(start - 1);
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+    expect((await deckDb.deckWaiting(db as never, [await deck()])).has(id)).toBe(false);
+  });
+
+  it("shows an accepted value as its change made it after a later edit is undone", async () => {
+    const id = await own([charter(4, "Widget coaching", { target: "T-60" })], { 4: si(1) });
+    const key = `${si(1)}:quantTarget`;
+    const was = String(await valueOf(1, "quantTarget"));
+    expect(await deckDb.acceptDeckItems(bob, await seen([key], id))).toMatchObject({ ok: true });
+    const later = await edit(si(1), "quantTarget", "T-60", "T-61");
+    expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+    expect((await items(id)).get(key)).toMatchObject({ current: "T-61", decision: null, changeId: null });
+    expect((await drafts.undoDraftChanges(admin, draftId, later.ok ? later.ids : [])).ok).toBe(true);
+    expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+    expect((await items(id)).get(key)).toMatchObject({ current: was, incoming: "T-60", decision: "APPROVE", decidedBy: "Bob Admin", decidedAt: expect.any(Date) });
+    expect(await deckDb.undoDeckItem(admin, await undoing(key, id))).toMatchObject({ ok: true });
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
   });
 
   it("moves an open deck into the draft with the data step, and puts it back exactly", async () => {

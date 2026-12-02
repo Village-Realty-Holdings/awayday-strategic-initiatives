@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ImportSnapshot } from "./charter-import-plan";
 import type { DeckCharter, DeckContent, DeckMapping } from "./deck-charters";
-import { draftValueHash, effectiveMapping, isProposal, mergeItems, planDeckDraft, retirementSentences, sameProposal, targetOf, type ItemChange, type ItemRow, type Proposal } from "./deck-draft";
+import { draftValueHash, effectiveMapping, isProposal, isWaiting, itemToken, mergeItems, planDeckDraft, proposalState, retirementSentences, sameProposal, targetOf, type ItemChange, type ItemRow, type Proposal } from "./deck-draft";
 import { applyChange, validateChange } from "./plan-draft";
 
 // Test fixtures only: neutral codes and names, not business data.
@@ -78,6 +78,10 @@ describe("the deck compared with the draft", () => {
     s.sis["TEST-SI-001"].retiredReason = "Done";
     const item = by(plan(deck([charter(4, "Widget coaching", "Alpha Growth")]), { 4: "TEST-SI-001" }, { state: s }).items).get("TEST-SI-001:retiredAt");
     expect(item?.change).toEqual({ entity: "INITIATIVE", key: "TEST-SI-001", field: "unretire", before: { retiredAt: "2026-11-01", retiredReason: "Done" }, after: null });
+    // Its values can't be accepted without that; an active SI's can.
+    const d = deck([charter(4, "Widget coaching", "Alpha Growth", { target: "12" })]);
+    expect(by(plan(d, { 4: "TEST-SI-001" }, { state: s }).items).get("TEST-SI-001:quantTarget")).toMatchObject({ problem: expect.stringMatching(/retired in the draft/), unlessWith: "TEST-SI-001:retiredAt" });
+    expect(by(plan(d, { 4: "TEST-SI-001" }).items).get("TEST-SI-001:quantTarget")?.problem).toBeUndefined();
   });
 });
 
@@ -132,9 +136,10 @@ describe("mapping and keys", () => {
 describe("keeping decisions across a recompute", () => {
   const fresh = (over: Partial<Proposal> = {}): Proposal => ({ key: "K:name", slide: 4, subject: "K", target: "K › name", field: "name", current: "a", incoming: "b", status: "DIFF", needsDecision: true, change: null, evidence: { draftValue: draftValueHash("a") }, ...over });
   const row = (over: Partial<ItemRow> = {}): ItemRow => ({ key: "K:name", slide: 4, subject: "K", target: "K › name", field: "name", current: "a", incoming: "b", status: "DIFF", decision: null, decidedBy: null, decidedAt: null, changeId: null, evidence: { draftValue: draftValueHash("a") }, ...over });
-  const change = (over: Partial<ItemChange> = {}): ItemChange => ({ id: "c1", seq: 1, itemKey: "K:name", undone: false, released: false, ...over });
+  const at = new Date("2026-12-01T10:00:00.000Z");
+  const change = (over: Partial<ItemChange> = {}): ItemChange => ({ id: "c1", seq: 1, itemKey: "K:name", undone: false, released: false, field: "name", before: "a", after: "b", by: "Ada", at, ...over });
   const match = fresh({ status: "MATCH", current: "b" });
-  const accepted = row({ decision: "APPROVE", decidedBy: "Ada", changeId: "c1" });
+  const accepted = row({ decision: "APPROVE", decidedBy: "Ada", decidedAt: at, changeId: "c1" });
 
   it("keeps an accepted proposal listed while its change stands, whether the fresh row matches or is gone", () => {
     expect(mergeItems([accepted], [match], [change()])).toEqual([accepted]);
@@ -145,6 +150,15 @@ describe("keeping decisions across a recompute", () => {
     const moved = mergeItems([accepted], [fresh({ current: "z", evidence: { draftValue: draftValueHash("z") } })], [change()]);
     expect(moved).toMatchObject([{ status: "DIFF", current: "z", decision: null, changeId: null }]);
     expect(mergeItems(moved, [match], [change()])).toMatchObject([{ decision: "APPROVE", changeId: "c1" }]);
+  });
+
+  it("shows the accepted row as its change made it, not as a later edit (since undone) left it", () => {
+    const between = row({ current: "z", evidence: { draftValue: draftValueHash("z") } });
+    expect(mergeItems([between], [match], [change()])).toEqual([accepted]);
+    expect(mergeItems([between], [], [change({ field: "strategicArea", before: "ALPHA", after: "BETA" })], { ALPHA: "Alpha Growth", BETA: "Beta Systems" })).toMatchObject([{ current: "Alpha Growth", incoming: "Beta Systems", decidedBy: "Ada" }]);
+    // What was just accepted has no decision of its own yet: its change links it and says who.
+    expect(mergeItems([row()], [match], [change()])).toEqual([accepted]);
+    expect(mergeItems([row({ field: "retire", current: "Active", incoming: "Slide 6 note" })], [], [change({ field: "retire", before: { retiredAt: null, retiredReason: null }, after: { retiredAt: "2026-11-24", retiredReason: "x" } })])).toMatchObject([{ current: "Active", incoming: "Slide 6 note" }]);
   });
 
   it("keeps an undone change on its proposal, and follows the copy a redo made", () => {
@@ -168,5 +182,20 @@ describe("keeping decisions across a recompute", () => {
     expect(sameProposal(row(), fresh({ status: "MATCH" }))).toBe(false);
     expect(sameProposal(row(), fresh({ evidence: { draftValue: draftValueHash("z") } }))).toBe(false);
     expect(sameProposal(row({ evidence: null }), fresh())).toBe(false);
+  });
+
+  it("gives each item a token for what the page showed of it, and only that", () => {
+    const token = itemToken(row());
+    expect(itemToken(fresh())).toBe(token);
+    expect(itemToken(row({ decision: "REJECT", subject: "Renamed", target: "Renamed › name" }))).toBe(token);
+    for (const over of [{ key: "K:other" }, { status: "NEW" }, { current: "z" }, { incoming: "z" }, { evidence: { draftValue: draftValueHash("z") } }, { evidence: null }]) expect(itemToken(row(over))).not.toBe(token);
+    // A new SI's covers the code and pillar it was shown with.
+    const create = { key: "create:slide6", status: "NEW", target: "New initiative TEST-SI-009 under Alpha" };
+    expect(itemToken(row(create))).not.toBe(itemToken(row({ ...create, target: "New initiative TEST-SI-010 under Alpha" })));
+  });
+
+  it("counts a proposal as waiting unless its change stands or it was rejected", () => {
+    expect([proposalState(null, undefined), proposalState("APPROVE", "undone"), proposalState("APPROVE", undefined)].every(isWaiting)).toBe(true);
+    expect([proposalState("APPROVE", "active"), proposalState("APPROVE", "published"), proposalState("REJECT", undefined), proposalState("REJECT", "undone")].some(isWaiting)).toBe(false);
   });
 });

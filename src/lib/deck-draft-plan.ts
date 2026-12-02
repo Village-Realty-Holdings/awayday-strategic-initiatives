@@ -19,17 +19,17 @@ const MAX_ROWS = 5000;
 export const itemRows = (deck: DeckRow): ItemRow[] => deck.items.map((i) => ({ ...i, decision: i.decision as ItemDecision, evidence: i.evidence as ItemEvidence | null }));
 
 /** The draft changes made from a deck's items, in order. */
-export async function deckChanges(tx: Tx, deckId: string, draftId: string): Promise<(ItemChange & { field: string; targetKey: string })[]> {
+export async function deckChanges(tx: Tx, deckId: string, draftId: string): Promise<(ItemChange & { targetKey: string })[]> {
   const rows = await tx.planChange.findMany({
     where: { draftId, deckExtractionId: deckId },
     orderBy: { seq: "desc" },
     take: MAX_ROWS,
-    select: { id: true, seq: true, deckItemKey: true, field: true, targetKey: true, undoneAt: true, releaseId: true },
+    select: { id: true, seq: true, deckItemKey: true, field: true, targetKey: true, before: true, after: true, createdBy: true, createdAt: true, undoneAt: true, releaseId: true },
   });
-  return rows.reverse().map((r) => ({ id: r.id, seq: r.seq, itemKey: r.deckItemKey, field: r.field, targetKey: r.targetKey, undone: r.undoneAt !== null, released: r.releaseId !== null }));
+  return rows.reverse().map((r) => ({ id: r.id, seq: r.seq, itemKey: r.deckItemKey, field: r.field, targetKey: r.targetKey, before: r.before, after: r.after, by: r.createdBy, at: r.createdAt, undone: r.undoneAt !== null, released: r.releaseId !== null }));
 }
 
-export type DeckInDraft = DeckDraftPlan & { loaded: LoadedDraft; plan: { id: string; code: string; title: string }; changes: ItemChange[] };
+export type DeckInDraft = DeckDraftPlan & { loaded: LoadedDraft; plan: { id: string; code: string; title: string }; areaNames: Record<string, string>; changes: Awaited<ReturnType<typeof deckChanges>> };
 
 /** What the deck proposes against the draft as it is now. Reads only. */
 export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, reviewer: string): Promise<DeckInDraft> {
@@ -53,7 +53,8 @@ export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, re
     skipSlides: new Set(deck.items.flatMap((i) => (i.decision === "REJECT" && /^create:slide\d+$/.test(i.key) ? [Number(i.key.slice("create:slide".length))] : []))),
     source: { name: deck.fileName, revision: labels.revision, deckDate: labels.deckDate, reviewedBy: reviewer },
   });
-  return { ...result, loaded, plan, changes };
+  const areaNames = Object.fromEntries(Object.entries(loaded.state.areas).map(([code, f]) => [code, String(f.name ?? code)]));
+  return { ...result, loaded, plan, areaNames, changes };
 }
 
 /** The columns an item row is stored with. */
@@ -87,7 +88,7 @@ export async function refreshInDraft(tx: Tx, deckId: string, draftId: string, re
   const deck = await tx.deckExtraction.findUnique({ where: { id: deckId }, select: DECK_SELECT });
   if (!deck) throw new DraftRefused("Not found.", 404);
   const now = await readDeckInDraft(tx, deck, draftId, reviewer);
-  const rows = mergeItems(itemRows(deck), now.items, now.changes);
+  const rows = mergeItems(itemRows(deck), now.items, now.changes, now.areaNames);
   await writeItems(tx, deckId, rows);
   return { items: rows.length };
 }

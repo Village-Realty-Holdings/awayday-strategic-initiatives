@@ -206,6 +206,17 @@ describe("replay", () => {
     expect(state.sis["TEST-SI-003"].retiredAt).toBeNull();
     expect(original).toEqual(base());
   });
+
+  it("refuses a new SI whose source key another SI has, retired or not", () => {
+    const create = (sourceKey: string | null) => ({ entity: "INITIATIVE" as const, key: "TEST-SI-004", field: "create", before: null, after: { sourceKey, fields: { name: "Again", strategicArea: "BETA", teamLead: "Lee Lead", secondaryLead: "Sam Sponsor" }, tables: { risks: [], dependencies: [], milestones: [] } } });
+    const state = base();
+    expect(applyChange(state, create("alpha:one"))).toBe("The source key alpha:one already belongs to TEST-SI-001.");
+    expect(applyChange(state, create("beta:one"))).toBe("The source key beta:one already belongs to TEST-SI-003.");
+    expect(state).toEqual(base());
+    // Two without one are two SIs.
+    expect(applyChange(state, create(null))).toBeNull();
+    expect(applyChange(state, { ...create(null), key: "TEST-SI-005" })).toBeNull();
+  });
 });
 
 describe("checkStale", () => {

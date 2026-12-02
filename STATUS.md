@@ -15,10 +15,17 @@
   deck**: Keep, Retire… or Map to slide…; nothing retires by omission.
 - **Accept** adds draft changes (source DECK, with the deck, item and slide) in
   one batch, through the draft's own write check (`mayWriteDraft`, not
-  widened). "Accept all" is per SI and leaves retirements out. If the draft's
-  value moved since the proposal was made, the accept is refused as stale.
-  **Reject** only marks the item. An undone change shows "Undone in the draft"
+  widened). "Accept all" is per SI and leaves retirements out (the server takes
+  one retirement per call). **Reject** only marks the item. An undone change shows "Undone in the draft"
   and can be accepted again; a redo moves the item to the new change.
+- **A decision counts only for what that person's page showed** (review round 1).
+  Accept, reject, keep, retire and map post a token of the shown item, and undo
+  its change; if it differs now, the call is refused: "This item changed since
+  you opened the page; refresh and review it again." If the draft moved and the
+  rows are out of date, it asks for Compare first.
+- **An SI retired in the draft:** a deck value for it is accepted only with its
+  "Active again", or after it. A new SI whose source key another SI has is
+  refused, on a redo too. The deck list counts an undone item as waiting.
 - **Provenance:** each item keeps its proposal, its evidence and the change it
   became; the deck is linked to the draft (`draftId`, IN_DRAFT) at the first
   accept, or by the data step.

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { deckWaiting } from "@/lib/deck-draft-db";
 import { planDraftEnabled } from "@/lib/plan-draft-db";
 import { requireAdmin } from "@/lib/session";
 import { PAGE_FRAME, PageHeader } from "@/components/shell/page-header";
@@ -17,8 +18,9 @@ export default async function DecksPage() {
   const decks = await prisma.deckExtraction.findMany({
     orderBy: { createdAt: "desc" },
     take: 50,
-    select: { id: true, fileName: true, status: true, createdBy: true, createdAt: true, appliedAt: true, planCode: true, link: true, _count: { select: { items: { where: { status: { in: ["DIFF", "NEW", "RETIRE", "MISSING"] }, decision: null } } } } },
+    select: { id: true, fileName: true, status: true, createdBy: true, createdAt: true, appliedAt: true, planCode: true, link: true },
   });
+  const waiting = await deckWaiting(prisma, decks);
   return (
     <div className={PAGE_FRAME}>
       <PageHeader
@@ -51,7 +53,7 @@ export default async function DecksPage() {
                     {d.fileName}
                   </Link>
                   <span className="rounded-full bg-surface-2 px-2 py-0.5 text-micro text-ink-muted">{STATUS[d.status] ?? d.status}</span>
-                  {(d.status === "DRAFT" || d.status === "IN_DRAFT") && <span className="text-xs text-ink-muted">{d._count.items} waiting for a decision</span>}
+                  {waiting.has(d.id) && <span className="text-xs text-ink-muted">{waiting.get(d.id)} waiting for a decision</span>}
                   <span className="text-xs text-ink-faint">
                     plan {d.planCode} · uploaded by {d.createdBy ?? "?"} on {d.createdAt.toISOString().slice(0, 10)}
                     {d.appliedAt ? ` · applied ${d.appliedAt.toISOString().slice(0, 10)}` : ""}

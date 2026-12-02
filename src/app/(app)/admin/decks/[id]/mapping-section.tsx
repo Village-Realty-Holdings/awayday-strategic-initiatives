@@ -48,7 +48,7 @@ export function MappingSection({
                     {editable ? (
                       <form action={setMappingAction} className="flex items-center gap-2">
                         <input type="hidden" name="id" value={id} />
-                        <input type="hidden" name="slide" value={c.slide} />
+                        <input type="hidden" name="slide" value={`${c.slide}|${choice}`} />
                         <select name="code" defaultValue={choice} aria-label={`Initiative for slide ${c.slide}`} className="max-w-72 rounded-md border border-border bg-surface px-2 py-1 text-xs text-ink">
                           <option value={NEW_SI}>New initiative</option>
                           {options.map((si) => (
