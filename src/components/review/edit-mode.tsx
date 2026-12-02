@@ -26,7 +26,7 @@ export function EditModeProvider({ locked, children }: { locked: boolean; childr
     if (!editing) return;
     const onKey = (e: KeyboardEvent) => {
       // Escape inside an open dialog closes the dialog, and Escape in the review assistant stays there: neither leaves Edit Mode.
-      if (e.key !== "Escape" || document.querySelector("[data-slot=dialog-content]")) return;
+      if (e.key !== "Escape" || document.querySelector("[data-slot=dialog-content], [data-slot=sheet-content], [data-slot=alert-dialog-content]")) return;
       if (e.target instanceof Element && e.target.closest("#review-chat")) return;
       setEditing(false);
     };
@@ -46,7 +46,7 @@ export function EditModeToggle() {
 }
 
 /** Bottom bar while Edit Mode is on; admins also get the full editor, where months are published. */
-export function EditModeBar({ periodId, periodLabel, canPublish, extra }: { periodId: string; periodLabel: string; canPublish: boolean; /** More controls before Publish (the admins' AI button). */ extra?: ReactNode }) {
+export function EditModeBar({ periodId, periodLabel, canPublish, extra }: { periodId: string; periodLabel: string; canPublish: boolean; /** More controls before Publish (History and changes, the admins' AI button). */ extra?: ReactNode }) {
   const { editing, setEditing, locked } = useEditMode();
   if (!editing) return null;
   return (
@@ -66,7 +66,7 @@ export function EditModeBar({ periodId, periodLabel, canPublish, extra }: { peri
               ? `${periodLabel} is published, so its so-whats, details and SI updates are locked. The plan and pillars can still be edited.`
               : "Click an outlined section to edit it. Measures and financials come from the data loads and can't be edited here; chart points can."}
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {extra}
             {canPublish && (
               <Button asChild variant="ghost" size="sm">

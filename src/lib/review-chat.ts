@@ -5,7 +5,7 @@ import { audit } from "@/lib/audit";
 import { chargeAiCall } from "@/lib/ai-rate-limit";
 import { valueDiff } from "@/lib/assistant-diff";
 import { assistantDraft, loadStaged, stagedText, type AssistantDraft, type StagedCard } from "@/lib/assistant-draft";
-import { attachmentsOf, checkAttachments, CHAT_LIMITS, cut, loadMessages, readResource, readReview, READ_TOOL_LABEL, READ_TOOLS, resourcesText, str, userText, type ChatAttachment, type ChatMessageView } from "@/lib/assistant-reads";
+import { attachmentsOf, checkAttachments, CHAT_LIMITS, CLEARED, cut, loadMessages, readResource, readReview, READ_TOOL_LABEL, READ_TOOLS, resourcesText, sinceCleared, str, userText, type ChatAttachment, type ChatMessageView } from "@/lib/assistant-reads";
 import { draftPrompt, DRAFT_TOOL_LABEL, DRAFT_TOOLS, runDraftTool } from "@/lib/assistant-draft-tools";
 import { dataLine, dataText, HISTORY_RULE, historyMessages as replay, runAssistantTurn, withUserMessage, type AssistantEvent, type ToolOut } from "@/lib/assistant-core";
 import { PERIOD_PATTERN, periodLabel } from "@/lib/review-model";
@@ -77,6 +77,21 @@ export async function loadChat(actor: Actor, period: unknown): Promise<{ ok: tru
       ...(staged ? { staged } : {}),
     },
   };
+}
+
+/**
+ * Clears the admin's own chat for the month: a marker that the panel and Claude
+ * start again from. Nothing is deleted: the messages stay stored, and so do the
+ * suggestions and staged changes, decided or still waiting.
+ */
+export async function clearChat(actor: Actor, period: unknown): Promise<{ ok: true } | Fail> {
+  if (actor.role !== "admin") return fail("The review assistant is for admins.", 403);
+  if (typeof period !== "string" || !PERIOD_PATTERN.test(period)) return fail("Unknown month.");
+  const t = await prisma.reviewChatThread.findUnique({ where: { periodId_userId: { periodId: period, userId: actor.id } }, select: { id: true } });
+  if (!t) return fail("No chat for that month.", 404);
+  await prisma.reviewChatMessage.create({ data: { threadId: t.id, role: CLEARED, text: "Chat cleared." } });
+  await audit(actor.id, "UPDATE", "ReviewChatThread", t.id, { after: { period, cleared: true } });
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -353,7 +368,7 @@ export async function runChatTurn(actor: Actor, period: string, input: { text: u
 
   const draft = await assistantDraft(actor);
   const { system, status } = await context(actor, period, t.id, draft);
-  const messages = withUserMessage(historyMessages(earlier.reverse().map((m) => ({ ...m, attachments: attachmentsOf(m.attachments) }))), userText(text, attachments));
+  const messages = withUserMessage(historyMessages(sinceCleared(earlier).reverse().map((m) => ({ ...m, attachments: attachmentsOf(m.attachments) }))), userText(text, attachments));
 
   const reply = await prisma.reviewChatMessage.create({ data: { threadId: t.id, role: "assistant", text: "" }, select: { id: true } });
   const ctx: Ctx = { actor, period, threadId: t.id, published: status.published, messageId: () => reply.id, draft: draft !== null };

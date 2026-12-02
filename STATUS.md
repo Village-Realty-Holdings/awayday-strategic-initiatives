@@ -1,5 +1,23 @@
 # Status
 
+## Local, not pushed: review assistant and Edit Mode (2026-12-02, branch `feat/review-assistant-edit-mode`, from `fix/review-nav-and-sources` `3ad0862`)
+
+- **AI assistant** button (sparkles) in the review's header; it turns Edit Mode on and opens the
+  assistant. Same people as before: admins, with AI features on and a key.
+- **Clear chat** in the assistant, confirmed in the page. A marker row hides what was said before
+  from the panel and from Claude; nothing is deleted, and suggestions and staged changes stay.
+- **Suggest** on each section the server takes suggestions for: details, reading notes, summary,
+  financials, each pillar and enabler, data notes. It sends one message through the existing chat
+  (same route, rate limit, AI switch); the suggestion still waits for Accept. **Not covered:** the
+  strategy house and SI updates, which a review brief cannot state; that needs server work.
+- **Plan draft** left the sidebar; its pages and `plan.draft` work as before. SI leads (not editors)
+  now reach it only from an SI's draft notice or by URL.
+- **History and changes** in Edit Mode: the draft's Changes and Versions lists in a panel, for
+  editors and admins while `plan.draft` is on. Undo and redo there stay on the review.
+- No schema, migration, dependency, auth, role or rate-limit change. Engineering should review the
+  assistant change (`review-chat.ts`, `assistant-reads.ts`, `review-chat-actions.ts`) and the draft
+  actions' new `stay` (`plan/draft/actions.ts`). Not checked in a browser; no real AI call made.
+
 ## Local, not pushed: review header and section links (2026-12-02, branch `fix/review-nav-and-sources`, from `review/si-full` `c8cded4`)
 
 - The review's header no longer lists the finance files; they stay in **Sources** at the bottom.

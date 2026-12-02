@@ -6,8 +6,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 import { SidebarNav } from "./nav";
 
 describe("SidebarNav", () => {
-  it("shows the plan draft only while it is on", () => {
-    expect(renderToStaticMarkup(<SidebarNav admin />)).not.toContain("/plan/draft");
-    expect(renderToStaticMarkup(<SidebarNav draft />)).toContain('href="/plan/draft"');
+  it("never lists the plan draft: it is reached from Edit Mode on the Strategy Review", () => {
+    expect(renderToStaticMarkup(<SidebarNav ai admin />)).not.toContain("/plan/draft");
   });
 });

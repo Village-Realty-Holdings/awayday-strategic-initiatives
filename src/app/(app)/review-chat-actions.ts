@@ -5,10 +5,10 @@ import { requireApp, requireSession } from "@/lib/session";
 import { loadDraftChat, type DraftChatData } from "@/lib/assistant-draft-chat";
 import { chatOptions, type ChatOptions } from "@/lib/assistant-reads";
 import { addStaged, rejectStaged, type DecideStagedResult } from "@/lib/assistant-draft";
-import { decideSuggestions, loadChat, type ChatData, type DecideSuggestionsResult } from "@/lib/review-chat";
+import { clearChat, decideSuggestions, loadChat, type ChatData, type DecideSuggestionsResult } from "@/lib/review-chat";
 
-// The assistant's server actions. The month's (admins only): load its thread,
-// accept or reject suggestions, add its staged changes to the plan draft or
+// The assistant's server actions. The month's (admins only): load or
+// clear its thread, accept or reject suggestions, add its staged changes to the plan draft or
 // reject them. (The checklist's "accept priority" reuses the Resources action.)
 // The draft's own thread's: the same two, for anyone with app access; who may
 // use it is read from the person's own row. A click on Add to draft is the only
@@ -32,6 +32,13 @@ export async function loadChatAction(period: string): Promise<LoadChatResult> {
   const result = await loadChat(actorOf(session), period);
   if (!result.ok) return { ok: false, error: result.error };
   return { ok: true, data: result.data, options: await chatOptions() };
+}
+
+/** Starts the admin's own chat for the month again; what it suggested or staged stays. */
+export async function clearChatAction(period: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await requireSession({ role: "admin" });
+  const result = await clearChat(actorOf(session), period);
+  return result.ok ? result : { ok: false, error: result.error };
 }
 
 export async function decideSuggestionsAction(period: string, ids: string[], decision: "accept" | "reject"): Promise<DecideSuggestionsResult> {

@@ -31,7 +31,7 @@ vi.mock("@/lib/review-markdown", () => ({ reviewMarkdown: () => m.markdown }));
 vi.mock("@/lib/review-brief-state", () => ({ loadBriefState: vi.fn() }));
 vi.mock("@/lib/review-brief-plan", () => ({ planReviewBrief: vi.fn() }));
 
-import { CHAT_LIMITS, CHAT_TOOLS, decideSuggestions, loadChat, historyMessages, matchesTarget, runChatTurn, runTool, userText, type ChatEvent } from "./review-chat";
+import { CHAT_LIMITS, CHAT_TOOLS, clearChat, decideSuggestions, loadChat, historyMessages, matchesTarget, runChatTurn, runTool, userText, type ChatEvent } from "./review-chat";
 import { valueDiff } from "./assistant-diff";
 
 const admin = { id: "u1", name: "Ada", role: "admin" };
@@ -364,5 +364,48 @@ describe("matchesTarget", () => {
     expect(matchesTarget({ key: "figure:unit_adds|GROW|2026-10", group: "Grow", label: "Unit adds" }, "unit_adds")).toBe(true);
     expect(matchesTarget(row, "Meeting date")).toBe(false);
     expect(matchesTarget(row, "")).toBe(false);
+  });
+});
+
+describe("clearing the chat", () => {
+  const at = new Date("2026-12-02T10:00:00Z");
+  const said = (id: string, role: string, text: string) => ({ id, role, text, attachments: null, toolTrace: null, createdAt: at });
+  // Newest first, as the thread is read.
+  const rows = () => [said("m4", "user", "new question"), said("m3", "cleared", "Chat cleared."), said("m2", "assistant", "old answer"), said("m1", "user", "old question")];
+
+  it("adds a marker and an audit row, and deletes or decides nothing", async () => {
+    m.prisma.reviewChatThread.findUnique.mockResolvedValue({ id: "t1" });
+    expect(await clearChat(admin, "2026-10")).toEqual({ ok: true });
+    expect(m.prisma.reviewChatThread.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { periodId_userId: { periodId: "2026-10", userId: "u1" } } }));
+    expect(m.prisma.reviewChatMessage.create).toHaveBeenCalledWith({ data: { threadId: "t1", role: "cleared", text: "Chat cleared." } });
+    expect(m.prisma.reviewChatSuggestion.updateMany).not.toHaveBeenCalled();
+    expect(m.audit).toHaveBeenCalledWith("u1", "UPDATE", "ReviewChatThread", "t1", { after: { period: "2026-10", cleared: true } });
+  });
+
+  it("is for admins, and only their own chat of a known month", async () => {
+    expect(await clearChat({ ...admin, role: "editor" }, "2026-10")).toMatchObject({ ok: false, status: 403 });
+    expect(await clearChat(admin, "October")).toMatchObject({ ok: false });
+    m.prisma.reviewChatThread.findUnique.mockResolvedValue(null);
+    expect(await clearChat(admin, "2026-10")).toMatchObject({ ok: false, status: 404 });
+    expect(m.prisma.reviewChatMessage.create).not.toHaveBeenCalled();
+  });
+
+  it("shows only what was said since, with the suggestions still there", async () => {
+    m.prisma.reviewPeriod.findUnique.mockResolvedValue({ id: "2026-10" });
+    m.prisma.reviewChatMessage.findMany.mockResolvedValue(rows());
+    m.prisma.reviewChatSuggestion.findMany.mockResolvedValue([{ id: "s1", status: "open", createdAt: at }]);
+    const r = await loadChat(admin, "2026-10");
+    expect(r.ok && r.data.messages.map((x) => x.text)).toEqual(["new question"]);
+    expect(r.ok && r.data.suggestions.map((x) => x.id)).toEqual(["s1"]);
+  });
+
+  it("sends Claude nothing from before", async () => {
+    m.prisma.reviewChatMessage.findMany.mockResolvedValue(rows());
+    m.streamTurn.mockRejectedValue(new Error("stop here"));
+    await runChatTurn(admin, "2026-10", { text: "And now?", attachments: [] }, () => {}).catch(() => {});
+    const sent = JSON.stringify(m.streamTurn.mock.calls[0][0].messages);
+    expect(sent).toContain("new question");
+    expect(sent).toContain("And now?");
+    expect(sent).not.toMatch(/old question|old answer|Chat cleared/);
   });
 });
