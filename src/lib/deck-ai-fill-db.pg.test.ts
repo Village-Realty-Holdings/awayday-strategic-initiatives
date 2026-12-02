@@ -354,6 +354,17 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: true, items: 1 });
   });
 
+  it("says what the calls before a refused store found is saved", async () => {
+    const id = await twoCalls();
+    says([widgets(4)]);
+    mocks.create.mockImplementationOnce(async () => {
+      await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
+      return { model: "claude-sonnet-5-5", usage: {}, content: [{ type: "text", text: JSON.stringify({ fills: [widgets(19)] }) }] };
+    });
+    expect(await fill.fillDeckGaps(person(), id)).toMatchObject({ ok: false, error: "This deck review is closed. The 1 AI value found before that is saved." });
+    expect((await ai(id)).map((i) => i.key)).toEqual([`ai:${si(1)}:baseline`]);
+  });
+
   it("keeps a failed call's error out of the answer, and records the run", async () => {
     const id = await newDeck([slide(4, "Widget coaching")], { 4: si(1) });
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -535,6 +546,50 @@ describe.skipIf(!url)("Fill gaps with AI on real Postgres", () => {
     // Back on, an accept of the blank meets the fill.
     expect(await deckDb.acceptDeckItems(admin, await seen([parser], id))).toMatchObject({ ok: false, status: 409, error: expect.stringContaining(deckDb.STALE) });
     expect(await baseline(2)).toBe("10");
+  });
+
+  it("keeps a rejection of an accepted AI value the draft was edited away from, and then lets the slide's blank back", async () => {
+    await set(2, "10");
+    const id = await newDeck([slide(4, "Gizmo program", { extra: "We make 23 widgets." })], { 4: si(2) });
+    says([{ slide: 4, field: "baseline", value: "23 widgets", quote: "We make 23 widgets." }]);
+    expect(await fill.fillDeckGaps(admin, id)).toMatchObject({ ok: true, items: 1 });
+    const [key, parser] = [`ai:${si(2)}:baseline`, `${si(2)}:baseline`];
+    expect(await deckDb.acceptDeckItems(admin, await seen([key], id))).toMatchObject({ ok: true, accepted: 1 });
+    // Edited by hand afterwards: the AI value is a proposal again, its change still standing.
+    await set(2, "24 by hand");
+    expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+    expect(await open(id, [key])).toEqual([key]);
+    expect(await deckDb.rejectDeckItems(admin, { ...(await seen([key], id)), decision: "REJECT" })).toMatchObject({ ok: true, decided: 1 });
+    expect((await items(id)).get(key)).toMatchObject({ decision: "REJECT", decidedBy: admin.name });
+    expect((await deckDb.refreshDeckDraft(admin, id)).ok).toBe(true);
+    expect((await items(id)).get(key)).toMatchObject({ decision: "REJECT", decidedBy: admin.name });
+    // The slide's blank is listed again, to decide; the draft keeps the hand edit.
+    expect(await open(id, [parser])).toEqual([parser]);
+    expect(await baseline(2)).toBe("24 by hand");
+    // Cleared, it is open again.
+    expect(await deckDb.rejectDeckItems(admin, { ...(await seen([key], id)), decision: "CLEAR" })).toMatchObject({ ok: true });
+    expect((await items(id)).get(key)).toMatchObject({ decision: null });
+    await set(2, "10");
+  });
+
+  it("the deck data step reads the admin AI switch: with AI off it lists the slide's blank beside an open fill", async () => {
+    await set(2, "10");
+    const id = await newDeck([slide(4, "Doohickey program", { extra: "We make 25 widgets." })], { 4: si(2) });
+    says([{ slide: 4, field: "baseline", value: "25 widgets", quote: "We make 25 widgets." }]);
+    expect(await fill.fillDeckGaps(admin, id)).toMatchObject({ ok: true, items: 1 });
+    // As if it were still a live review: the step only moves those.
+    await db.deckExtraction.update({ where: { id }, data: { status: "DRAFT", draftId: null } });
+    const step = await import("./deck-draft-step");
+    const keys = async () => {
+      const plan = await db.$transaction((tx) => step.planStep(tx as never, { planCode: code, revision: "v3", deckId: id, remaps: [], by: "Test" }));
+      return plan.kind === "write" ? plan.rows.map((r) => r.key) : plan;
+    };
+    const parser = `${si(2)}:baseline`;
+    expect(await keys()).not.toContain(parser);
+    await aiSwitch("off");
+    expect(await keys()).toContain(parser);
+    await aiSwitch("on");
+    await db.deckExtraction.update({ where: { id }, data: { status: "DISCARDED" } });
   });
 
   it("answers that the draft changed, and takes the accept after comparing again, when a pillar was renamed elsewhere", async () => {

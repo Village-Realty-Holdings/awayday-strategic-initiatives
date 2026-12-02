@@ -6,6 +6,9 @@ import { DECK_SELECT, itemData, itemRows, readDeckInDraft, writeItems, type Deck
 import { lock, type Tx } from "./plan-draft-load";
 import { stableJson } from "./plan-draft";
 
+// Not imported from ./ai-features: that module loads the app's Prisma client, and the CLI passes its own.
+const AI_FEATURES_SETTING_KEY = "ai.features";
+
 // ---------------------------------------------------------------------------
 // The data step that moves an open deck review into the plan draft (design §4
 // and §8; PR P5): remap its reviewed slides, compare it with the draft, and
@@ -59,7 +62,10 @@ export async function planStep(tx: Tx, input: StepInput): Promise<StepPlan> {
 
   const content = deck.content as unknown as DeckContent;
   const mapping: DeckMapping = { ...(deck.mapping as DeckMapping) };
-  const first = await readDeckInDraft(tx, deck, draft.id, input.by);
+  // The admin AI switch, as the app reads it (a missing or unknown value means on); the API key is the Worker's, not visible here.
+  const switchRow = await tx.setting.findUnique({ where: { key: AI_FEATURES_SETTING_KEY }, select: { value: true } });
+  const aiOn = !(typeof switchRow?.value === "string" && switchRow.value.replace(/"/g, "").trim() === "off");
+  const first = await readDeckInDraft(tx, deck, draft.id, input.by, { aiOn });
   for (const r of input.remaps) {
     const charter = content.charters.find((c) => c.slide === r.slide);
     if (charter?.name !== r.charter) return refuse(`slide ${r.slide} is ${charter ? `“${charter.name}”` : "not a charter"}, not “${r.charter}”`);
@@ -72,7 +78,7 @@ export async function planStep(tx: Tx, input: StepInput): Promise<StepPlan> {
   }
   if (deck.items.some((i) => i.changeId)) return refuse("some of the deck's items already have a draft change");
 
-  const now = await readDeckInDraft(tx, { ...deck, mapping }, draft.id, input.by);
+  const now = await readDeckInDraft(tx, { ...deck, mapping }, draft.id, input.by, { aiOn });
   const previous = itemRows(deck);
   const rows = mergeItems(previous, now.items, now.changes, now.areaNames);
   const decidedBefore = previous.filter((r) => r.decision).length;

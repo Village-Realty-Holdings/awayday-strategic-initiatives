@@ -5,7 +5,10 @@
 - **Built locally for Angel to test first;** no push, PR or production step, no
   schema change, no new dependency. Builds on P5 (`stable/si-p5`) and A-1
   (`deck-ai-fill.ts`; only its batching changed). The model is mocked in every
-  test: no real API call was made. Review round 1 (1 medium, 3 lows) is fixed.
+  test: no real API call was made. Review round 1 (1 medium, 3 lows) is fixed;
+  so is round 2's medium (a rejection after a hand edit didn't stick) and two of
+  its lows (the data step reads the AI switch; a refused store says what earlier
+  calls saved).
 - **Fill gaps with AI** (admins, `plan.draft` on, AI features on; never on
   upload): Claude is asked only about charter fields the parser left blank,
   up to ten slides and 30 blank fields a call, from the stored .pptx read again
@@ -22,7 +25,9 @@
   for the same field: not while the draft holds the fill's value, published or
   not, nor while the fill is open. Reject the fill and the blank is a proposal
   again; with AI off, Compare with the draft again lists it as before. AI items
-  survive every refresh, follow their slide when it is mapped again, and keep a rejection while value and quote are the same. The page's
+  survive every refresh, follow their slide when it is mapped again, and keep a rejection while value and quote are the same,
+  also when the value was accepted, then edited away by hand and then rejected
+  (any deck item: a rejection made after its standing change stands). The page's
   token covers the target, slide and quote too; a target that moved (a pillar
   renamed in the draft) answers "compare again", as it does for a new SI.
 - **Accept** is one at a time, refused otherwise on the server; the change is

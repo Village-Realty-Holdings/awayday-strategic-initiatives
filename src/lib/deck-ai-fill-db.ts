@@ -145,7 +145,8 @@ export async function fillDeckGaps(actor: Actor, id: unknown, bucket?: Bucket): 
     }
     run.calls++;
     const saved = await store(answer.fills, answer.dropped);
-    if (!saved.ok) return saved;
+    // What earlier calls found is stored: say so beside the refusal.
+    if (!saved.ok) return run.items > 0 ? { ...saved, error: `${saved.error} The ${run.items} AI ${run.items === 1 ? "value" : "values"} found before that ${run.items === 1 ? "is" : "are"} saved.` } : saved;
     run.items += saved.items;
     run.dropped += answer.dropped;
     stopped = answer.stopped;

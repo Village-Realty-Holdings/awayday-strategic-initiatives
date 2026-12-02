@@ -319,6 +319,19 @@ describe("keeping decisions across a recompute", () => {
     expect(mergeItems([row({ changeId: "c1" })], [match], [change({ undone: true }), change({ id: "c2", seq: 2 })])).toMatchObject([{ decision: "APPROVE", changeId: "c2" }]);
   });
 
+  it("keeps a rejection made after a standing change the draft moved away from, but not one the change came after", () => {
+    const moved = fresh({ current: "z", evidence: { draftValue: draftValueHash("z") } });
+    const later = row({ current: "z", evidence: { draftValue: draftValueHash("z") }, decision: "REJECT", decidedBy: "Bo", decidedAt: new Date(at.getTime() + 1000) });
+    expect(mergeItems([later], [moved], [change()])).toMatchObject([{ status: "DIFF", decision: "REJECT", decidedBy: "Bo", changeId: null }]);
+    expect(mergeItems([later], [moved], [change({ released: true })])).toMatchObject([{ decision: "REJECT" }]);
+    // A rejection from before the change (accepted again since) doesn't come back.
+    expect(mergeItems([{ ...later, decidedAt: new Date(at.getTime() - 1000) }], [moved], [change()])).toMatchObject([{ decision: null }]);
+    // Nor once the slide says something else.
+    expect(mergeItems([later], [{ ...moved, incoming: "c" }], [change()])).toMatchObject([{ decision: null }]);
+    // Back at the change's value, the change stands for it again.
+    expect(mergeItems([later], [match], [change()])).toMatchObject([{ decision: "APPROVE", changeId: "c1" }]);
+  });
+
   it("keeps a rejection while the proposal is the same, and an approval made before the draft (still to accept)", () => {
     const no = row({ decision: "REJECT", decidedBy: "Ada" });
     expect(mergeItems([no], [fresh()], [])).toMatchObject([{ decision: "REJECT", decidedBy: "Ada" }]);

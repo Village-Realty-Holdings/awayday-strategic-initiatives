@@ -310,7 +310,7 @@ export function planDeckDraft(opts: {
   source: DeckSource;
   /** What the AI filled in, kept on the deck's items. */
   fills?: readonly AiFill[];
-  /** The stored rows a person rejected (none with a standing change), by key. */
+  /** The stored rows a person rejected (none with a standing change older than the rejection), by key. */
   rejected?: ReadonlyMap<string, Shown>;
   /** False while AI features are off: an open fill is hidden then, so the parser's blank is proposed as before. */
   aiOn?: boolean;
@@ -496,6 +496,8 @@ export const itemToken = (i: Seen) =>
     .digest("hex")
     .slice(0, 32);
 /** A decision carries over while the proposal is the same; one made before the draft, while its text is. */
+/** A rejection made after the item's standing change (a redo, the change made after it, does not count). */
+export const rejectedSince = (p: { decision: string | null; decidedAt: Date | null }, c: { at: Date }) => p.decision === "REJECT" && p.decidedAt !== null && p.decidedAt.getTime() > c.at.getTime();
 const carriesOver = (p: Shown, f: Shown) => sameText(p, f) && (draftValueOf(p.evidence) === null || draftValueOf(p.evidence) === draftValueOf(f.evidence));
 
 /** What an accepted proposal set, as its row shows it: from what its change replaced to what it set. */
@@ -515,8 +517,10 @@ function changeText(p: ItemRow, c: ItemChange, areaNames: Readonly<Record<string
  * - one whose value the draft moved away from is a proposal again;
  * - one whose change was undone is a proposal again and keeps its change, so it
  *   shows "undone in the draft";
- * - a rejection stands while the proposal is the same; so does an approval made
- *   before the draft (no change yet), which still has to be accepted.
+ * - a rejection stands while the proposal is the same, also beside a standing
+ *   change when it was made after it (the draft moved away, then a person
+ *   rejected the deck's value); so does an approval made before the draft (no
+ *   change yet), which still has to be accepted.
  */
 export function mergeItems(previous: readonly ItemRow[], fresh: readonly Proposal[], changes: readonly ItemChange[], areaNames: Readonly<Record<string, string>> = {}): ItemRow[] {
   const before = new Map(previous.map((p) => [p.key, p]));
@@ -539,7 +543,10 @@ export function mergeItems(previous: readonly ItemRow[], fresh: readonly Proposa
     const row: ItemRow = { key: f.key, slide: f.slide, subject: f.subject, target: f.target, field: f.field, current: f.current, incoming: f.incoming, status: f.status, decision: null, decidedBy: null, decidedAt: null, changeId: null, ...(f.origin === "AI" ? { origin: "AI" } : {}), evidence: f.evidence };
     if (c && !c.undone) {
       // Accepted: the draft holds the deck's value, so the fresh row only matches.
-      out.push(p && isProposal(p.status) && !isProposal(f.status) ? keep(p, c) : row);
+      if (p && isProposal(p.status) && !isProposal(f.status)) out.push(keep(p, c));
+      // The draft moved away from it since, and a person rejected it after that: the rejection stands.
+      else if (p && isProposal(f.status) && carriesOver(p, f) && rejectedSince(p, c)) out.push({ ...row, decision: "REJECT", decidedBy: p.decidedBy, decidedAt: p.decidedAt });
+      else out.push(row);
       continue;
     }
     if (p && isProposal(f.status) && carriesOver(p, f)) {

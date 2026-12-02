@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { deckLabels, type DeckContent, type DeckMapping } from "./deck-charters";
-import { fillsOf, mergeItems, planDeckDraft, type AiFill, type DeckDraftPlan, type ItemChange, type ItemDecision, type ItemEvidence, type ItemRow } from "./deck-draft";
+import { fillsOf, mergeItems, planDeckDraft, rejectedSince, type AiFill, type DeckDraftPlan, type ItemChange, type ItemDecision, type ItemEvidence, type ItemRow } from "./deck-draft";
 import { DraftRefused, loadDraft, type LoadedDraft, type Tx } from "./plan-draft-load";
 
 // ---------------------------------------------------------------------------
@@ -46,7 +46,8 @@ export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, re
   const live = await tx.initiative.findMany({ where: { code: { startsWith: prefix } }, take: MAX_ROWS, select: { code: true } });
   const created = await tx.planChange.findMany({ where: { draftId, entity: "INITIATIVE", field: "create" }, take: MAX_ROWS, select: { targetKey: true } });
   const labels = deckLabels(deck.fileName);
-  const standing = new Set(changes.filter((c) => !c.undone).map((c) => c.itemKey));
+  // The latest standing change per item: a rejection made after it still counts (mergeItems).
+  const standing = new Map(changes.filter((c) => !c.undone && c.itemKey).map((c) => [c.itemKey!, c]));
   const result = planDeckDraft({
     deck: deck.content as unknown as DeckContent,
     mapping: deck.mapping as DeckMapping,
@@ -57,7 +58,7 @@ export async function readDeckInDraft(tx: Tx, deck: DeckRow, draftId: string, re
     skipSlides: new Set(deck.items.flatMap((i) => (i.decision === "REJECT" && /^create:slide\d+$/.test(i.key) ? [Number(i.key.slice("create:slide".length))] : []))),
     source: { name: deck.fileName, revision: labels.revision, deckDate: labels.deckDate, reviewedBy: reviewer },
     fills: [...fillsOf(deck.items), ...(opts.added ?? [])],
-    rejected: new Map(deck.items.filter((i) => i.decision === "REJECT" && !standing.has(i.key)).map((i) => [i.key, i])),
+    rejected: new Map(deck.items.filter((i) => i.decision === "REJECT" && (!standing.has(i.key) || rejectedSince(i, standing.get(i.key)!))).map((i) => [i.key, i])),
     aiOn: opts.aiOn,
   });
   const areaNames = Object.fromEntries(Object.entries(loaded.state.areas).map(([code, f]) => [code, String(f.name ?? code)]));
