@@ -11,6 +11,7 @@ import { audit } from "@/lib/audit";
 import { deleteAttachment } from "@/lib/storage";
 import { parseDollars } from "@/lib/initiatives";
 import { initiativeOwnerMatches } from "@/lib/review-model";
+import { normalizeLeads } from "@/lib/lead-names";
 import { diffRows, parseDependencyRows, parseMilestoneRows, parseRiskRows, splitByWhen } from "@/lib/charter-rows";
 import * as edits from "@/lib/initiative-edits";
 import { CHARTER_RULES } from "@/lib/charter-export";
@@ -31,7 +32,8 @@ function money(fd: FormData, key: string): number | null {
 function parseFields(fd: FormData) {
   return {
     name: str(fd, "name") ?? "Untitled initiative",
-    teamLead: str(fd, "teamLead"),
+    // One or more people, stored "A / B / C".
+    teamLead: normalizeLeads(str(fd, "teamLead")),
     secondaryLead: str(fd, "secondaryLead"),
     valueWhenComplete: str(fd, "valueWhenComplete"),
     quantMetric: str(fd, "quantMetric"),

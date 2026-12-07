@@ -7,6 +7,7 @@ import { str } from "@/lib/form";
 import { audit } from "@/lib/audit";
 import { flash } from "@/lib/flash";
 import { requireAdmin } from "@/lib/session";
+import { renameInLeads } from "@/lib/lead-names";
 
 
 // True if a DIFFERENT roster member already uses this email. Pointing two rows
@@ -19,6 +20,17 @@ async function emailTakenByOther(email: string | null, selfId: string | null): P
     select: { id: true },
   });
   return Boolean(other);
+}
+
+// Owners are stored as names, so a renamed person keeps their SIs: the SI lead
+// (which may list several people, "A / B / C") and the ELT sponsor.
+async function relinkRenamedPerson(before: string, after: string) {
+  const led = await prisma.initiative.findMany({ where: { teamLead: { contains: before, mode: "insensitive" } }, select: { id: true, teamLead: true } });
+  for (const si of led) {
+    const renamed = renameInLeads(si.teamLead, before, after);
+    if (renamed && renamed !== si.teamLead) await prisma.initiative.update({ where: { id: si.id }, data: { teamLead: renamed } });
+  }
+  await prisma.initiative.updateMany({ where: { secondaryLead: before }, data: { secondaryLead: after } });
 }
 
 export async function createRosterMember(formData: FormData) {
@@ -58,8 +70,7 @@ export async function updateRosterMember(formData: FormData) {
   // Owners are stored as the person's name, so keep initiatives linked when a person is
   // renamed — relink BOTH the primary lead and the secondary lead (#29: secondary was missed).
   if (after.name !== before.name) {
-    await prisma.initiative.updateMany({ where: { teamLead: before.name }, data: { teamLead: after.name } });
-    await prisma.initiative.updateMany({ where: { secondaryLead: before.name }, data: { secondaryLead: after.name } });
+    await relinkRenamedPerson(before.name, after.name);
     revalidatePath("/scorecard");
     revalidatePath("/admin/initiatives");
   }
@@ -96,8 +107,7 @@ export async function upsertPersonDetails(formData: FormData) {
       data: { name, email: email ?? before.email, position, department },
     });
     if (after.name !== before.name) {
-      await prisma.initiative.updateMany({ where: { teamLead: before.name }, data: { teamLead: after.name } });
-      await prisma.initiative.updateMany({ where: { secondaryLead: before.name }, data: { secondaryLead: after.name } });
+      await relinkRenamedPerson(before.name, after.name);
       revalidatePath("/scorecard");
       revalidatePath("/admin/initiatives");
     }

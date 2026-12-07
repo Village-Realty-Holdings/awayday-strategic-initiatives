@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
-import { Sparkles, Loader2, TriangleAlert } from "@/components/icons";
+import { Sparkles, Loader2, TriangleAlert, X } from "@/components/icons";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { draftFromName } from "@/app/(app)/ai-actions";
 import { CharterRowsEditor } from "@/components/charter-rows-editor";
 import type { DependencyRow, MilestoneRow, RiskRow } from "@/lib/charter-rows";
 import type { FormField, ShownCharter } from "@/lib/plan-draft-form";
+import { joinLeads, splitLeads } from "@/lib/lead-names";
 
 // CIM driver → ID prefix (source: Tracker). Drives auto-generated codes.
 const CIM_TO_PREFIX: Record<string, string> = {
@@ -177,7 +178,7 @@ export function InitiativeForm({
           <PersonSelect name="secondaryLead" required={keep("secondaryLead")} value={i?.secondaryLead} options={ownerOptions} empty="— none —" />
         </Field>
         <Field label="SI lead">
-          <PersonSelect name="teamLead" required={keep("teamLead")} value={i?.teamLead} options={ownerOptions} empty="— unassigned —" />
+          <LeadsPicker name="teamLead" required={keep("teamLead")} value={i?.teamLead} options={ownerOptions} />
         </Field>
       </section>
 
@@ -321,6 +322,56 @@ function PersonSelect({ name, value, options, empty, required }: { name: string;
       {value && !options.includes(value) && <option value={value}>{value}</option>}
       {options.map((o) => <option key={o} value={o}>{o}</option>)}
     </NativeSelect>
+  );
+}
+
+/**
+ * The SI lead: one or more people from the directory, posted as one value
+ * ("A / B / C"). A stored name missing from the directory is kept until removed.
+ * When the draft must keep a lead (`required`), the last name can't be removed.
+ */
+function LeadsPicker({ name, value, options, required }: { name: string; required?: boolean; value?: string | null; options: string[] }) {
+  const [leads, setLeads] = useState(() => splitLeads(value));
+  const chosen = new Set(leads.map((n) => n.toLowerCase()));
+  const addable = options.filter((o) => !chosen.has(o.toLowerCase()));
+  const lockLast = Boolean(required) && leads.length === 1;
+  return (
+    <div className="grid gap-1.5" data-leads-picker>
+      <input type="hidden" name={name} value={joinLeads(leads) ?? ""} />
+      {leads.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5" aria-label="SI leads">
+          {leads.map((lead) => (
+            <li key={lead} className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2/50 py-0.5 pl-2 pr-1 text-sm text-ink">
+              {lead}
+              {!options.includes(lead) && <span className="text-note text-ink-faint">(not in People)</span>}
+              <button
+                type="button"
+                onClick={() => setLeads((all) => all.filter((n) => n !== lead))}
+                disabled={lockLast}
+                aria-label={`Remove ${lead}`}
+                title={lockLast ? "The draft keeps at least one lead" : `Remove ${lead}`}
+                className="rounded p-0.5 text-ink-muted hover:bg-surface-2 hover:text-ink disabled:opacity-40"
+              >
+                <X size={12} aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-ink-faint">Unassigned</p>
+      )}
+      <NativeSelect
+        aria-label="Add an SI lead"
+        value=""
+        onChange={(e) => {
+          const pick = e.target.value;
+          if (pick) setLeads((all) => [...all, pick]);
+        }}
+      >
+        <option value="">{leads.length ? "+ Add another lead" : "+ Add a lead"}</option>
+        {addable.map((o) => <option key={o} value={o}>{o}</option>)}
+      </NativeSelect>
+    </div>
   );
 }
 

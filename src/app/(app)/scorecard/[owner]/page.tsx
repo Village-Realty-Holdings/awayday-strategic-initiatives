@@ -7,6 +7,7 @@ import { formatDateDay, formatMoney, pace } from "@/lib/initiatives";
 import { InitiativesTable, type InitiativeRow, NewInitiativeButton } from "@/components/initiatives-table";
 import { PAGE_FRAME, PageHeader, Stat } from "@/components/shell/page-header";
 import { siLabel } from "@/lib/si-label";
+import { splitLeads } from "@/lib/lead-names";
 
 export const dynamic = "force-dynamic";
 
@@ -29,10 +30,11 @@ export default async function OwnerPage({ params }: { params: Promise<{ owner: s
   const editable = canEdit(session.user.role);
   const owner = decodeURIComponent(rawOwner);
 
-  const [initiatives, person] = await Promise.all([
+  const [found, person] = await Promise.all([
     prisma.initiative.findMany({
+      // An SI may have several leads ("A / B / C"): find the ones naming this person, then keep exact matches.
       where: await activePlanInitiativeWhere(
-        owner === UNASSIGNED ? { OR: [{ teamLead: null }, { teamLead: "" }] } : { teamLead: owner },
+        owner === UNASSIGNED ? { OR: [{ teamLead: null }, { teamLead: "" }] } : { teamLead: { contains: owner, mode: "insensitive" } },
       ),
       orderBy: { code: "asc" },
       select: {
@@ -47,6 +49,8 @@ export default async function OwnerPage({ params }: { params: Promise<{ owner: s
       ? null
       : prisma.rosterMember.findFirst({ where: { name: owner }, select: { position: true, department: true } }),
   ]);
+
+  const initiatives = owner === UNASSIGNED ? found : found.filter((i) => splitLeads(i.teamLead).some((n) => n.toLowerCase() === owner.toLowerCase()));
 
   // Unknown owner with no work: nothing to show.
   if (!person && initiatives.length === 0) notFound();

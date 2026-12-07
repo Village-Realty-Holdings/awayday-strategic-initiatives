@@ -7,6 +7,7 @@ import type { InitiativeStatus, Quadrant } from "@/generated/prisma/client";
 import { Button } from "@/components/ui/button";
 import { FilterSelect } from "@/components/filter-select";
 import { Eye } from "@/components/icons";
+import { splitLeads } from "@/lib/lead-names";
 
 export type GanttRow = {
   id: string;
@@ -64,7 +65,7 @@ export function GanttChart({
     () =>
       rows.filter(
         (r) =>
-          (!owner || r.teamLead === owner) &&
+          (!owner || splitLeads(r.teamLead).includes(owner)) &&
           (!cim || r.cimDriver === cim) &&
           matchesStatusFilter(r.status, status) &&
           (!quadrant || r.quadrant === quadrant),
