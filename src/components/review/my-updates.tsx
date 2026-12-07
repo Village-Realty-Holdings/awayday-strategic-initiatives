@@ -20,11 +20,12 @@ import type { InitiativeStatus } from "@/generated/prisma/client";
 import { groupItemsBySi, periodLabel as periodLabelFor } from "@/lib/review-model";
 import { SiStatusPicker } from "./status";
 
-export type MyItem = { id: string; kind: "milestone" | "action"; siId: string; siCode: string; siName: string; text: string; dueLabel: string; done: boolean; pastDue: boolean };
+export type MyItem = { id: string; kind: "milestone" | "action"; siId: string; /** The SI's name with its pillar: "New Units - BDM coaching and enablement". */ siName: string; text: string; dueLabel: string; done: boolean; pastDue: boolean };
 export type MySiRow = {
   id: string;
-  shortCode: string;
   name: string;
+  /** The name with its pillar, for lists outside the pillar's own section. */
+  label: string;
   areaName: string;
   updated: boolean;
   status: InitiativeStatus | null;
@@ -65,12 +66,11 @@ export function ItemChecklist({ title, items }: { title: string; items: MyItem[]
           const si = group.items[0];
           const open = group.items.filter((i) => !(ticked[i.id] ?? i.done)).length;
           return (
-            <section key={group.siId} aria-label={`${si.siCode} ${si.siName}`}>
+            <section key={group.siId} aria-label={si.siName}>
               <div className="mb-1 flex flex-wrap items-center gap-2 border-b border-border/70 pb-1 text-xs font-semibold text-ink">
-                <Link href={`/initiatives/${group.siId}`} aria-label={`Open ${si.siCode} ${si.siName}`} className="tabular text-micro text-navy underline underline-offset-2 hover:text-navy-deep">
-                  {si.siCode}
+                <Link href={`/initiatives/${group.siId}`} aria-label={`Open ${si.siName}`} className="min-w-0 text-navy underline underline-offset-2 hover:text-navy-deep">
+                  {si.siName}
                 </Link>
-                <span className="min-w-0">{si.siName}</span>
                 <span className="ml-auto font-normal text-ink-faint">{open === 0 ? "All done" : `${open} open`}</span>
               </div>
               <ul className="flex flex-col gap-1.5">
@@ -231,7 +231,6 @@ export function SiUpdateDialog({ row, period, asOf, locked }: { row: MySiRow; pe
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader className="pr-8">
             <DialogTitle>
-              <span className="tabular mr-2 text-xs font-normal text-ink-faint">{row.shortCode}</span>
               {row.name}
             </DialogTitle>
             <DialogDescription>{row.areaName} · {periodLabelFor(period)} update</DialogDescription>

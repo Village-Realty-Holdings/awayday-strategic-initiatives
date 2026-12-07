@@ -17,8 +17,11 @@ import { cn } from "@/lib/utils";
 
 export type InitiativeRow = {
   id: string;
+  /** The SI's key; not shown, but it keeps the default order and still finds an SI in search. */
   code: string;
   name: string;
+  /** The name with its pillar: "New Units - BDM coaching and enablement". */
+  label: string;
   cimDriver: string | null;
   teamLead: string | null;
   supports: string | null;
@@ -78,7 +81,7 @@ export function InitiativesTable({
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const out = rows.filter((r) => {
-      if (needle && !`${r.code} ${r.name} ${r.teamLead ?? ""} ${r.cimDriver ?? ""} ${formatTeam(r.supports)}`.toLowerCase().includes(needle)) return false;
+      if (needle && !`${r.code} ${r.label} ${r.teamLead ?? ""} ${r.cimDriver ?? ""} ${formatTeam(r.supports)}`.toLowerCase().includes(needle)) return false;
       if (owner && r.teamLead !== owner) return false;
       if (!matchesStatusFilter(r.status, status)) return false;
       if (quadrant && r.quadrant !== quadrant) return false;
@@ -111,7 +114,7 @@ export function InitiativesTable({
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Input size="sm" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, code, lead, driver…" className="w-56" />
+        <Input size="sm" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, pillar, lead, driver…" className="w-56" />
         {groups.length > 0 && (
           <NativeSelect size="sm" value={group} onChange={(e) => setGroup(e.target.value)} className="px-2.5">
             <option value="">Group: all</option>
@@ -157,9 +160,8 @@ export function InitiativesTable({
               className="group focus-visible:bg-surface-2/60 focus-visible:shadow-[inset_3px_0_0_var(--color-navy)] focus-visible:outline-none"
             >
               <TableCell className="py-3 pl-4">
-                <div className="flex items-baseline gap-2 whitespace-nowrap">
-                  <span className="tabular shrink-0 text-note text-ink-faint">{i.code}</span>
-                  <Link href={`/initiatives/${i.id}`} tabIndex={-1} className="font-medium text-ink group-hover:text-navy-deep">{i.name}</Link>
+                <div className="whitespace-nowrap">
+                  <Link href={`/initiatives/${i.id}`} tabIndex={-1} className="font-medium text-ink group-hover:text-navy-deep">{i.label}</Link>
                 </div>
                 {i.cimDriver && <span className="mt-0.5 block text-xs text-ink-muted">{i.cimDriver}</span>}
               </TableCell>

@@ -5,6 +5,7 @@ import { requireAppEditor } from "@/lib/app-guards";
 import { prisma } from "@/lib/prisma";
 import { CimForm } from "@/components/cim-form";
 import { createCimRisk } from "@/app/(app)/risks/actions";
+import { labelledSi, SI_LABEL_SELECT } from "@/lib/si-label";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export default async function NewCimRiskPage({ searchParams }: { searchParams: P
   await requireAppEditor();
   const { error } = await searchParams;
   const [initiatives, risks, roster] = await Promise.all([
-    prisma.initiative.findMany({ select: { id: true, code: true, name: true }, orderBy: { code: "asc" } }),
+    prisma.initiative.findMany({ select: SI_LABEL_SELECT, orderBy: { code: "asc" } }).then((rows) => rows.map(labelledSi)),
     prisma.cimRisk.findMany({ select: { code: true } }),
     prisma.rosterMember.findMany({ select: { name: true }, orderBy: { name: "asc" } }),
   ]);

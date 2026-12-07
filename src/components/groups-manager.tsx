@@ -187,8 +187,8 @@ function GroupCard({ group: g, editable, onEdit }: { group: Group; editable: boo
                 variant="outline"
                 className="bg-surface-2/40 text-note font-normal transition-colors hover:border-navy/40 hover:text-ink"
               >
-                <Link href={`/initiatives/${m.id}`} title={`${m.code} ${m.name}`}>
-                  <span className="tabular text-ink-faint">{m.code}</span> <span className="max-w-[240px] truncate">{m.name}</span>
+                <Link href={`/initiatives/${m.id}`} title={m.name}>
+                  <span className="max-w-[280px] truncate">{m.name}</span>
                 </Link>
               </Badge>
             </li>

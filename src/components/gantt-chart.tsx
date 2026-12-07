@@ -10,8 +10,8 @@ import { Eye } from "@/components/icons";
 
 export type GanttRow = {
   id: string;
-  code: string;
-  name: string;
+  /** "New Units - BDM coaching and enablement". */
+  label: string;
   teamLead: string | null;
   cimDriver: string | null;
   quadrant: Quadrant;
@@ -23,7 +23,7 @@ export type GanttRow = {
   derived: boolean;
 };
 
-export type UnscheduledInitiative = { id: string; code: string; name: string; teamLead: string | null };
+export type UnscheduledInitiative = { id: string; label: string; teamLead: string | null };
 
 const QUADRANTS = Object.keys(QUADRANT_META) as Quadrant[];
 
@@ -48,11 +48,11 @@ export function GanttChart({
   const [quadrant, setQuadrant] = useState("");
   const [milestoneNotice, setMilestoneNotice] = useState("");
 
-  function scrollToMilestone(initiativeId: string, code: string) {
+  function scrollToMilestone(initiativeId: string, label: string) {
     const milestone = Array.from(document.querySelectorAll<HTMLElement>("[data-timeline-initiative]"))
       .find((element) => element.dataset.timelineInitiative === initiativeId);
     if (!milestone) {
-      setMilestoneNotice(`No milestones for ${code} match the milestone filters below.`);
+      setMilestoneNotice(`No milestones for ${label} match the milestone filters below.`);
       return;
     }
     setMilestoneNotice("");
@@ -138,16 +138,13 @@ export function GanttChart({
             >
             <button
               type="button"
-              onClick={() => scrollToMilestone(i.id, i.code)}
-              aria-label={`Jump to first listed milestone for ${i.code} ${i.name}`}
-              title={`${i.code} · ${i.name}\nLead: ${i.teamLead ?? "Unassigned"}\nStatus: ${statusDisplay(i.status).label} (${Math.round(i.pct * 100)}%)${i.derived ? "\nDates from milestones (no start/target set)" : ""}`}
+              onClick={() => scrollToMilestone(i.id, i.label)}
+              aria-label={`Jump to first listed milestone for ${i.label}`}
+              title={`${i.label}\nLead: ${i.teamLead ?? "Unassigned"}\nStatus: ${statusDisplay(i.status).label} (${Math.round(i.pct * 100)}%)${i.derived ? "\nDates from milestones (no start/target set)" : ""}`}
               className="grid w-full cursor-pointer grid-cols-[240px_1fr] items-center gap-3 py-2 pr-4 text-left transition-colors hover:bg-surface-2/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-navy"
             >
               <div className="min-w-0 pl-4 pr-9">
-                <span className="flex items-baseline gap-1.5">
-                  <span className="tabular shrink-0 text-micro text-ink-faint">{i.code}</span>
-                  <span className="truncate text-xs text-ink">{i.name}</span>
-                </span>
+                <span className="block truncate text-xs text-ink">{i.label}</span>
                 {i.teamLead && <span className="truncate text-micro text-ink-faint">{i.teamLead}</span>}
               </div>
               <div className="relative h-6">
@@ -166,7 +163,7 @@ export function GanttChart({
             </button>
             <Link
               href={`/initiatives/${i.id}`}
-              aria-label={`View details for ${i.code} ${i.name}`}
+              aria-label={`View details for ${i.label}`}
               title="View initiative details"
               className="absolute left-[208px] top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-ink-muted hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-navy"
             >
@@ -206,8 +203,7 @@ export function GanttChart({
             {unscheduled.map((u) => (
               <li key={u.id} className="flex items-center justify-between gap-3 px-4 py-2.5 sm:border-b sm:border-border/60">
                 <Link href={`/initiatives/${u.id}`} className="min-w-0 text-xs hover:text-navy-deep">
-                  <span className="tabular mr-1.5 text-micro text-ink-faint">{u.code}</span>
-                  <span className="text-ink">{u.name}</span>
+                  <span className="text-ink">{u.label}</span>
                   {u.teamLead && <span className="text-ink-faint"> · {u.teamLead}</span>}
                 </Link>
                 <Button asChild variant="link" size="xs" className="no-print shrink-0">

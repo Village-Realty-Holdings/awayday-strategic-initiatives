@@ -8,6 +8,7 @@ import { requireAppEditor } from "@/lib/app-guards";
 import { CimForm } from "@/components/cim-form";
 import { updateCimRisk, deleteCimRisk } from "@/app/(app)/risks/actions";
 import { BreadcrumbTitle } from "@/components/shell/breadcrumbs";
+import { labelledSi, SI_LABEL_SELECT } from "@/lib/si-label";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export default async function EditCimRiskPage({
   if (!risk) notFound();
 
   const [initiatives, roster] = await Promise.all([
-    prisma.initiative.findMany({ select: { id: true, code: true, name: true }, orderBy: { code: "asc" } }),
+    prisma.initiative.findMany({ select: SI_LABEL_SELECT, orderBy: { code: "asc" } }).then((rows) => rows.map(labelledSi)),
     prisma.rosterMember.findMany({ select: { name: true }, orderBy: { name: "asc" } }),
   ]);
   const linkedIds = risk.initiatives.map((ri) => ri.initiativeId);

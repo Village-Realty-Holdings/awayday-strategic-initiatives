@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { daysBetween, fmtDay, shortCode, type ReviewMilestone } from "@/lib/review-model";
+import { daysBetween, fmtDay, type ReviewMilestone } from "@/lib/review-model";
+import { siLabel } from "@/lib/si-label";
 
 const WINDOW_DAYS = 60;
 
@@ -30,7 +31,7 @@ export function SummaryGantt({ milestones, today }: { milestones: ReviewMileston
                 <p className="truncate text-xs font-medium text-ink">{m.title}</p>
                 <p className="truncate text-note text-ink-faint">
                   <Link href={`/initiatives/${m.siId}`} className="hover:text-navy hover:underline">
-                    {shortCode(m.siCode)} {m.siName}
+                    {siLabel({ name: m.siName }, { code: m.areaCode })}
                   </Link>{" "}
                   · {fmtDay(m.date)}
                   {m.owner ? ` · ${m.owner}` : ""}

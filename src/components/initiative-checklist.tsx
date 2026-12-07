@@ -67,7 +67,7 @@ export function InitiativeChecklist({
             onChange={(e) => setQ(e.target.value)}
             // Enter would submit the surrounding form; keep it for filtering.
             onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
-            placeholder="Filter by code or name…"
+            placeholder="Filter by pillar or name…"
             className="w-full pl-7"
           />
         </div>
@@ -89,8 +89,8 @@ export function InitiativeChecklist({
             className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs font-normal text-ink transition-colors hover:bg-surface-2 has-data-[state=checked]:bg-navy/5"
           >
             <Checkbox name={name} value={i.id} checked={selected.has(i.id)} onCheckedChange={(c) => set(i.id, c === true)} />
-            <span className="truncate" title={`${i.code} · ${i.name}`}>
-              <span className="tabular text-ink-faint">{i.code}</span> {i.name}
+            <span className="truncate" title={i.name}>
+              {i.name}
             </span>
           </Label>
         ))}

@@ -8,6 +8,7 @@ import { requireAdmin, canEdit } from "@/lib/session";
 import { formatDateDay, pace } from "@/lib/initiatives";
 import { InitiativesTable, type InitiativeRow, NewInitiativeButton } from "@/components/initiatives-table";
 import { PAGE_FRAME, PageHeader, Stat } from "@/components/shell/page-header";
+import { siLabel } from "@/lib/si-label";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,7 @@ export default async function InitiativesPage({
       orderBy: { code: "asc" },
       select: {
         id: true, code: true, name: true, cimDriver: true, teamLead: true, supports: true,
+        strategicArea: { select: { code: true, name: true } },
         quadrant: true, value: true, lift: true, progressTarget: true, valueType: true,
         status: true, pctComplete: true, startDate: true, endDate: true,
         groups: { select: { id: true } },
@@ -43,7 +45,7 @@ export default async function InitiativesPage({
     prisma.initiative.findMany({
       where: { AND: [plan, { retiredAt: { lte: now } }] },
       orderBy: { code: "asc" },
-      select: { id: true, code: true, name: true, retiredAt: true, retiredReason: true },
+      select: { id: true, code: true, name: true, retiredAt: true, retiredReason: true, strategicArea: { select: { code: true, name: true } } },
     }),
   ]);
 
@@ -58,6 +60,7 @@ export default async function InitiativesPage({
       id: i.id,
       code: i.code,
       name: i.name,
+      label: siLabel(i, i.strategicArea),
       cimDriver: i.cimDriver,
       teamLead: i.teamLead,
       supports: i.supports,
@@ -104,8 +107,7 @@ export default async function InitiativesPage({
             {retired.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-2">
                 <Link href={`/initiatives/${r.id}`} className="text-ink hover:text-navy-deep">
-                  <span className="tabular mr-2 text-micro text-ink-faint">{r.code}</span>
-                  {r.name}
+                  {siLabel(r, r.strategicArea)}
                 </Link>
                 <RetiredBadge on={r.retiredAt!} reason={r.retiredReason} />
                 {r.retiredReason && <span className="text-note text-ink-muted">{r.retiredReason}</span>}

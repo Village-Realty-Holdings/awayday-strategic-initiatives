@@ -34,9 +34,10 @@ import { inferGaugeFormat, looksLikeDifferentQuantity, suggestDomain, type Gauge
 import { isMixed, resolveDirection, ragToStatus, summarizeStatuses, KPI_STATUS_META, type KpiStatus, type StatusTone } from "@/lib/kpi-status";
 import { formatMetricValue, markerMatchesKind, metricKind, parseNumber, parseTargetMarkers, primaryGoalMarker, targetMarkerLabel } from "@/lib/review-format";
 import { SummaryGantt } from "./summary-gantt";
+import { AREA_SHORT_LABEL } from "@/lib/si-label";
 
 /** Short section-link names, as the reviewed monthly report words them. */
-const JUMP_LABEL: Record<string, string> = { GROW: "New Units", RETENTION: "Retention", TREVPAR: "TRevPAR", MARGIN: "Margin", GUEST: "Guest" };
+const JUMP_LABEL = AREA_SHORT_LABEL;
 
 function anchor(area: ReviewArea): string {
   return `${area.kind === "ENABLER" ? "enabler" : "pillar"}-${area.code.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
@@ -455,7 +456,7 @@ function AreaSection({
         <p className="mb-2 text-xs font-semibold text-ink">Strategic initiatives · click a card to open its charter</p>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {area.sis.map((si) => (
-            <Editable key={si.id} label={`${si.shortCode} update`} periodLocked className="flex flex-col" editor={<SiUpdateEditor periodId={periodId} periodLabel={periodLabel} si={si} />}>
+            <Editable key={si.id} label={`${si.name} update`} periodLocked className="flex flex-col" editor={<SiUpdateEditor periodId={periodId} periodLabel={periodLabel} si={si} />}>
               <SiCard si={si} />
             </Editable>
           ))}

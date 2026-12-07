@@ -18,6 +18,7 @@ import { isActualCell, TABLE_CELLS, type TableCell } from "@/lib/review-table-ce
 import { useCloseEditor, useEditMode } from "./edit-mode";
 import { type EditorSoWhat, SoWhatEditor } from "./so-what-editor";
 import { SiStatusPicker } from "./status";
+import { siLabel } from "@/lib/si-label";
 
 /**
  * The dialog body every editor shares: header, a form that calls `action` and
@@ -369,10 +370,10 @@ export function SiUpdateEditor({ periodId, periodLabel, si }: { periodId: string
   const [status, setStatus] = useState<InitiativeStatus | null>(si.status);
   return (
     <EditForm
-      title={`Edit ${si.shortCode} update`}
+      title={`Edit ${si.name} update`}
       description={
         <>
-          {si.name} · {periodLabel}.{" "}
+          {siLabel(si, { code: si.areaCode, name: si.areaName })} · {periodLabel}.{" "}
           {si.updatedBy ? `Last updated by ${si.updatedBy}. ` : ""}
           The charter, milestones and asks are edited on the{" "}
           <a href={`/initiatives/${si.id}`} className="text-navy hover:underline">

@@ -5,6 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fmtDay, splitNames, type ReviewSi } from "@/lib/review-model";
 import { StatusBadge } from "@/components/badges";
 import { UpdatedBadge } from "./status";
+import { siLabel } from "@/lib/si-label";
 
 type Grouping = "elt" | "lead";
 type LeaderGroup = { leader: string; sis: ReviewSi[] };
@@ -51,15 +52,13 @@ function AsksByLeader({ sis, compact, groupBy, today }: { sis: ReviewSi[]; compa
                   <li key={si.code} className="rounded-lg border border-border/70 bg-surface-2/30 px-3 py-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Link href={`/initiatives/${si.id}`} className="text-sm font-medium text-ink hover:text-navy-deep">
-                        <span className="tabular mr-2 text-micro text-ink-faint">{si.shortCode}</span>
-                        {si.name}
+                        {siLabel(si, { code: si.areaCode, name: si.areaName })}
                       </Link>
                       <span className="flex flex-wrap items-center gap-1.5">
                         <StatusBadge status={si.status} />
                         <UpdatedBadge updated={si.updatedThisPeriod} />
                       </span>
                     </div>
-                    <p className="mt-1 text-note text-ink-faint">{si.areaName}</p>
                     <dl className="mt-2 grid gap-1 text-xs">
                       <div><dt className="inline font-medium text-ink">Latest progress? </dt><dd className="inline text-ink-muted">{si.latestProgress ?? "TBD"}</dd></div>
                       <div><dt className="inline font-medium text-ink">What next? </dt><dd className="inline text-ink-muted">{si.whatNext ?? "TBD"}</dd></div>

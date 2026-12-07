@@ -61,7 +61,7 @@ export default async function EditInitiativePage({
 
   return (
     <div className={PAGE_FRAME}>
-      <BreadcrumbTitle path={`/initiatives/${initiative.id}`} title={`${initiative.code} ${initiative.name}`} />
+      <BreadcrumbTitle path={`/initiatives/${initiative.id}`} title={initiative.name} />
       <PageHeader sticky
         back={{ href: `/initiatives/${id}`, label: "charter" }}
         eyebrow={<span className="tabular">{initiative.code}</span>}
@@ -102,7 +102,7 @@ export default async function EditInitiativePage({
         {held?.si.retiredAt && (
           <Alert variant="warn" className="mb-4">
             <TriangleAlert size={16} aria-hidden />
-            {held.code} is retired in the draft. Bring it back there before editing its charter.
+            {held.shown.fields.name ?? initiative.name} is retired in the draft. Bring it back there before editing its charter.
           </Alert>
         )}
 
