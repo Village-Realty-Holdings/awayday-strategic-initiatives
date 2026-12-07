@@ -48,7 +48,6 @@ export function SiCard({ si }: { si: ReviewSi }) {
       <article id={anchor} className="group flex flex-col gap-2 rounded-lg border border-border/70 bg-surface-2/30 px-3 py-3 transition-colors hover:border-navy/40 hover:bg-surface-2/60">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <button type="button" onClick={() => setOpen(true)} className="min-w-0 text-left text-sm font-medium text-ink hover:text-navy-deep">
-            <span className="tabular mr-2 text-micro text-ink-faint">{si.shortCode}</span>
             {si.name}
           </button>
           <span className="flex flex-wrap items-center gap-1">
@@ -88,7 +87,6 @@ export function SiCard({ si }: { si: ReviewSi }) {
         <DialogContent className="max-h-[min(760px,90dvh)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl">
           <DialogHeader className="border-b border-border px-6 pb-5 pt-5 pr-14">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="tabular text-micro text-ink-faint">{si.shortCode}</span>
               <span className="text-micro font-semibold uppercase tracking-eyebrow text-ink-faint">{si.areaName}</span>
               <StatusBadge status={si.status} />
               {si.retiredOn && <RetiredBadge on={si.retiredOn} reason={si.retiredReason} />}

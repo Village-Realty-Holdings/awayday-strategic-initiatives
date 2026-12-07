@@ -23,12 +23,11 @@ export type BtlRow = {
   owner: string | null;
   status: BelowLineStatus;
   dueLabel: string;
-  si: { id: string; shortCode: string; name: string } | null;
+  si: { id: string; name: string } | null;
 };
 
 export type BtlSi = {
   id: string;
-  shortCode: string;
   name: string;
   goingFor: string | null;
   lead: string | null;
@@ -115,7 +114,7 @@ function NewProjectForm({ groups, selected }: { groups: BtlGroup[]; selected: Bt
           <NativeSelect key={group?.areaCode} name="initiativeId" defaultValue="">
             <option value="">No SI yet</option>
             {(group?.sis ?? []).map((s) => (
-              <option key={s.id} value={s.id}>{s.shortCode} {s.name}</option>
+              <option key={s.id} value={s.id}>{s.name}</option>
             ))}
           </NativeSelect>
         </Label>
@@ -234,7 +233,6 @@ export function BelowTheLineView({ groups, initialArea, canCreate }: { groups: B
                       <TableRow key={s.id}>
                         <TableCell className="whitespace-normal">
                           <Link href={`/initiatives/${s.id}`} className="font-medium text-ink hover:text-navy-deep hover:underline">
-                            <span className="tabular mr-1.5 text-micro font-normal text-ink-faint">{s.shortCode}</span>
                             {s.name}
                           </Link>
                           {s.goingFor && <p className="mt-0.5 text-note leading-4 text-ink-muted">{s.goingFor}</p>}
@@ -256,7 +254,6 @@ export function BelowTheLineView({ groups, initialArea, canCreate }: { groups: B
                         <TableCell className="whitespace-normal">
                           {r.si ? (
                             <Link href={`/initiatives/${r.si.id}`} className="text-ink hover:text-navy-deep hover:underline">
-                              <span className="tabular mr-1.5 text-micro text-ink-faint">{r.si.shortCode}</span>
                               {r.si.name}
                             </Link>
                           ) : (

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
-import { fmtDay, shortCode, type ReviewMilestone } from "@/lib/review-model";
+import { fmtDay, type ReviewMilestone } from "@/lib/review-model";
 
 /** Milestones grouped by date. Presentational only (usable from server and client). */
 export function TimelineGroups({
@@ -47,7 +47,7 @@ export function TimelineGroups({
                     Owner: {m.owner ?? "TBD"}
                     {" · "}
                     <Link href={`/initiatives/${m.siId}`} className="text-navy hover:underline">
-                      {shortCode(m.siCode)} {m.siName}
+                      {m.siName}
                     </Link>
                   </p>
                 </li>

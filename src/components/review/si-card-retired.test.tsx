@@ -49,4 +49,10 @@ describe("SiCard and retirement", () => {
     expect(html).not.toContain("data-retired");
     expect(html).not.toContain("Retired");
   });
+
+  it("names the SI without its code: the card sits under its pillar already", () => {
+    const html = renderToStaticMarkup(<SiCard si={si()} />);
+    expect(html).toContain("Channel unit economics");
+    expect(html).not.toContain("SI-011");
+  });
 });

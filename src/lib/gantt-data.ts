@@ -1,7 +1,8 @@
 import { appNow } from "@/lib/clock";
 import { prisma } from "@/lib/prisma";
 import { activePlanInitiativeWhere } from "@/lib/active-plan";
-import type { GanttRow } from "@/components/gantt-chart";
+import type { GanttRow, UnscheduledInitiative } from "@/components/gantt-chart";
+import { siLabel } from "@/lib/si-label";
 
 function quarterStart(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), Math.floor(d.getUTCMonth() / 3) * 3, 1));
@@ -21,17 +22,20 @@ export async function loadGanttData() {
   const all = await prisma.initiative.findMany({
     where: await activePlanInitiativeWhere(),
     orderBy: [{ startDate: "asc" }, { code: "asc" }],
-    include: { milestones: { where: { dueAt: { not: null } }, select: { dueAt: true } } },
+    include: {
+      milestones: { where: { dueAt: { not: null } }, select: { dueAt: true } },
+      strategicArea: { select: { code: true, name: true } },
+    },
   });
 
   const items: ((typeof all)[number] & { start: Date; end: Date; derived: boolean })[] = [];
-  const unscheduled: { id: string; code: string; name: string; teamLead: string | null }[] = [];
+  const unscheduled: UnscheduledInitiative[] = [];
   for (const i of all) {
     const due = i.milestones.map((m) => m.dueAt!.getTime()).sort((x, y) => x - y);
     const endT = i.endDate?.getTime() ?? (due.length ? due[due.length - 1] : null);
     let startT = i.startDate?.getTime() ?? (due.length ? due[0] : null);
     if (endT === null || startT === null) {
-      unscheduled.push({ id: i.id, code: i.code, name: i.name, teamLead: i.teamLead });
+      unscheduled.push({ id: i.id, label: siLabel(i, i.strategicArea), teamLead: i.teamLead });
       continue;
     }
     // A lone milestone (or a start on the target day) still gets a visible bar.
@@ -68,8 +72,7 @@ export async function loadGanttData() {
     const left = pos(i.start);
     return {
       id: i.id,
-      code: i.code,
-      name: i.name,
+      label: siLabel(i, i.strategicArea),
       teamLead: i.teamLead,
       cimDriver: i.cimDriver,
       quadrant: i.quadrant,

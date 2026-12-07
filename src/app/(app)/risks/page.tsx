@@ -152,13 +152,13 @@ export default async function RisksPage() {
                         key={si.id}
                         asChild
                         variant="custom"
-                        className={`tabular rounded px-1 text-nano transition-opacity hover:opacity-80 ${siColor(si)}`}
+                        className={`max-w-[200px] rounded px-1 text-nano transition-opacity hover:opacity-80 ${siColor(si)}`}
                       >
                         <Link
                           href={`/initiatives/${si.id}`}
                           title={`${si.name} · ${Math.round((si.status === "COMPLETE" ? 1 : si.pctComplete) * 100)}%`}
                         >
-                          {si.code}
+                          <span className="truncate">{si.name}</span>
                         </Link>
                       </Badge>
                     ))

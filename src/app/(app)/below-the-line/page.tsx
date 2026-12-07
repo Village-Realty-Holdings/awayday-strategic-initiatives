@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/shell/page-header";
 import { prisma } from "@/lib/prisma";
 import { canEdit, requireApp } from "@/lib/session";
 import { getReviewPlan, resolvePeriod } from "@/lib/review-data";
-import { BELOW_LINE_STATUSES, fmtDay, isoDay, shortCode, type BelowLineStatus } from "@/lib/review-model";
+import { BELOW_LINE_STATUSES, fmtDay, isoDay, type BelowLineStatus } from "@/lib/review-model";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,7 @@ export default async function BelowTheLinePage({ searchParams }: { searchParams:
     ? await prisma.belowLineProject.findMany({
         where: { strategicAreaId: { in: areaIds } },
         orderBy: [{ dueAt: "asc" }, { createdAt: "asc" }],
-        include: { initiative: { select: { id: true, code: true, name: true } } },
+        include: { initiative: { select: { id: true, name: true } } },
       })
     : [];
 
@@ -31,7 +31,6 @@ export default async function BelowTheLinePage({ searchParams }: { searchParams:
       leads: a.ownerLine,
       sis: a.sis.map((s) => ({
         id: s.id,
-        shortCode: s.shortCode,
         name: s.name,
         goingFor: s.goingFor,
         lead: s.lead,
@@ -48,7 +47,7 @@ export default async function BelowTheLinePage({ searchParams }: { searchParams:
           owner: p.owner,
           status: (BELOW_LINE_STATUSES.includes(p.status as BelowLineStatus) ? p.status : "NOT_STARTED") as BelowLineStatus,
           dueLabel: fmtDay(isoDay(p.dueAt)),
-          si: p.initiative ? { id: p.initiative.id, shortCode: shortCode(p.initiative.code), name: p.initiative.name } : null,
+          si: p.initiative ? { id: p.initiative.id, name: p.initiative.name } : null,
         })),
     }));
 

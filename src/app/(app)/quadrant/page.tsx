@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/shell/page-header";
 import { activePlanInitiativeWhere } from "@/lib/active-plan";
 import { requireApp } from "@/lib/session";
+import { siLabel } from "@/lib/si-label";
 import {
   VALUE_SCALE,
   LIFT_SCALE,
@@ -24,7 +25,7 @@ export default async function QuadrantPage() {
   await requireApp("initiatives");
   // Only value initiatives are scored on the Lift × Value map; non-value
   // (enabler/milestone) initiatives are excluded.
-  const items = await prisma.initiative.findMany({ where: await activePlanInitiativeWhere({ valueType: "VALUE" }), orderBy: { code: "asc" } });
+  const items = await prisma.initiative.findMany({ where: await activePlanInitiativeWhere({ valueType: "VALUE" }), orderBy: { code: "asc" }, include: { strategicArea: { select: { code: true, name: true } } } });
 
   // Deterministic jitter so initiatives sharing the same (value, lift) don't fully overlap.
   const seen = new Map<string, number>();
@@ -107,7 +108,7 @@ export default async function QuadrantPage() {
                 <span
                   className={`pointer-events-none absolute z-20 hidden w-max max-w-[200px] rounded-md bg-ink px-2 py-1.5 text-left text-micro leading-snug text-white shadow-lg group-hover:block ${quadrantTooltipClasses(x, y)}`}
                 >
-                  <span className="font-semibold">{i.code} · {i.name}</span>
+                  <span className="font-semibold">{siLabel(i, i.strategicArea)}</span>
                   <span className="mt-0.5 block text-white/70">
                     Value {i.value} · Lift {i.lift} · {QUADRANT_META[i.quadrant].label}
                   </span>

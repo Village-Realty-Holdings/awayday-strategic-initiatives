@@ -63,10 +63,9 @@ function UpdateChecklist({ sis, period, asOf, locked }: { sis: MySiRow[]; period
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-ink">
-              <Link href={`/initiatives/${s.id}`} aria-label={`Open ${s.shortCode} ${s.name}`} className="tabular mr-2 text-micro text-navy underline underline-offset-2 hover:text-navy-deep">
-                {s.shortCode}
+              <Link href={`/initiatives/${s.id}`} aria-label={`Open ${s.label}`} className="text-navy underline underline-offset-2 hover:text-navy-deep">
+                {s.label}
               </Link>
-              {s.name}
             </p>
             <p className={`text-note ${s.updated ? "text-ok" : "text-risk"}`}>{s.updated ? "Updated" : "Needs an update"}</p>
           </div>

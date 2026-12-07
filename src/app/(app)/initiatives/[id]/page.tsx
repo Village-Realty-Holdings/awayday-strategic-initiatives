@@ -13,6 +13,7 @@ import {
 import { hasDollarProgress } from "@/lib/measures";
 import { resolvePeriod } from "@/lib/review-data";
 import { initiativeOwnerMatches, periodLabel } from "@/lib/review-model";
+import { siLabel } from "@/lib/si-label";
 import { SiUpdateForm } from "@/components/review/my-updates";
 import { canEdit, requireApp } from "@/lib/session";
 import { DeleteInitiativeButton } from "@/components/delete-initiative-button";
@@ -114,6 +115,7 @@ export default async function InitiativeDetail({
   const nextMilestone = i.milestones.find((m) => !m.completedAt && m.dueAt);
   // The area often carries the driver's own name ("M&A"); only show it when it adds something.
   const area = i.strategicArea && i.strategicArea.name !== i.cimDriver ? i.strategicArea.name : null;
+  const label = siLabel(i, i.strategicArea);
 
   const objectiveLine =
     i.quantMetric || i.quantTarget
@@ -124,17 +126,12 @@ export default async function InitiativeDetail({
 
   return (
     <div className={PAGE_FRAME}>
-      <BreadcrumbTitle path={`/initiatives/${i.id}`} title={`${i.code} ${i.name}`} />
+      <BreadcrumbTitle path={`/initiatives/${i.id}`} title={label} />
 
       <PageHeader sticky
         back={isAdmin ? { href: "/admin/initiatives", label: "Initiatives" } : { href: "/", label: "Strategy Review" }}
-        eyebrow={
-          <>
-            <span className="tabular">{i.code}</span>
-            {[i.cimDriver, area].filter(Boolean).map((x) => ` · ${x}`)}
-          </>
-        }
-        title={i.name}
+        eyebrow={[i.cimDriver, area].filter(Boolean).join(" · ") || undefined}
+        title={label}
         badges={
           <>
             <StatusBadge status={i.status} />

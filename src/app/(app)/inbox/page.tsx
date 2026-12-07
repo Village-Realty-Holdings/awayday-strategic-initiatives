@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { requireApp } from "@/lib/session";
 import { allSis, getReviewPeriod, getReviewPlan, resolvePeriod } from "@/lib/review-data";
 import { fmtDay, fmtLong, initiativeOwnerMatches, periodMonthName, todayIso } from "@/lib/review-model";
+import { siLabel } from "@/lib/si-label";
 
 export const dynamic = "force-dynamic";
 
@@ -22,17 +23,17 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const sis = allSis(plan);
   const mine = sis.filter((si) => initiativeOwnerMatches({ ownerUserId: si.ownerUserId, teamLead: si.lead }, me));
   const myIds = new Set(mine.map((s) => s.id));
-  const label = (si: { shortCode: string; name: string }) => `${si.shortCode} ${si.name}`;
+  const label = (si: { name: string; areaCode: string; areaName: string }) => siLabel(si, { code: si.areaCode, name: si.areaName });
 
   // Milestones and action items on my SIs, plus any elsewhere that name me as owner.
   // Ticked ones stay on the list, after the open ones, so they can be seen and unticked.
   const items: MyItem[] = sis.flatMap((si) => [
     ...si.milestones
       .filter((m) => myIds.has(si.id) || m.owner === me.name)
-      .map((m) => ({ id: m.id, kind: "milestone" as const, siId: si.id, siCode: si.shortCode, siName: si.name, text: m.title, dueLabel: fmtDay(m.date), done: m.done, pastDue: Boolean(!m.done && m.date && m.date < today) })),
+      .map((m) => ({ id: m.id, kind: "milestone" as const, siId: si.id, siName: label(si), text: m.title, dueLabel: fmtDay(m.date), done: m.done, pastDue: Boolean(!m.done && m.date && m.date < today) })),
     ...si.actions
       .filter((a) => myIds.has(si.id) || a.owner === me.name)
-      .map((a) => ({ id: a.id, kind: "action" as const, siId: si.id, siCode: si.shortCode, siName: si.name, text: a.title, dueLabel: fmtDay(a.date), done: a.done, pastDue: Boolean(!a.done && a.date && a.date < today) })),
+      .map((a) => ({ id: a.id, kind: "action" as const, siId: si.id, siName: label(si), text: a.title, dueLabel: fmtDay(a.date), done: a.done, pastDue: Boolean(!a.done && a.date && a.date < today) })),
   ]);
   items.sort((a, b) => Number(a.done) - Number(b.done) || Number(b.pastDue) - Number(a.pastDue));
 
@@ -51,8 +52,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
 
   const rows: MySiRow[] = mine.map((si) => ({
     id: si.id,
-    shortCode: si.shortCode,
     name: si.name,
+    label: label(si),
     areaName: si.areaName,
     updated: si.updatedThisPeriod,
     status: si.status,

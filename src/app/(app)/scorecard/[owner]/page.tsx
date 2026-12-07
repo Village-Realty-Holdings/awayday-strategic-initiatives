@@ -6,6 +6,7 @@ import { activePlanInitiativeWhere, getActivePlan } from "@/lib/active-plan";
 import { formatDateDay, formatMoney, pace } from "@/lib/initiatives";
 import { InitiativesTable, type InitiativeRow, NewInitiativeButton } from "@/components/initiatives-table";
 import { PAGE_FRAME, PageHeader, Stat } from "@/components/shell/page-header";
+import { siLabel } from "@/lib/si-label";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,7 @@ export default async function OwnerPage({ params }: { params: Promise<{ owner: s
       orderBy: { code: "asc" },
       select: {
         id: true, code: true, name: true, cimDriver: true, teamLead: true, supports: true,
+        strategicArea: { select: { code: true, name: true } },
         quadrant: true, value: true, lift: true, progressTarget: true, progressActual: true,
         valueType: true, status: true, pctComplete: true, startDate: true, endDate: true,
         groups: { select: { id: true } },
@@ -59,6 +61,7 @@ export default async function OwnerPage({ params }: { params: Promise<{ owner: s
       id: i.id,
       code: i.code,
       name: i.name,
+      label: siLabel(i, i.strategicArea),
       cimDriver: i.cimDriver,
       teamLead: i.teamLead,
       supports: i.supports,

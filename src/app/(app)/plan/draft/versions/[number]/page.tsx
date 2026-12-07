@@ -57,7 +57,7 @@ export default async function PlanVersionPage({ params }: { params: Promise<{ nu
           {area.sis.map((si) => (
             <details key={si.code} className="rounded-lg border border-border/70 px-3 py-2">
               <summary className="cursor-pointer text-xs font-medium text-ink">
-                {si.code} · {si.name}
+                {si.name}
                 {si.retired ? <span className="text-ink-faint"> · retired {si.retired}</span> : null}
               </summary>
               <div className="mt-3 flex flex-col gap-3">
