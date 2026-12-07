@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/shell/page-header";
 import { requireApp } from "@/lib/session";
 import { activePlanInitiativeWhere } from "@/lib/active-plan";
 import { ScorecardTable, type ScorecardRow as Row } from "@/components/scorecard-table";
+import { splitLeads } from "@/lib/lead-names";
 
 export const dynamic = "force-dynamic";
 
@@ -29,20 +30,23 @@ export default async function ScorecardPage() {
   });
   for (const p of people) map.set(p.name, blank(p.name, p.position, p.department, true));
 
+  const isDone = (i: (typeof initiatives)[number]) => i.status === "COMPLETE" || i.pctComplete >= 0.999;
   for (const i of initiatives) {
-    const owner = i.teamLead || "Unassigned";
-    let r = map.get(owner);
-    // Owners not in the directory (legacy/unassigned) still show, flagged below.
-    if (!r) { r = blank(owner, null, null, false); map.set(owner, r); }
-    r.count++;
-    const done = i.status === "COMPLETE" || i.pctComplete >= 0.999;
-    if (done) r.complete++;
-    else r.inFlight++;
-    // Value created = dollars done; to-create = dollar goal. Percent can come from a
-    // KPI, so it never stands in for dollars nobody entered.
-    r.toCreate += i.progressTarget ?? 0;
-    r.created += i.progressActual ?? 0;
-    r.avgPct += i.pctComplete;
+    // An SI with several leads ("A / B / C") counts on each of their rows.
+    const leads = splitLeads(i.teamLead);
+    for (const owner of leads.length ? leads : ["Unassigned"]) {
+      let r = map.get(owner);
+      // Owners not in the directory (legacy/unassigned) still show, flagged below.
+      if (!r) { r = blank(owner, null, null, false); map.set(owner, r); }
+      r.count++;
+      if (isDone(i)) r.complete++;
+      else r.inFlight++;
+      // Value created = dollars done; to-create = dollar goal. Percent can come from a
+      // KPI, so it never stands in for dollars nobody entered.
+      r.toCreate += i.progressTarget ?? 0;
+      r.created += i.progressActual ?? 0;
+      r.avgPct += i.pctComplete;
+    }
   }
 
   // Owners with work first (by value at stake, then count), then the rest of the directory A-Z.
@@ -55,10 +59,11 @@ export default async function ScorecardPage() {
       a.owner.localeCompare(b.owner),
     );
 
-  const tot = rows.reduce(
-    (a, r) => ({
-      count: a.count + r.count, complete: a.complete + r.complete, inFlight: a.inFlight + r.inFlight,
-      toCreate: a.toCreate + r.toCreate, created: a.created + r.created,
+  // Totals count each SI once, however many leads it has.
+  const tot = initiatives.reduce(
+    (a, i) => ({
+      count: a.count + 1, complete: a.complete + (isDone(i) ? 1 : 0), inFlight: a.inFlight + (isDone(i) ? 0 : 1),
+      toCreate: a.toCreate + (i.progressTarget ?? 0), created: a.created + (i.progressActual ?? 0),
     }),
     { count: 0, complete: 0, inFlight: 0, toCreate: 0, created: 0 },
   );

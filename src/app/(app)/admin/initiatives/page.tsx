@@ -9,6 +9,7 @@ import { formatDateDay, pace } from "@/lib/initiatives";
 import { InitiativesTable, type InitiativeRow, NewInitiativeButton } from "@/components/initiatives-table";
 import { PAGE_FRAME, PageHeader, Stat } from "@/components/shell/page-header";
 import { siLabel } from "@/lib/si-label";
+import { splitLeads } from "@/lib/lead-names";
 
 export const dynamic = "force-dynamic";
 
@@ -78,7 +79,8 @@ export default async function InitiativesPage({
     };
   });
 
-  const owners = [...new Set(initiatives.map((i) => i.teamLead).filter(Boolean))].sort() as string[];
+  // One filter entry per person, also for an SI led by several.
+  const owners = [...new Set(initiatives.flatMap((i) => splitLeads(i.teamLead)))].sort();
   const cims = [...new Set(initiatives.map((i) => i.cimDriver).filter(Boolean))].sort() as string[];
 
   return (

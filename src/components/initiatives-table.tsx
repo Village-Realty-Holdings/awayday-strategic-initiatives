@@ -14,6 +14,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { FilterSelect } from "@/components/filter-select";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { splitLeads } from "@/lib/lead-names";
 
 export type InitiativeRow = {
   id: string;
@@ -82,7 +83,7 @@ export function InitiativesTable({
     const needle = q.trim().toLowerCase();
     const out = rows.filter((r) => {
       if (needle && !`${r.code} ${r.label} ${r.teamLead ?? ""} ${r.cimDriver ?? ""} ${formatTeam(r.supports)}`.toLowerCase().includes(needle)) return false;
-      if (owner && r.teamLead !== owner) return false;
+      if (owner && !splitLeads(r.teamLead).includes(owner)) return false;
       if (!matchesStatusFilter(r.status, status)) return false;
       if (quadrant && r.quadrant !== quadrant) return false;
       if (cim && r.cimDriver !== cim) return false;
