@@ -78,7 +78,7 @@ export function recordVisit(href: string) {
   write(visit(parseStack(readRaw()), href));
 }
 
-/** Going back to this screen lands on `hash` (an open charter), by the page's Back or the browser's. */
+/** Going back to this screen lands on `hash` (an SI card on the review), by the page's Back or the browser's. */
 export function returnTo(hash: string) {
   const { pathname, search } = window.location;
   window.history.replaceState(window.history.state, "", `${pathname}${search}#${hash}`);
