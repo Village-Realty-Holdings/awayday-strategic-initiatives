@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  headlineMeasure,
   latestReading,
   measureRag,
   defaultAsOf,
@@ -9,7 +8,9 @@ import {
   formatMeasureValue,
   measureProgress,
   parseMeasureValue,
+  pctSettingMeasure,
   primaryKpi,
+  shownProgress,
   sortReadings,
   type MeasureLite,
 } from "@/lib/measures";
@@ -148,14 +149,34 @@ describe("defaultAsOf", () => {
   });
 });
 
-describe("headlineMeasure", () => {
-  const at = new Date("2026-01-01");
-  it("leads with the first KPI, else the first leading measure", () => {
-    const leading = { kind: "LEADING", order: 0, createdAt: at };
-    const kpi = { kind: "KPI", order: 1, createdAt: at };
-    expect(headlineMeasure([leading, kpi])).toBe(kpi);
-    expect(headlineMeasure([leading])).toBe(leading);
-    expect(headlineMeasure([])).toBeNull();
+describe("shownProgress", () => {
+  it("reads 0% before the first value, so a new row is not blank", () => {
+    expect(shownProgress(measure())).toBe(0);
+  });
+  it("is null without a baseline and a distinct target", () => {
+    expect(shownProgress(measure({ baseline: null }))).toBeNull();
+    expect(shownProgress(measure({ target: null }))).toBeNull();
+    expect(shownProgress(measure({ baseline: 5, target: 5 }))).toBeNull();
+  });
+  it("matches measureProgress, counting only values through the month when one is given", () => {
+    const m = measure({ readings: [reading(40, "2026-10-31"), reading(60, "2026-11-03")] });
+    expect(shownProgress(m)).toBe(measureProgress(m));
+    expect(shownProgress(m, "2026-10")).toBeCloseTo(0.4);
+    expect(shownProgress(m, "2026-09")).toBe(0);
+  });
+});
+
+describe("pctSettingMeasure", () => {
+  const leading = measure({ kind: "LEADING", order: 0 });
+  const kpi = measure({ kind: "KPI", order: 1 });
+  const value = { valueType: "VALUE", progressActual: null, progressTarget: null };
+  it("is the first KPI of a value SI, the one derivedPct reads", () => {
+    expect(pctSettingMeasure([leading, kpi], value)).toBe(kpi);
+  });
+  it("is none for a non-value SI, or when dollars set the percent", () => {
+    expect(pctSettingMeasure([kpi], { ...value, valueType: "NON_VALUE" })).toBeNull();
+    expect(pctSettingMeasure([kpi], { ...value, progressActual: 1, progressTarget: 2 })).toBeNull();
+    expect(pctSettingMeasure([leading], value)).toBeNull();
   });
 });
 

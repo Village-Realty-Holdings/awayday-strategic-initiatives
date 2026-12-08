@@ -152,8 +152,8 @@ export type ReviewSi = {
   goingFor: string | null;
   /** This period's update status, else the SI's current one; null renders "No status". */
   status: InitiativeStatus | null;
-  /** The SI's headline KPI or leading measure against its target; null when it has none. */
-  value: ReviewSiValue | null;
+  /** Every KPI and leading measure, in the charter's order: the Progress, Value, & KPIs rows. */
+  metrics: ReviewSiMetric[];
   latestProgress: string | null;
   whatNext: string | null;
   updatedThisPeriod: boolean;
@@ -167,12 +167,18 @@ export type ReviewSi = {
   asks: ReviewAsk[];
 };
 
-export type ReviewSiValue = {
+/** One row of an SI's Progress, Value, & KPIs table, as of the review month. */
+export type ReviewSiMetric = {
+  id: string;
   name: string;
-  /** Formatted latest value; null when none has been entered. */
+  /** Share of the way from baseline to target; 0 before the first value, null without both. */
+  progress: number | null;
+  /** Formatted values; null when not set or, for `latest`, not entered yet. */
+  baseline: string | null;
   latest: string | null;
-  /** Formatted target; null when none is set. */
   target: string | null;
+  /** True for the one metric that sets the SI's percent complete. */
+  setsPct: boolean;
   rag: Rag;
 };
 

@@ -78,23 +78,48 @@ beforeEach(() => {
 });
 
 describe("getReviewPlan", () => {
-  it("puts the SI's latest value and its red / yellow / green on the card, frozen once published", async () => {
+  it("puts every metric row on the card with its progress and red / yellow / green, frozen once published", async () => {
     getActivePlan.mockResolvedValue({ id: "fy27", code: "FY27", title: "FY27" });
     areaFindMany.mockResolvedValue([{ id: "a-ma", code: "M&A", name: "M&A", kind: "VALUE_DRIVER", goal: null, owner: null, kpiName: null, kpiTarget: null, kpis: [] }]);
     const at = new Date("2026-01-01T00:00:00Z");
     const reading = (value: number, asOf: string) => ({ value, asOf: new Date(`${asOf}T00:00:00Z`), createdAt: at });
+    const value = { valueType: "VALUE", progressActual: null, progressTarget: null };
     initiativeFindMany.mockResolvedValue([
-      initiative({ measures: [{ name: "Score", kind: "KPI", unit: "NUMBER", baseline: 2, target: 3, order: 0, createdAt: at, readings: [reading(2, "2026-10-31"), reading(3, "2026-11-03")] }] }),
-      initiative({ id: "i2", code: "FY27-SI-002" }),
+      initiative({
+        ...value,
+        measures: [
+          // Listed out of order: the rows follow the charter's order.
+          { id: "m2", name: "Days", kind: "LEADING", unit: "DAYS", baseline: 90, target: 30, order: 1, createdAt: at, readings: [] },
+          { id: "m1", name: "Score", kind: "KPI", unit: "NUMBER", baseline: 2, target: 3, order: 0, createdAt: at, readings: [reading(2, "2026-10-31"), reading(3, "2026-11-03")] },
+        ],
+      }),
+      initiative({ id: "i2", code: "FY27-SI-002", ...value }),
     ]);
 
     let plan = await getReviewPlan("2026-10");
-    expect(plan.areas[0].sis[0].value).toEqual({ name: "Score", latest: "3", target: "3", rag: "GREEN" });
-    expect(plan.areas[0].sis[1].value).toBeNull();
+    expect(plan.areas[0].sis[0].metrics).toEqual([
+      { id: "m1", name: "Score", progress: 1, baseline: "2", latest: "3", target: "3", setsPct: true, rag: "GREEN" },
+      // No value yet: 0%, not blank.
+      { id: "m2", name: "Days", progress: 0, baseline: "90 days", latest: null, target: "30 days", setsPct: false, rag: "GREY" },
+    ]);
+    expect(plan.areas[0].sis[1].metrics).toEqual([]);
 
     periodFindUnique.mockResolvedValueOnce({ status: "PUBLISHED" });
     plan = await getReviewPlan("2026-10");
-    expect(plan.areas[0].sis[0].value).toEqual({ name: "Score", latest: "2", target: "3", rag: "RED" });
+    expect(plan.areas[0].sis[0].metrics[0]).toMatchObject({ latest: "2", progress: 0, rag: "RED" });
+  });
+
+  it("marks no metric as setting the percent when the SI is non-value or its dollars set it", async () => {
+    getActivePlan.mockResolvedValue({ id: "fy27", code: "FY27", title: "FY27" });
+    areaFindMany.mockResolvedValue([{ id: "a-ma", code: "M&A", name: "M&A", kind: "VALUE_DRIVER", goal: null, owner: null, kpiName: null, kpiTarget: null, kpis: [] }]);
+    const at = new Date("2026-01-01T00:00:00Z");
+    const measures = [{ id: "m1", name: "Score", kind: "KPI", unit: "NUMBER", baseline: 2, target: 3, order: 0, createdAt: at, readings: [] }];
+    initiativeFindMany.mockResolvedValue([
+      initiative({ valueType: "NON_VALUE", progressActual: null, progressTarget: null, measures }),
+      initiative({ id: "i2", code: "FY27-SI-002", valueType: "VALUE", progressActual: 5, progressTarget: 10, measures }),
+    ]);
+    const plan = await getReviewPlan("2026-10");
+    expect(plan.areas[0].sis.map((s) => s.metrics[0].setsPct)).toEqual([false, false]);
   });
 
   it("works a mapped measure out from imported metrics, and a value on the measure wins", async () => {

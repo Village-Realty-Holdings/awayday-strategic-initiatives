@@ -2,15 +2,13 @@ import { appNow } from "@/lib/clock";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { ProgressForm, ProgressSummary } from "@/components/progress-editor";
 import {
   formatDateDay,
-  pace,
   formatMoney,
+  pace,
   durationDays,
   formatTeam,
 } from "@/lib/initiatives";
-import { hasDollarProgress } from "@/lib/measures";
 import { resolvePeriod } from "@/lib/review-data";
 import { initiativeOwnerMatches, periodLabel } from "@/lib/review-model";
 import { siLabel } from "@/lib/si-label";
@@ -117,11 +115,6 @@ export default async function InitiativeDetail({
   const area = i.strategicArea && i.strategicArea.name !== i.cimDriver ? i.strategicArea.name : null;
   const label = siLabel(i, i.strategicArea);
 
-  const objectiveLine =
-    i.quantMetric || i.quantTarget
-      ? `${i.quantMetric ?? ""}${i.quantTarget ? ` → ${i.quantTarget}` : ""}`
-      : null;
-
   const editHref = `/admin/initiatives/${i.id}/edit`;
 
   return (
@@ -177,22 +170,6 @@ export default async function InitiativeDetail({
         {/* Side rail: the facts you check at a glance. First on phones, right on desktop. */}
         <aside className="grid gap-4 lg:sticky lg:top-20 lg:order-2" aria-label="Initiative summary">
           <div className="rounded-md border border-border bg-surface">
-            <RailGroup title="Progress">
-              {isValue ? (
-                <ProgressSummary
-                  pct={i.pctComplete}
-                  paceNote={p ? { behind: Boolean(behind), text: behind ? `Behind pace. Expected ~${Math.round(p.expected * 100)}% by today.` : `On pace. Expected ~${Math.round(p.expected * 100)}% by today.` } : null}
-                  kpiLine={objectiveLine}
-                />
-              ) : (
-                <div className="grid gap-1">
-                  <StatusBadge status={i.status} />
-                  <p className="text-note text-ink-faint">Non-value initiative. Completion is tracked by status, not dollars.</p>
-                  {objectiveLine && <p className="mt-1 text-xs text-ink-muted">KPI: <span className="text-ink">{objectiveLine}</span></p>}
-                </div>
-              )}
-            </RailGroup>
-
             <RailGroup title="People">
               <dl className="grid gap-2">
                 <RailRow label="SI lead" value={i.teamLead ?? "Unassigned"} muted={!i.teamLead} />
@@ -222,15 +199,6 @@ export default async function InitiativeDetail({
                 />
               </dl>
             </RailGroup>
-
-            {isValue && (
-              <RailGroup title="Value">
-                <dl className="grid gap-2">
-                  <RailRow label="Targeted value" value={formatMoney(i.progressTarget)} tabular />
-                  <RailRow label="Value realized" value={formatMoney(i.progressActual)} tabular />
-                </dl>
-              </RailGroup>
-            )}
 
             {isAdmin && (
               <RailGroup title="Retirement">
@@ -270,47 +238,22 @@ export default async function InitiativeDetail({
             body={i.valueWhenComplete}
             assist={assists && <CharterAssistButton initiativeId={i.id} kind="objective" label="Sharpen with Claude" />}
           />
-          <section className="rounded-md border border-border bg-surface px-4 py-4 sm:px-5">
-            <h2 className="text-micro font-semibold uppercase tracking-eyebrow text-ink-faint">Value</h2>
-            <dl className="mt-2 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-              <ValueRow label="Metric" value={i.quantMetric} wide />
-              <ValueRow label="Baseline" value={i.baseline} />
-              <ValueRow label="FY27 target + stretch" value={i.quantTarget} />
-              <ValueRow label="EBITDA value ($)" value={i.ebitdaValue} wide />
-              <ValueRow label="Investment cost ($)" value={i.investmentCost} wide />
-            </dl>
-          </section>
           <Block
             title="Deliverables"
             body={i.workRequired}
             assist={assists && <CharterAssistButton initiativeId={i.id} kind="deliverables" label="Suggest outputs" />}
           />
 
-          {isValue && (
-            <DetailSection
-              icon={TrendingUp}
-              title="Value & progress"
-              count={`${Math.round(i.pctComplete * 100)}% complete`}
-              isEmpty={i.progressTarget == null && i.progressActual == null}
-              emptyText="No value figures yet."
-              addLabel={editable ? "Update value" : undefined}
-              addForm={editable && <ProgressForm initiativeId={i.id} pct={i.pctComplete} actual={i.progressActual} target={i.progressTarget} />}
-            >
-              <p className="text-sm text-ink">
-                <span className="tabular font-semibold">{formatMoney(i.progressActual)}</span>
-                <span className="text-ink-muted"> created of </span>
-                <span className="tabular font-semibold">{formatMoney(i.progressTarget)}</span>
-                <span className="text-ink-muted"> to create</span>
-              </p>
-            </DetailSection>
-          )}
-
           <InitiativeMeasures
             initiativeId={i.id}
             measures={i.measures}
             editable={canUpdate}
             isValue={isValue}
-            dollarsDrivePct={hasDollarProgress(i.progressActual, i.progressTarget)}
+            pct={i.pctComplete}
+            pace={isValue && p ? `${behind ? "Behind" : "On"} pace: ~${Math.round(p.expected * 100)}% expected by today` : null}
+            dollars={{ actual: i.progressActual, target: i.progressTarget }}
+            investmentCost={i.investmentCost}
+            slide={{ metric: i.quantMetric, baseline: i.baseline, target: i.quantTarget, ebitda: i.ebitdaValue }}
             suggestedName={i.quantMetric}
           />
 
@@ -553,15 +496,6 @@ function RailRow({ label, value, muted, tabular }: { label: string; value: React
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 text-xs">
       <dt className="text-ink-faint">{label}</dt>
       <dd className={`${muted ? "text-ink-faint" : "font-medium text-ink"} ${tabular ? "tabular" : ""}`}>{value}</dd>
-    </div>
-  );
-}
-
-function ValueRow({ label, value, wide }: { label: string; value: string | null; wide?: boolean }) {
-  return (
-    <div className={wide ? "sm:col-span-2" : undefined}>
-      <dt className="text-note text-ink-faint">{label}</dt>
-      <dd className={value ? "text-ink" : "text-ink-faint"}>{value ?? "Not set"}</dd>
     </div>
   );
 }

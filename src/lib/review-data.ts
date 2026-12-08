@@ -1,6 +1,6 @@
 import { cache } from "react";
 import type { InitiativeMeasure, InitiativeMeasureReading } from "@/generated/prisma/client";
-import { formatMeasureValue, headlineMeasure, latestReading, measureRag } from "@/lib/measures";
+import { formatMeasureValue, latestReading, measureRag, pctSettingMeasure, shownProgress } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
 import { getActivePlan } from "@/lib/active-plan";
 import { retiredWithinReview, reviewPeriodInitiativeWhere } from "@/lib/retirement";
@@ -30,7 +30,7 @@ import {
   updatePeriods,
   type ReviewArea,
   type ReviewSecondaryFigure,
-  type ReviewSiValue,
+  type ReviewSiMetric,
   type ReviewPeriodStatus,
   type ReviewSi,
   type SoWhat,
@@ -155,16 +155,26 @@ export async function loadMappingInputs(keys: readonly string[], period: string)
   };
 }
 
-function siValue(measures: InitiativeMeasureWithReadings[], through: string | null): ReviewSiValue | null {
-  const measure = headlineMeasure(measures);
-  if (!measure) return null;
-  const latest = latestReading(measure.readings, through);
-  return {
-    name: measure.name,
-    latest: latest ? formatMeasureValue(latest.value, measure.unit) : null,
-    target: measure.target != null ? formatMeasureValue(measure.target, measure.unit) : null,
-    rag: measureRag(latest?.value, measure),
-  };
+/** The SI's metric rows in the charter's order, each as of the review month when it is published. */
+function siMetrics(
+  i: { valueType: string; progressActual: number | null; progressTarget: number | null; measures: InitiativeMeasureWithReadings[] },
+  through: string | null,
+): ReviewSiMetric[] {
+  const ordered = [...i.measures].sort((a, b) => a.order - b.order || a.createdAt.getTime() - b.createdAt.getTime());
+  const setter = pctSettingMeasure(ordered, i);
+  return ordered.map((m) => {
+    const latest = latestReading(m.readings, through);
+    return {
+      id: m.id,
+      name: m.name,
+      progress: shownProgress(m, through),
+      baseline: m.baseline != null ? formatMeasureValue(m.baseline, m.unit) : null,
+      latest: latest ? formatMeasureValue(latest.value, m.unit) : null,
+      target: m.target != null ? formatMeasureValue(m.target, m.unit) : null,
+      setsPct: setter?.id === m.id,
+      rag: measureRag(latest?.value, m),
+    };
+  });
 }
 
 /** Every review period, newest first, and which of them are published. */
@@ -565,7 +575,7 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
         kpi: [i.quantMetric, i.quantTarget].filter(Boolean).join(": ") || null,
         goingFor: [i.quantMetric, i.quantTarget].filter(Boolean).join(": ") || i.valueWhenComplete,
         status: update?.status ?? i.status,
-        value: siValue(i.measures, valuesThrough),
+        metrics: siMetrics(i, valuesThrough),
         latestProgress: update?.update ?? null,
         whatNext: update?.pathForward ?? null,
         updatedThisPeriod: Boolean(update),
