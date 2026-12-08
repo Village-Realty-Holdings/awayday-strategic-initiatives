@@ -253,8 +253,6 @@ export default async function InitiativeDetail({
             pace={isValue && p ? `${behind ? "Behind" : "On"} pace: ~${Math.round(p.expected * 100)}% expected by today` : null}
             dollars={{ actual: i.progressActual, target: i.progressTarget }}
             investmentCost={i.investmentCost}
-            slide={{ metric: i.quantMetric, baseline: i.baseline, target: i.quantTarget, ebitda: i.ebitdaValue }}
-            suggestedName={i.quantMetric}
           />
 
           <DetailSection
