@@ -32,7 +32,7 @@ import { KpiGauge } from "./kpi-gauge";
 import { KpiStatusBadge, MixedPerformanceChip } from "./kpi-status-badge";
 import { inferGaugeFormat, looksLikeDifferentQuantity, suggestDomain, type GaugeSpec } from "@/lib/kpi-gauge";
 import { isMixed, resolveDirection, ragToStatus, summarizeStatuses, KPI_STATUS_META, type KpiStatus, type StatusTone } from "@/lib/kpi-status";
-import { formatMetricValue, markerMatchesKind, metricKind, parseNumber, parseTargetMarkers, primaryGoalMarker, targetMarkerLabel } from "@/lib/review-format";
+import { formatMetricValue, markerMatchesKind, metricKind, parseNumber, parseTargetMarkers, primaryGoalMarker, targetMarkerLabel, goalYearFor, type GoalYear } from "@/lib/review-format";
 import { SummaryGantt } from "./summary-gantt";
 import { AREA_SHORT_LABEL } from "@/lib/si-label";
 
@@ -184,7 +184,7 @@ function measureStatus(area: ReviewArea): KpiStatus {
  * plot. The domain is derived from the value and its target; the status is the
  * area's approved status, never a fresh judgement.
  */
-export function measureGauge(area: ReviewArea): GaugeSpec | null {
+export function measureGauge(area: ReviewArea, year: GoalYear = "2026"): GaugeSpec | null {
   const value = parseNumber(area.measure?.value ?? null);
   // The definitions state their own targets, sometimes several ("23% budget;
   // 28% stretch"). Every labelled figure the definition supplies becomes a
@@ -195,15 +195,17 @@ export function measureGauge(area: ReviewArea): GaugeSpec | null {
   // "$26M total" planning figure that is not a second goal. The gauge plots the
   // one goal the review judges against (the 2026 goal, when the text names it) and
   // keeps every budget and stretch marker; a second goal marker is never drawn.
-  const goal = primaryGoalMarker(stated);
+  const goal = primaryGoalMarker(stated, undefined, year);
   // The measure's own declared quantity decides what the gauge can plot. A count
   // measure's goal line can mention a percentage ("YTD budget 2,608 (+28%)"), and
   // reading that prose as the measure's unit would print 3,340 as a percentage.
   // A marker in another quantity is not a comparison, so it is left off.
   const kind = metricKind({ name: area.measure?.name ?? area.name, displayFormat: area.measure?.displayFormat ?? null, unit: area.measure?.unit ?? null });
   const comparable = stated.filter((marker) => kind === "number" || markerMatchesKind(marker, kind));
-  const primary = primaryGoalMarker(comparable) ?? goal;
-  const markers = comparable.filter((marker) => marker.style !== "goal" || marker.id === primary?.id);
+  const primary = primaryGoalMarker(comparable, undefined, year) ?? goal;
+  // Budgets and stretches stay as context; the only goal drawn is the one judged
+  // against, so a 2027 month does not plot the 2026 goal.
+  const markers = comparable.filter((marker) => (marker.style !== "goal" && !(year === "FY27" && marker.reference === "2026")) || marker.id === primary?.id);
   if (value == null || markers.length === 0) return null;
   // A level plotted against growth percentages is not a comparison: no gauge is
   // better than one whose axis mixes two quantities.
@@ -321,7 +323,7 @@ function AreaSection({
   showSource?: boolean;
 }) {
   const isPillar = area.kind === "VALUE_DRIVER";
-  const gauge = measureGauge(area);
+  const gauge = measureGauge(area, goalYearFor(periodId));
   const summary = areaStatusSummary(scorecard);
   return (
     <Card id={anchor(area)} data-review-scope={area.code} className="scroll-mt-20 gap-0 p-5">
@@ -600,6 +602,7 @@ export function ReviewView({
     .filter((m) => !m.done && m.date && m.date >= windowStart && m.date <= windowEnd)
     .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
   const pillarLines = pillarTableLines(plan.areas, report.scorecards);
+  const goalYear = goalYearFor(period.id);
   const statusTbd = sis.every((s) => !s.status);
   const hasTrend = report.charts.some((chart) => chart.series.some((series) => series.points.length > 0));
   // Charts and brand churn sit where the reviewed report puts them: the lender
@@ -870,14 +873,17 @@ export function ReviewView({
                 { key: "measure", label: "Measure", align: "left" },
                 { key: "month", label: period.monthName.slice(0, 3), numeric: true },
                 { key: "ytd", label: "YTD", numeric: true },
-                { key: "goal", label: "2026 goal", numeric: true },
+                // From January 2027 the 2026 goal no longer judges anything, so it is not shown.
+                ...(goalYear === "2026" ? [{ key: "goal", label: "2026 goal", numeric: true }] : []),
                 { key: "fy27", label: "FY27", numeric: true },
-                { key: "status", label: "Status", align: "left" },
+                { key: "status", label: "Status", align: "left" as const },
               ]}
               rows={pillarLines.map((line) => ({ id: line.id, cells: { ...line } }))}
             />
             <p className="mt-2 text-note text-ink-faint">
-              Pillar status is judged against the 2026 goal; FY27 shows budget / stretch from the target each measure states.
+              {goalYear === "FY27"
+                ? "Pillar status is judged against the FY27 budget; FY27 shows budget / stretch from the target each measure states."
+                : "Pillar status is judged against the 2026 goal; FY27 shows budget / stretch from the target each measure states."}
             </p>
           </Card>
         ) : (

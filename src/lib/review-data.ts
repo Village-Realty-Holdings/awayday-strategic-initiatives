@@ -8,7 +8,7 @@ import { PUBLICATION_APPROVED } from "@/lib/kpi";
 import { deriveMeasure, formatDerivedMeasure, mappingInputKeys, mappingRag, measureOrigin, parseMeasureNumber, plainNumberRag, statusGap } from "@/lib/kpi-measure-mapping";
 import { ambiguousMeasureNames, selectPrimaryMeasure } from "@/lib/primary-measure";
 import { MANUAL_SOURCE_CATEGORY, measureValue, type KpiRow } from "@/lib/review-kpi";
-import { goalQuantityFor, isPlanningFigure, metricKind, pairedBasisName, pairedCounterpartNames, parseTargetMarkers, primaryGoalMarker, quantityOfKind, ratingKind, sameQuantity } from "@/lib/review-format";
+import { goalQuantityFor, isPlanningFigure, metricKind, pairedBasisName, pairedCounterpartNames, parseTargetMarkers, primaryGoalMarker, goalYearFor, goalYearLabel, quantityOfKind, ratingKind, sameQuantity } from "@/lib/review-format";
 import {
   FINANCIALS_SCOPE,
   READING_SCOPE,
@@ -439,13 +439,19 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
         // quantity is unknown: no goal can be shown to be comparable with it.
         const measuredIn = quantityOfKind(measureKind);
         const targetMarkers = parseTargetMarkers(target);
-        const rawGoal = primaryGoalMarker(targetMarkers);
-        const kindGoal = primaryGoalMarker(targetMarkers, measureKind);
+        // The month's planning year picks the figure: the 2026 goal for 2026
+        // months, the FY27 budget for 2027 months (goalYearFor).
+        const goalYear = goalYearFor(period);
+        const rawGoal = primaryGoalMarker(targetMarkers, undefined, goalYear);
+        const kindGoal = primaryGoalMarker(targetMarkers, measureKind, goalYear);
         // Target text that states only a figure equal to the mapping's own FY27
         // budget or stretch is FY27 planning data written without a label. It is
         // not a 2026 goal, so it may be displayed but never judged against: the
         // October status needs a figure the business has identified as the goal.
+        // In an FY27 month the FY27 figure is the one judged against, so the check
+        // applies only to 2026 months.
         const fy27Echo =
+          goalYear === "2026" &&
           kindGoal !== null &&
           kindGoal.reference !== "2026" &&
           isPlanningFigure(kindGoal.value, [mapping?.targetBudget, mapping?.targetStretch]);
@@ -453,7 +459,7 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
         const numericValue = derived?.value ?? parseMeasureNumber(obs?.value) ?? null;
         const comparable = goal !== null && (numericValue === null || sameQuantity(numericValue, goal.value));
         const goalRef = goal
-          ? { value: goal.value, label: goal.reference === "2026" ? "2026 goal" : "goal", quantity: goalQuantityFor(goal.unit, measuredIn) }
+          ? { value: goal.value, label: goal.reference === null ? "goal" : goalYearLabel(goalYear), quantity: goalQuantityFor(goal.unit, measuredIn) }
           : null;
         const reference = comparable ? goalRef : null;
         // A goal that exists but was refused for its quantity is a different

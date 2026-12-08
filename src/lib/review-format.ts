@@ -447,16 +447,49 @@ export function sameQuantity(actual: number, target: number): boolean {
 }
 
 /**
- * The target the reviewed report judges a status against: the goal, preferring
- * one whose own text says 2026 over an unlabelled goal, and never a budget, a
- * stretch, or a figure the text labels FY27. When a metric kind is supplied,
- * only a goal written in that quantity qualifies, so a unit count is never
- * rated against a growth percentage.
+ * The planning year a review month is judged in. Months of 2026 (and earlier)
+ * are judged by the 2026 goal, as the reviewed October report does; months of
+ * 2027 by FY27. A later year has no goal in the plan yet, so it gets none
+ * rather than borrowing an old year's.
  */
-export function primaryGoalMarker(markers: readonly TargetMarker[], kind?: MetricKind): TargetMarker | null {
-  const goals = markers.filter(
-    (marker) => marker.style === "goal" && marker.reference !== "FY27" && (kind === undefined || markerMatchesKind(marker, kind)),
-  );
+export type GoalYear = "2026" | "FY27" | null;
+
+export function goalYearFor(period: string | null | undefined): GoalYear {
+  const year = Number(String(period ?? "").slice(0, 4));
+  if (!Number.isFinite(year) || year <= 2026) return "2026";
+  return year === 2027 ? "FY27" : null;
+}
+
+/** What the figure a month is judged against is called: "2026 goal" or "FY27 budget". */
+export function goalYearLabel(year: GoalYear): string {
+  return year === "FY27" ? "FY27 budget" : year === "2026" ? "2026 goal" : "goal";
+}
+
+/**
+ * The target the reviewed report judges a status against, for the review
+ * month's planning year (`goalYearFor`).
+ *
+ * 2026: the goal, preferring one whose own text says 2026 over an unlabelled
+ * goal, and never a budget, a stretch, or a figure the text labels FY27.
+ *
+ * FY27: the figure the text sets for FY27, a goal if it names one, else the
+ * FY27 budget; never the stretch, and never a 2026 or unlabelled figure. The
+ * text usually states the direction once, on the 2026 goal ("2026 goal <12% ·
+ * FY27 12%"), so an FY27 figure takes "lower is better" from the same text.
+ *
+ * When a metric kind is supplied, only a figure written in that quantity
+ * qualifies, so a unit count is never rated against a growth percentage.
+ */
+export function primaryGoalMarker(markers: readonly TargetMarker[], kind?: MetricKind, year: GoalYear = "2026"): TargetMarker | null {
+  const fits = (marker: TargetMarker) => kind === undefined || markerMatchesKind(marker, kind);
+  if (year === null) return null;
+  if (year === "FY27") {
+    const fy27 = markers.filter((marker) => marker.reference === "FY27" && (marker.style === "goal" || marker.style === "budget") && fits(marker));
+    const chosen = fy27.find((marker) => marker.style === "goal") ?? fy27[0] ?? null;
+    if (!chosen) return null;
+    return markers.some((marker) => marker.lowerIsBetter) ? { ...chosen, lowerIsBetter: true } : chosen;
+  }
+  const goals = markers.filter((marker) => marker.style === "goal" && marker.reference !== "FY27" && fits(marker));
   return goals.find((marker) => marker.reference === "2026") ?? goals[0] ?? null;
 }
 

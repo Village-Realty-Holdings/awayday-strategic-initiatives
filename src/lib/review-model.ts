@@ -94,7 +94,7 @@ export const NOT_CONFIGURED_LABEL = "Not configured";
 export const STATUS_GAP_TEXT: Record<MeasureStatusGap, string> = {
   "no-direction": "The measure mapping does not state which direction is better, so no status is claimed.",
   "no-basis": "The measure mapping does not declare a reporting basis, so the figures cannot be judged against a goal.",
-  "no-goal": "No 2026 goal is stated for this measure, so no status is claimed. FY27 budget and stretch are shown for context only.",
+  "no-goal": "No goal is stated for this measure for this year (the 2026 goal for 2026 months, the FY27 budget for 2027 months), so no status is claimed. Other targets are shown for context only.",
   "goal-quantity-unknown":
     "The measure or its 2026 goal does not state a quantity (currency, count, percent or points), so the two are not compared and no status is claimed.",
   "goal-not-comparable":

@@ -98,7 +98,7 @@ export function PillarScorecardDetails({ scorecard, monthName }: { scorecard: Pi
         </div>
         <p className="mt-2 text-note text-ink-faint">
           {scorecard.scopeLabels.length > 0 ? `Populations in this scorecard: ${scorecard.scopeLabels.join(", ")}. ` : ""}
-          Values are read on the basis each goal is stated, so a year-to-date figure is judged against the 2026 goal and never the month&apos;s
+          Values are read on the basis each goal is stated, so a year-to-date figure is judged against the year&apos;s goal (the 2026 goal for 2026 months, the FY27 budget for 2027 months) and never the month&apos;s
           figure against an annual one. “No target configured” means the observation exists but no target is set; “No observation this month”
           means nothing was recorded for this population.
         </p>

@@ -274,7 +274,7 @@ describe("measureOrigin", () => {
   it("claims no status and says why when no 2026 goal is stated", () => {
     const origin = measureOrigin({ ...base, reference: null, gap: "no-goal", rag: "GREY" });
     expect(origin.status).toMatchObject({ label: "Not configured", budget: null, reference: null, difference: null, verdict: null, gap: "no-goal" });
-    expect(origin.status.basis).toContain("No 2026 goal is stated");
+    expect(origin.status.basis).toContain("No goal is stated");
     expect(origin.status.basis).toContain("context only");
     // The FY27 figures are still available, in their own field.
     expect(origin.status.context).toBe("FY27 budget $26.0M · stretch $47.0M");
