@@ -199,6 +199,12 @@ model InitiativeMeasure {
   unit         String                     @default("NUMBER") // PERCENT | DOLLARS | NUMBER | DAYS
   baseline     Float?
   target       Float?
+  // The slide's wording for each figure ("70–120 days", "Live end of Q1 2027"),
+  // shown in place of the number. Progress uses only the numbers.
+  baselineText String?
+  targetText   String?
+  stretch      Float?
+  stretchText  String?
   order        Int                        @default(0)
   readings     InitiativeMeasureReading[]
   createdAt    DateTime                   @default(now())

@@ -8,10 +8,12 @@ import {
   formatMeasureValue,
   measureProgress,
   parseMeasureValue,
+  measureFigure,
   pctSettingMeasure,
   primaryKpi,
   shownProgress,
   sortReadings,
+  stretchProgress,
   type MeasureLite,
 } from "@/lib/measures";
 
@@ -177,6 +179,23 @@ describe("pctSettingMeasure", () => {
     expect(pctSettingMeasure([kpi], { ...value, valueType: "NON_VALUE" })).toBeNull();
     expect(pctSettingMeasure([kpi], { ...value, progressActual: 1, progressTarget: 2 })).toBeNull();
     expect(pctSettingMeasure([leading], value)).toBeNull();
+  });
+});
+
+describe("measureFigure", () => {
+  it("shows the slide's wording first, else the formatted number, else nothing", () => {
+    expect(measureFigure(75, "70–120 days", "DAYS")).toBe("70–120 days");
+    expect(measureFigure(30, null, "DAYS")).toBe("30 days");
+    expect(measureFigure(30, "  ", "DAYS")).toBe("30 days");
+    expect(measureFigure(null, null, "DAYS")).toBeNull();
+  });
+});
+
+describe("stretchProgress", () => {
+  it("measures from baseline to stretch, and is null without a numeric stretch", () => {
+    const m = { ...measure({ baseline: 0, readings: [reading(3_700_000, "2026-11-30")] }), stretch: 13_000_000 };
+    expect(stretchProgress(m)).toBeCloseTo(3.7 / 13);
+    expect(stretchProgress({ ...m, stretch: null })).toBeNull();
   });
 });
 

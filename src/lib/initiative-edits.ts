@@ -391,18 +391,46 @@ async function measureAccess(actor: Actor, initiativeId: string): Promise<Initia
   return null;
 }
 
-export type MeasureInput = { name: string; kind?: string | null; unit?: string | null; baseline?: string | number | null; target?: string | number | null };
+export type MeasureInput = {
+  name: string;
+  kind?: string | null;
+  unit?: string | null;
+  baseline?: string | number | null;
+  target?: string | number | null;
+  stretch?: string | number | null;
+  /** The slide's wording for each figure, shown in place of the number; progress uses only the numbers. */
+  baselineText?: string | null;
+  targetText?: string | null;
+  stretchText?: string | null;
+};
 
-const BAD_NUMBER = "Baseline and target must be numbers, e.g. 18, 12.5% or $1.5M.";
+type MeasureData = {
+  name: string;
+  kind: string;
+  unit: string;
+  baseline: number | null;
+  target: number | null;
+  stretch: number | null;
+  baselineText: string | null;
+  targetText: string | null;
+  stretchText: string | null;
+};
 
-/** Name, kind, unit, baseline and target. A blank baseline or target is allowed; an unreadable one isn't. */
-function measureFields(input: MeasureInput): { ok: true; data: { name: string; kind: string; unit: string; baseline: number | null; target: number | null } } | { ok: false; error: string } {
+const BAD_NUMBER = "Baseline, target and stretch numbers must be numbers, e.g. 18, 12.5% or $1.5M. Put wording like \"70–120 days\" in the text box beside it.";
+
+/**
+ * Name, kind, unit, the three figures and their wording. Any figure may be
+ * blank; an unreadable number isn't allowed, since progress is worked out from
+ * the numbers alone. The wording is free text, shown as written.
+ */
+function measureFields(input: MeasureInput): { ok: true; data: MeasureData } | { ok: false; error: string } {
   const name = clean(input.name, 200);
   if (!name) return { ok: false, error: "A measure needs a name." };
   const number = (v: string | number | null | undefined) => (typeof v === "number" ? (Number.isFinite(v) ? v : NaN) : v == null || String(v).trim() === "" ? null : (parseMeasureValue(v) ?? NaN));
   const baseline = number(input.baseline);
   const target = number(input.target);
-  if (Number.isNaN(baseline) || Number.isNaN(target)) return { ok: false, error: BAD_NUMBER };
+  const stretch = number(input.stretch);
+  if (Number.isNaN(baseline) || Number.isNaN(target) || Number.isNaN(stretch)) return { ok: false, error: BAD_NUMBER };
   return {
     ok: true,
     data: {
@@ -411,6 +439,10 @@ function measureFields(input: MeasureInput): { ok: true; data: { name: string; k
       unit: (MEASURE_UNITS as readonly string[]).includes(input.unit ?? "") ? input.unit! : "NUMBER",
       baseline,
       target,
+      stretch,
+      baselineText: clean(input.baselineText ?? null, 200) || null,
+      targetText: clean(input.targetText ?? null, 200) || null,
+      stretchText: clean(input.stretchText ?? null, 200) || null,
     },
   };
 }
@@ -440,6 +472,10 @@ export async function updateMeasure(actor: Actor, id: string, input: Partial<Mea
     unit: input.unit ?? existing.unit,
     baseline: input.baseline === undefined ? existing.baseline : input.baseline,
     target: input.target === undefined ? existing.target : input.target,
+    stretch: input.stretch === undefined ? existing.stretch : input.stretch,
+    baselineText: input.baselineText === undefined ? existing.baselineText : input.baselineText,
+    targetText: input.targetText === undefined ? existing.targetText : input.targetText,
+    stretchText: input.stretchText === undefined ? existing.stretchText : input.stretchText,
   });
   if (!fields.ok) return fields;
   await prisma.initiativeMeasure.update({ where: { id }, data: fields.data });
