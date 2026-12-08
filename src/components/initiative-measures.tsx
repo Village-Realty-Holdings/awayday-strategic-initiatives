@@ -137,7 +137,7 @@ export function InitiativeMeasures({
         </div>
       ) : (
         <p className="text-sm text-ink-faint">
-          No metrics yet.{editable ? " Add one row per metric on the slide; progress reads 0% until its first update." : ""}
+          No metrics yet.{editable ? " Add one row per metric on the slide. Progress is tracked once a row has baseline and target numbers, and reads 0% until its first update." : ""}
         </p>
       )}
 
