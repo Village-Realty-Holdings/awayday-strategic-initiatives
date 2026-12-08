@@ -138,3 +138,20 @@ export function pctSettingMeasure<T extends Pick<MeasureLite, "kind" | "order" |
   if (i.valueType !== "VALUE" || hasDollarProgress(i.progressActual, i.progressTarget)) return null;
   return primaryKpi(measures);
 }
+
+/**
+ * A figure as the row shows it: the slide's wording when there is some,
+ * otherwise the formatted number. Null when neither is set.
+ */
+export function measureFigure(value: number | null, text: string | null | undefined, unit: string): string | null {
+  if (text?.trim()) return text.trim();
+  return value == null ? null : formatMeasureValue(value, unit);
+}
+
+/**
+ * The share of the way from baseline to stretch, by the same rule as progress
+ * to target. Null without a baseline and a numeric stretch.
+ */
+export function stretchProgress(m: Pick<MeasureLite, "baseline" | "readings"> & { stretch: number | null }, throughPeriod: string | null = null): number | null {
+  return shownProgress({ baseline: m.baseline, target: m.stretch, readings: m.readings }, throughPeriod);
+}

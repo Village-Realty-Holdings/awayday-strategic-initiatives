@@ -22,6 +22,8 @@ const itemId = (what: string) => z.string().min(1).describe(`The ${what}'s id, f
 const text = (max: number) => z.string().max(max);
 /** A number, or text like "$1.5M", "12.5%" or "18". */
 const amount = z.union([z.number(), z.string().max(40)]);
+/** The slide's wording for a measure's figure; null clears it. */
+const wording = z.string().max(200).nullable().optional();
 
 const NOT_FOUND = (ref: string): ToolOutput => ({ text: `No initiative "${ref}". Use list_initiatives to see initiative codes.`, isError: true });
 
@@ -162,6 +164,10 @@ export const INITIATIVE_TOOLS: Tool[] = [
           unit: m.unit,
           baseline: m.baseline,
           target: m.target,
+          stretch: m.stretch,
+          baselineText: m.baselineText,
+          targetText: m.targetText,
+          stretchText: m.stretchText,
           drivesPercentComplete: primary?.id === m.id,
           recentReadings: m.readings.map((r) => ({ id: r.id, value: r.value, asOf: isoDay(r.asOf), note: r.note, enteredBy: r.enteredBy })),
         })),
@@ -351,7 +357,7 @@ export const INITIATIVE_TOOLS: Tool[] = [
     name: "add_measure",
     title: "Add a measure",
     description:
-      'Add a KPI or leading measure to an initiative, with optional baseline and target (numbers, or text like "12.5%" or "$1.5M"). A value initiative\'s percent complete follows its primary KPI. Editors and the SI\'s lead can.',
+      'Add a KPI or leading measure to an initiative, with optional baseline, target and stretch (numbers, or text like "12.5%" or "$1.5M"). The *Text fields hold the wording from the slide ("70–120 days", "Live end of Q1 2027"), shown in place of the number; progress uses only the numbers. A value initiative\'s percent complete follows its primary KPI. Editors and the SI\'s lead can.',
     access: "owner",
     input: z.object({
       initiative: initiativeRef,
@@ -360,6 +366,10 @@ export const INITIATIVE_TOOLS: Tool[] = [
       unit: z.enum(MEASURE_UNITS).optional(),
       baseline: amount.nullable().optional(),
       target: amount.nullable().optional(),
+      stretch: amount.nullable().optional(),
+      baselineText: wording,
+      targetText: wording,
+      stretchText: wording,
     }),
     run: async (actor, { initiative, ...input }) =>
       onInitiative(initiative, async (id) => {
@@ -371,7 +381,7 @@ export const INITIATIVE_TOOLS: Tool[] = [
   defineTool({
     name: "update_measure",
     title: "Edit a measure",
-    description: "Change a measure's name, kind, unit, baseline or target. Omit a field to keep it; null clears baseline or target. Editors and the SI's lead can.",
+    description: "Change a measure's name, kind, unit, baseline, target, stretch or their wording. Omit a field to keep it; null clears it. Editors and the SI's lead can.",
     access: "owner",
     input: z.object({
       measure: itemId("measure"),
@@ -380,6 +390,10 @@ export const INITIATIVE_TOOLS: Tool[] = [
       unit: z.enum(MEASURE_UNITS).optional(),
       baseline: amount.nullable().optional(),
       target: amount.nullable().optional(),
+      stretch: amount.nullable().optional(),
+      baselineText: wording,
+      targetText: wording,
+      stretchText: wording,
     }),
     run: async (actor, { measure, ...input }) => fromEdit(await edits.updateMeasure(actor, measure, input), "Measure saved."),
   }),

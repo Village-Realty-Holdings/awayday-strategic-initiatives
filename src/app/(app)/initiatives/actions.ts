@@ -284,7 +284,17 @@ async function requireMeasureEditor(initiativeId: string) {
 }
 
 function measureInput(fd: FormData): edits.MeasureInput {
-  return { name: str(fd, "name") ?? "", kind: str(fd, "kind"), unit: str(fd, "unit"), baseline: str(fd, "baseline"), target: str(fd, "target") };
+  return {
+    name: str(fd, "name") ?? "",
+    kind: str(fd, "kind"),
+    unit: str(fd, "unit"),
+    baseline: str(fd, "baseline"),
+    target: str(fd, "target"),
+    stretch: str(fd, "stretch"),
+    baselineText: str(fd, "baselineText"),
+    targetText: str(fd, "targetText"),
+    stretchText: str(fd, "stretchText"),
+  };
 }
 
 async function measureOf(id: string): Promise<string> {
