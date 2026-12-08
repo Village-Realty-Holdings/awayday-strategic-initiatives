@@ -274,6 +274,23 @@ describe("primary measure selection", () => {
     definitionFindMany.mockResolvedValue([]);
   });
 
+  it("judges a 2027 month against the FY27 budget, not the 2026 goal", async () => {
+    const churn = (period: string) => ({
+      id: "k-primary",
+      name: "Owner unit churn (TTM)",
+      target: "2026 goal <12% · FY27 10% · 9% stretch",
+      measureMapping: churnMapping,
+      observations: [observation("11.5%", { reportingPeriod: period })],
+    });
+    areaFindMany.mockResolvedValue([area([churn("2026-12")])]);
+    const december = (await getReviewPlan("2026-12")).areas[0].measure;
+    areaFindMany.mockResolvedValue([area([churn("2027-01")])]);
+    const january = (await getReviewPlan("2027-01")).areas[0].measure;
+    // 11.5% meets the 2026 goal of under 12% but is well past the FY27 budget of 10%.
+    expect(december?.rag).not.toBe("RED");
+    expect(january).toMatchObject({ rag: "RED", statusGap: null });
+  });
+
   it("reads the measure from the KPI with the active mapping, not from list position", async () => {
     const unmappedWithValue = { id: "k-support", name: "AAA supporting metric", target: "5%", measureMapping: null, observations: [observation("4%")] };
     const mapped = { id: "k-primary", name: "Zzz owner unit churn", target: "2026 goal 12%", measureMapping: churnMapping, observations: [observation("9%")] };

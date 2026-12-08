@@ -7,7 +7,7 @@
 // (reportingScope + entityScope + timeBasis + comparisonBasis), and each table
 // section names the population it belongs to.
 
-import { formatDelta, formatMetricValue, formatValueForKind, metricKind, pairedBasisName, parseNumber, parseTargetMarkers, goalQuantityFor, primaryGoalMarker, quantityCompatibility, quantityOfKind, sameQuantity, type MetricKind } from "@/lib/review-format";
+import { formatDelta, formatMetricValue, formatValueForKind, metricKind, pairedBasisName, parseNumber, parseTargetMarkers, goalQuantityFor, primaryGoalMarker, goalYearFor, type GoalYear, quantityCompatibility, quantityOfKind, sameQuantity, type MetricKind } from "@/lib/review-format";
 import { parseApprovedPillarStatus } from "@/lib/review-model";
 import { KPI_STATUS_META, type KpiStatus } from "@/lib/kpi-status";
 
@@ -1126,7 +1126,7 @@ export function scorecardStatusLabel(status: ScorecardRow["status"]): string {
  */
 const STATUS_REASON_LABEL: Record<ScorecardStatusReason, string> = {
   approved: "Approved pillar status",
-  calculated: "Against the 2026 goal",
+  calculated: "Against the year's goal",
   "no-observation": "No observation this month",
   "no-target": "No target configured",
   "goal-not-comparable": "Goal not comparable with this measure",
@@ -1170,6 +1170,7 @@ export function judgeAgainstTarget(
   target: string | null | undefined,
   kind?: MetricKind,
   basis?: string | null,
+  year: GoalYear = "2026",
 ): TargetJudgement {
   const actual = parseNumber(value ?? null);
   if (actual === null) return { status: "no_data", reason: "no-observation" };
@@ -1178,7 +1179,7 @@ export function judgeAgainstTarget(
   if (markers.length === 0) return { status: "no_data", reason: "no-target" };
   // A month is not a year: never rate a MONTHLY value against a period goal.
   if ((basis ?? "YTD").toUpperCase() === "MONTHLY") return { status: "no_data", reason: "no-period-figure" };
-  const goal = primaryGoalMarker(markers, kind);
+  const goal = primaryGoalMarker(markers, kind, year);
   if (goal === null) return { status: "no_data", reason: "goal-not-comparable" };
   // Explicit quantity compatibility: a percentage goal is never applied to a
   // count, a currency goal never to a percentage, and an unstated quantity is
@@ -1307,7 +1308,7 @@ export function buildPillarScorecard(
         ? scopeLabel({ reportingScope: actualRow.reportingScope ?? "", entityScope: actualRow.entityScope ?? "" })
         : scopeLabel(scope);
       const judgement: TargetJudgement = actualRow
-        ? judgeAgainstTarget(actualRow.value, metric.target ?? null, kind, actualRow.timeBasis)
+        ? judgeAgainstTarget(actualRow.value, metric.target ?? null, kind, actualRow.timeBasis, goalYearFor(period))
         : { status: "no_data", reason: "no-observation" };
       // An approved ReviewPillarStatus outranks a derived one: the reviewer's
       // judgement is the pillar's status, and the scorecard line for the primary
