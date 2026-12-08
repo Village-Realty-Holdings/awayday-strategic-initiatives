@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import type { ComparisonCell, ExecCard, ReportTableRow } from "@/lib/review-report";
+import { execCardBasisText, type ComparisonCell, type ExecCard, type ReportTableRow } from "@/lib/review-report";
 import type { ReportSection } from "@/lib/review-report-data";
 import { deltaTone, resolveDirection, type StatusTone } from "@/lib/kpi-status";
 
@@ -305,9 +305,7 @@ export function ExecSummary({ cards, monthName }: { cards: ExecCard[]; monthName
             <p className="text-note leading-4 text-ink-faint">
               {/* The basis and the review month, each stated once: an LTM card is
                   read "as at October", a monthly card is already the month. */}
-              {card.basisLabel}
-              {card.metricName ? ` · ${card.metricName}` : ""}
-              {card.basisLabel === "Month" ? "" : card.basisLabel === "LTM" ? `, as at ${monthName}` : ` · ${monthName}`}
+              {execCardBasisText(card, monthName)}
             </p>
           </Card>
         );

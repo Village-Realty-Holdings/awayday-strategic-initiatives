@@ -49,6 +49,7 @@
 		"clsx": "2.1.1",
 		"next": "16.4.6",
 		"pg": "8.21.0",
+		"pptxgenjs": "4.0.1",
 		"react": "19.2.4",
 		"react-day-picker": "9.14.0",
 		"react-dom": "19.2.4",
@@ -78,6 +79,9 @@
 	},
 	"overrides": {
 		"glob": "14.0.4",
+		"pptxgenjs": {
+			"image-size": "2.3.0"
+		},
 		"minimatch@>=7.0.0 <11.0.1": "11.0.5"
 	},
 	"allowScripts": {

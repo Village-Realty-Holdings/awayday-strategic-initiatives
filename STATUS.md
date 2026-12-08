@@ -1,5 +1,30 @@
 # Status
 
+## In review 2026-12-08: Download deck on the Strategy Review (branch `hannah/download-deck`, from `master` `26498c4`, not merged)
+
+- **Download deck** in the review's header builds the month as a PowerPoint on the Awayday template:
+  cover, summary cards and so-whats, Where the pillars stand with the month's reading notes, then each
+  pillar and enabler (status, measure, target, objective, so-whats) followed by a slide per SI (status,
+  lead, sponsor, % complete, metrics, next three milestones, latest progress, what next).
+- Every word and figure comes from the plan, period and report the page already loads
+  (`src/lib/review-deck.ts`), with the page's own statuses and fallbacks; nothing is stored. The file
+  is built in the browser (`src/lib/review-deck-pptx.ts`), loading pptxgenjs only on click.
+- **New dependency, needs engineering review (AGENTS.md):** `pptxgenjs` 4.0.1, which brings jszip,
+  image-size, https and its own @types/node. `npm audit` flags image-size 1.x (denial of service in
+  its JXL/HEIF/ICNS parsers); the browser build used here does not import image-size.
+- No schema, migration, auth, role or data change. Typecheck, lint, build and the new tests pass; four
+  tests fail on Windows (`app-entry-guards`, `primary-measure`) on path separators, in files this
+  change does not touch. The renderer was checked in PowerPoint with the October content; **the
+  button itself was not clicked in a browser** (no local database).
+
+### Engineering review follow-up
+
+The follow-up to PR #57 carries the executive KPI scope and reporting basis into
+the deck and splits long standings tables across slides with repeated headings.
+The parity test now reads badge props directly. A scoped npm override pins
+PptxGenJS's unused image-size dependency to 2.3.0, which contains fixes for both
+advisories. The dependency and export remain subject to engineering review.
+
 ## Pushed to `master` 2026-12-02 (no PR): Back goes to the last screen (branch `fix/back-to-last-screen`, from `master` `20508ad`)
 
 - The page header's **Back** returns to the last screen visited in this tab (kept in

@@ -641,6 +641,12 @@ export type ExecCard = {
   reviewed: ReviewedComparison | null;
 };
 
+export function execCardBasisText(card: Pick<ExecCard, "basisLabel" | "metricName">, monthName: string): string {
+  const metric = card.metricName ? ` · ${card.metricName}` : "";
+  const period = card.basisLabel === "Month" ? "" : card.basisLabel === "LTM" ? `, as at ${monthName}` : ` · ${monthName}`;
+  return `${card.basisLabel}${metric}${period}`;
+}
+
 /** A stored reviewed comparison line, as the loader reads it. */
 export type ReviewedComparisonRow = {
   cardKey: string;

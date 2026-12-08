@@ -28,6 +28,8 @@ import { DEFAULT_PILLAR_LAYOUT, type PillarLayout } from "@/lib/review-layout";
 import { TrendChartCard } from "./trend-chart";
 import { BrandChurnTable } from "./brand-churn-table";
 import { PeriodStatusBadge } from "./status";
+import { DownloadDeckButton } from "./download-deck-button";
+import { buildReviewDeck } from "@/lib/review-deck";
 import { KpiGauge } from "./kpi-gauge";
 import { KpiStatusBadge, MixedPerformanceChip } from "./kpi-status-badge";
 import { inferGaugeFormat, looksLikeDifferentQuantity, suggestDomain, type GaugeSpec } from "@/lib/kpi-gauge";
@@ -715,6 +717,7 @@ export function ReviewView({
           <>
             <PeriodStatusBadge status={period.status} />
             <PeriodSwitcher periods={periods} current={period.id} home={home} />
+            <DownloadDeckButton model={buildReviewDeck(plan, period, report)} />
             {canEdit && <EditModeToggle />}
             <AssistantButton />
           </>
