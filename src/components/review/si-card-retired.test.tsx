@@ -21,7 +21,7 @@ function si(over: Partial<ReviewSi> = {}): ReviewSi {
     kpi: null,
     goingFor: null,
     status: "ON_TRACK",
-    value: null,
+    metrics: [],
     latestProgress: "Final November update",
     whatNext: null,
     updatedThisPeriod: true,

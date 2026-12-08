@@ -9,23 +9,25 @@ import {
 import { ProgressBar } from "@/components/badges";
 import { DatePicker } from "@/components/date-picker";
 import { Target } from "@/components/icons";
-import { DetailList, DetailSection, RemoveButton } from "@/components/initiative-section";
+import { DetailSection, RemoveButton } from "@/components/initiative-section";
+import { ProgressForm } from "@/components/progress-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { todayIso } from "@/lib/review-model";
-import { formatDateDay } from "@/lib/initiatives";
+import { formatDateDay, formatMoney } from "@/lib/initiatives";
 import {
   formatMeasureValue,
   MEASURE_KIND_LABEL,
   MEASURE_KINDS,
   MEASURE_UNIT_LABEL,
   MEASURE_UNITS,
-  measureProgress,
+  hasDollarProgress,
   measureValueInput,
-  primaryKpi,
+  pctSettingMeasure,
+  shownProgress,
   sortReadings,
 } from "@/lib/measures";
 
@@ -42,35 +44,59 @@ type Measure = {
   readings: Reading[];
 };
 
-/** The KPIs and leading measures an initiative drives, each with its dated updates. */
+/** The charter's wording from the slide, kept beside the rows until they say the same. */
+export type SlideValue = {
+  metric: string | null;
+  baseline: string | null;
+  target: string | null;
+  ebitda: string | null;
+};
+
+/**
+ * Progress, Value, & KPIs: one row per metric with its progress, baseline, now
+ * and target, written once. The chosen KPI sets a value SI's percent complete,
+ * unless dollar figures entered before this layout already set it.
+ */
 export function InitiativeMeasures({
   initiativeId,
   measures,
   editable,
   isValue,
-  dollarsDrivePct,
+  pct,
+  pace,
+  dollars,
+  investmentCost,
+  slide,
   suggestedName,
 }: {
   initiativeId: string;
   measures: Measure[];
   editable: boolean;
   isValue: boolean;
-  dollarsDrivePct: boolean;
+  pct: number;
+  /** Whether the percent is on pace for the dates, for value SIs with dates. */
+  pace: string | null;
+  /** Value created and to create, entered before this layout; they set the percent when both are there. */
+  dollars: { actual: number | null; target: number | null };
+  investmentCost: string | null;
+  slide: SlideValue;
   /** Pre-fills the first measure's name from the charter's Metric. */
   suggestedName: string | null;
 }) {
-  // Only value initiatives take a percent from a KPI, and only without dollars.
-  const kpiDrivesPct = isValue && !dollarsDrivePct;
-  const primary = kpiDrivesPct ? primaryKpi(measures) : null;
+  const dollarsSetPct = hasDollarProgress(dollars.actual, dollars.target);
+  const setter = pctSettingMeasure(measures, { valueType: isValue ? "VALUE" : "NON_VALUE", progressActual: dollars.actual, progressTarget: dollars.target });
+  const kpiCanSetPct = isValue && !dollarsSetPct;
+  const hasSlide = Object.values(slide).some(Boolean);
+  const summary = [isValue ? `${Math.round(pct * 100)}% complete` : null, pace, `Investment cost: ${investmentCost ?? "not set"}`].filter(Boolean).join(" · ");
 
   return (
     <DetailSection
       icon={Target}
-      title="KPIs & leading measures"
-      count={measures.length > 0 && String(measures.length)}
-      isEmpty={measures.length === 0}
-      emptyText="No KPIs or leading measures yet."
-      addLabel={editable ? "Add measure" : undefined}
+      title="Progress, Value, & KPIs"
+      count={summary}
+      isEmpty={false}
+      emptyText=""
+      addLabel={editable ? "Add metric" : undefined}
       addForm={
         editable && (
           <form action={addInitiativeMeasure} className="grid gap-2">
@@ -80,133 +106,210 @@ export function InitiativeMeasures({
               If lower is better, set the target below the baseline. Enter 15 for 15%.
             </p>
             <div>
-              <SubmitButton variant="secondary" size="sm">Add measure</SubmitButton>
+              <SubmitButton variant="secondary" size="sm">Add metric</SubmitButton>
             </div>
           </form>
         )
       }
     >
-      <DetailList>
-        {measures.map((m) => (
-          <MeasureRow
-            key={m.id}
-            measure={m}
-            editable={editable}
-            drivesPct={primary?.id === m.id}
-            canDrivePct={kpiDrivesPct && m.kind === "KPI"}
-          />
+      {measures.length > 0 ? (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[36rem] text-sm" data-metric-table>
+            <thead>
+              <tr className="border-b border-border text-left text-note text-ink-faint">
+                <th scope="col" className="py-1.5 pr-3 font-medium">Metric</th>
+                <th scope="col" className="w-32 py-1.5 pr-3 font-medium">Progress</th>
+                <th scope="col" className="py-1.5 pr-3 text-right font-medium">Baseline</th>
+                <th scope="col" className="py-1.5 pr-3 text-right font-medium">Now</th>
+                <th scope="col" className="py-1.5 text-right font-medium">Target</th>
+              </tr>
+            </thead>
+            {measures.map((m) => (
+              <MeasureRow
+                key={m.id}
+                measure={m}
+                editable={editable}
+                setsPct={setter?.id === m.id}
+                canSetPct={kpiCanSetPct && m.kind === "KPI"}
+              />
+            ))}
+          </table>
+        </div>
+      ) : (
+        <p className="text-sm text-ink-faint">
+          No metrics yet.{editable ? " Add one row per metric on the slide; progress reads 0% until its first update." : ""}
+        </p>
+      )}
+
+      {isValue && dollarsSetPct && (
+        <div className="mt-3 border-t border-border pt-3 text-sm">
+          <p className="text-ink">
+            <span className="tabular font-semibold">{formatMoney(dollars.actual)}</span>
+            <span className="text-ink-muted"> created of </span>
+            <span className="tabular font-semibold">{formatMoney(dollars.target)}</span>
+            <span className="text-ink-muted"> to create. These dollars set % complete; clear them to let a KPI set it.</span>
+          </p>
+          {editable && (
+            <div className="mt-2">
+              <Disclosure label="Edit dollars">
+                <ProgressForm initiativeId={initiativeId} pct={pct} actual={dollars.actual} target={dollars.target} />
+              </Disclosure>
+            </div>
+          )}
+        </div>
+      )}
+
+      {hasSlide &&
+        (measures.length === 0 ? (
+          <div className="mt-3 border-t border-border pt-3">
+            <p className="mb-2 text-note text-ink-faint">From the slide</p>
+            <SlideWording slide={slide} />
+          </div>
+        ) : (
+          <details className="group mt-3 border-t border-border pt-3">
+            <summary className="inline-flex cursor-pointer list-none text-xs font-medium text-navy hover:text-navy-deep group-open:text-ink [&::-webkit-details-marker]:hidden">
+              Slide wording
+            </summary>
+            <div className="mt-2"><SlideWording slide={slide} /></div>
+          </details>
         ))}
-      </DetailList>
     </DetailSection>
+  );
+}
+
+function SlideWording({ slide }: { slide: SlideValue }) {
+  const rows: [string, string | null][] = [
+    ["Metric", slide.metric],
+    ["Baseline", slide.baseline],
+    ["FY27 target + stretch", slide.target],
+    ["EBITDA value ($)", slide.ebitda],
+  ];
+  return (
+    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+      {rows.filter(([, v]) => v).map(([label, v]) => (
+        <div key={label}>
+          <dt className="text-note text-ink-faint">{label}</dt>
+          <dd className="whitespace-pre-line text-ink">{v}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
 function MeasureRow({
   measure: m,
   editable,
-  drivesPct,
-  canDrivePct,
+  setsPct,
+  canSetPct,
 }: {
   measure: Measure;
   editable: boolean;
-  drivesPct: boolean;
-  canDrivePct: boolean;
+  setsPct: boolean;
+  canSetPct: boolean;
 }) {
   const readings = sortReadings(m.readings);
   const latest = readings[0];
-  const progress = measureProgress(m);
+  const progress = shownProgress(m);
+  const controls = editable || readings.length > 0;
 
   return (
-    <li className="py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 text-sm font-medium text-ink">{m.name}</p>
-        <Badge variant={m.kind === "KPI" ? "default" : "secondary"}>{MEASURE_KIND_LABEL[m.kind] ?? m.kind}</Badge>
-        {drivesPct && <Badge variant="outline">Drives % complete</Badge>}
-        {editable && (
-          <div className="ml-auto">
-            <RemoveButton
-              action={removeInitiativeMeasure}
-              id={m.id}
-              title="Remove measure?"
-              description={`Remove “${m.name}” and its ${readings.length === 1 ? "1 update" : `${readings.length} updates`}? This can't be undone.`}
-            />
-          </div>
-        )}
-      </div>
-
-      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
-        <Stat label="Baseline">{formatMeasureValue(m.baseline, m.unit)}</Stat>
-        <Stat label={latest ? `Latest · ${formatDateDay(latest.asOf)}` : "Latest"}>
-          <span className="font-semibold">{formatMeasureValue(latest?.value, m.unit)}</span>
-        </Stat>
-        <Stat label="Target">{formatMeasureValue(m.target, m.unit)}</Stat>
-        <Stat label="Progress">
+    <tbody className="border-b border-border last:border-b-0">
+      <tr className="align-top">
+        <td className="pt-2.5 pr-3 text-ink">
+          <span className="font-medium">{m.name}</span>
+          {(m.kind !== "KPI" || setsPct) && (
+            <span className="mt-0.5 flex flex-wrap gap-1">
+              {m.kind !== "KPI" && <Badge variant="secondary">{MEASURE_KIND_LABEL[m.kind] ?? m.kind}</Badge>}
+              {setsPct && <Badge variant="outline">Sets % complete</Badge>}
+            </span>
+          )}
+        </td>
+        <td className="pt-2.5 pr-3">
           {progress !== null ? (
             <ProgressBar value={progress} />
           ) : (
-            <span className="text-note text-ink-faint">
-              {m.baseline == null || m.target == null ? "Needs baseline and target" : latest ? "—" : "No updates yet"}
-            </span>
+            <span className="text-note text-ink-faint" title="Progress needs a baseline and a target">—</span>
           )}
-        </Stat>
-      </dl>
-
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-        {editable && (
-          <Disclosure label="Update">
-            <form action={addInitiativeMeasureReading} className="flex flex-wrap items-end gap-2">
-              <input type="hidden" name="measureId" value={m.id} />
-              <Input size="sm" name="value" required inputMode="decimal" aria-label={`Latest value of ${m.name}`} placeholder="Latest value" className="tabular w-32" />
-              <div className="w-44"><DatePicker name="asOf" label="As of" defaultValue={todayIso()} align="start" /></div>
-              <Input size="sm" name="note" aria-label="Note" placeholder="Note (optional)" className="min-w-48 flex-1" />
-              <SubmitButton variant="secondary" size="sm">Save update</SubmitButton>
-            </form>
-          </Disclosure>
-        )}
-        {readings.length > 0 && (
-          <Disclosure label={`History (${readings.length})`}>
-            <ul className="divide-y divide-border">
-              {readings.map((r) => (
-                <li key={r.id} className="flex items-start gap-3 py-1.5 text-xs">
-                  <span className="tabular w-24 shrink-0 text-ink-faint">{formatDateDay(r.asOf)}</span>
-                  <span className="tabular w-24 shrink-0 font-medium text-ink">{formatMeasureValue(r.value, m.unit)}</span>
-                  <span className="min-w-0 flex-1 text-ink-muted">
-                    {[r.note, r.enteredBy].filter(Boolean).join(" · ")}
-                  </span>
-                  {editable && (
-                    <RemoveButton
-                      action={removeInitiativeMeasureReading}
-                      id={r.id}
-                      title="Remove update?"
-                      description={`Remove the ${formatDateDay(r.asOf)} update of ${formatMeasureValue(r.value, m.unit)}? This can't be undone.`}
-                    />
-                  )}
-                </li>
-              ))}
-            </ul>
-          </Disclosure>
-        )}
-        {editable && (
-          <Disclosure label="Edit">
-            <form action={updateInitiativeMeasure} className="grid gap-2">
-              <input type="hidden" name="id" value={m.id} />
-              <MeasureFields measure={m} />
-              <div>
-                <SubmitButton variant="secondary" size="sm">Save measure</SubmitButton>
-              </div>
-            </form>
-          </Disclosure>
-        )}
-        {editable && canDrivePct && !drivesPct && (
-          <form action={setPrimaryInitiativeMeasure}>
-            <input type="hidden" name="id" value={m.id} />
-            <Button type="submit" variant="faint" size="bare" className="text-xs font-medium text-navy hover:text-navy-deep">
-              Use for % complete
-            </Button>
-          </form>
-        )}
-      </div>
-    </li>
+        </td>
+        <td className="tabular pt-2.5 pr-3 text-right text-ink-muted">{formatMeasureValue(m.baseline, m.unit)}</td>
+        <td className="tabular pt-2.5 pr-3 text-right">
+          <span className="font-semibold text-ink">{formatMeasureValue(latest?.value, m.unit)}</span>
+          {latest && <span className="block text-note text-ink-faint">{formatDateDay(latest.asOf)}</span>}
+        </td>
+        <td className="tabular pt-2.5 text-right text-ink-muted">{formatMeasureValue(m.target, m.unit)}</td>
+      </tr>
+      <tr>
+        <td colSpan={5} className="pb-2.5 pt-1">
+          {controls && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {editable && (
+                <Disclosure label="Update">
+                  <form action={addInitiativeMeasureReading} className="flex flex-wrap items-end gap-2">
+                    <input type="hidden" name="measureId" value={m.id} />
+                    <Input size="sm" name="value" required inputMode="decimal" aria-label={`Latest value of ${m.name}`} placeholder="Latest value" className="tabular w-32" />
+                    <div className="w-44"><DatePicker name="asOf" label="As of" defaultValue={todayIso()} align="start" /></div>
+                    <Input size="sm" name="note" aria-label="Note" placeholder="Note (optional)" className="min-w-48 flex-1" />
+                    <SubmitButton variant="secondary" size="sm">Save update</SubmitButton>
+                  </form>
+                </Disclosure>
+              )}
+              {readings.length > 0 && (
+                <Disclosure label={`History (${readings.length})`}>
+                  <ul className="divide-y divide-border">
+                    {readings.map((r) => (
+                      <li key={r.id} className="flex items-start gap-3 py-1.5 text-xs">
+                        <span className="tabular w-24 shrink-0 text-ink-faint">{formatDateDay(r.asOf)}</span>
+                        <span className="tabular w-24 shrink-0 font-medium text-ink">{formatMeasureValue(r.value, m.unit)}</span>
+                        <span className="min-w-0 flex-1 text-ink-muted">
+                          {[r.note, r.enteredBy].filter(Boolean).join(" · ")}
+                        </span>
+                        {editable && (
+                          <RemoveButton
+                            action={removeInitiativeMeasureReading}
+                            id={r.id}
+                            title="Remove update?"
+                            description={`Remove the ${formatDateDay(r.asOf)} update of ${formatMeasureValue(r.value, m.unit)}? This can't be undone.`}
+                          />
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </Disclosure>
+              )}
+              {editable && (
+                <Disclosure label="Edit">
+                  <form action={updateInitiativeMeasure} className="grid gap-2">
+                    <input type="hidden" name="id" value={m.id} />
+                    <MeasureFields measure={m} />
+                    <div>
+                      <SubmitButton variant="secondary" size="sm">Save metric</SubmitButton>
+                    </div>
+                  </form>
+                </Disclosure>
+              )}
+              {editable && canSetPct && !setsPct && (
+                <form action={setPrimaryInitiativeMeasure}>
+                  <input type="hidden" name="id" value={m.id} />
+                  <Button type="submit" variant="faint" size="bare" className="text-xs font-medium text-navy hover:text-navy-deep">
+                    Use for % complete
+                  </Button>
+                </form>
+              )}
+              {editable && (
+                <span className="ml-auto">
+                  <RemoveButton
+                    action={removeInitiativeMeasure}
+                    id={m.id}
+                    title="Remove metric?"
+                    description={`Remove “${m.name}” and its ${readings.length === 1 ? "1 update" : `${readings.length} updates`}? This can't be undone.`}
+                  />
+                </span>
+              )}
+            </div>
+          )}
+        </td>
+      </tr>
+    </tbody>
   );
 }
 
@@ -226,14 +329,6 @@ function MeasureFields({ measure, defaultName }: { measure?: Measure; defaultNam
   );
 }
 
-function Stat({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-note text-ink-faint">{label}</dt>
-      <dd className="tabular text-ink">{children}</dd>
-    </div>
-  );
-}
 
 /** A quiet native disclosure, so the plain server-action forms inside need no client JS. */
 function Disclosure({ label, children }: { label: string; children: React.ReactNode }) {

@@ -99,12 +99,6 @@ export function defaultAsOf(period: string, today: string): string {
   return today < lastDay ? today : lastDay;
 }
 
-/** The measure an SI's card leads with: its first KPI, else its first leading measure. */
-export function headlineMeasure<T extends Pick<MeasureLite, "kind" | "order" | "createdAt">>(measures: T[]): T | null {
-  const byOrder = [...measures].sort((a, b) => a.order - b.order || a.createdAt.getTime() - b.createdAt.getTime());
-  return primaryKpi(measures) ?? byOrder[0] ?? null;
-}
-
 /** The newest reading, ignoring any dated after `throughPeriod` ("2026-10") when one is given. */
 export function latestReading<T extends ReadingLite>(readings: T[], throughPeriod: string | null): T | null {
   const inRange = throughPeriod ? readings.filter((r) => r.asOf.toISOString().slice(0, 7) <= throughPeriod) : readings;
@@ -122,4 +116,25 @@ export function measureRag(value: number | null | undefined, m: Pick<MeasureLite
   if (lowerIsBetter ? value <= m.target : value >= m.target) return "GREEN";
   const distance = m.target === 0 ? Infinity : Math.abs(value - m.target) / Math.abs(m.target);
   return distance <= 0.1 ? "AMBER" : "RED";
+}
+
+/**
+ * The progress a metric row shows: the same share as measureProgress, counting
+ * only readings up to `throughPeriod` when one is given, and 0 before the first
+ * reading so a new row reads 0% rather than blank. Null without a baseline and
+ * a distinct target, since there is then no way to measure the distance.
+ */
+export function shownProgress(m: Pick<MeasureLite, "baseline" | "target" | "readings">, throughPeriod: string | null = null): number | null {
+  if (m.baseline == null || m.target == null || m.target === m.baseline) return null;
+  const latest = latestReading(m.readings, throughPeriod);
+  return latest ? measureProgress({ ...m, readings: [latest] }) : 0;
+}
+
+/** The measure, if any, that sets a value initiative's percent complete; null when dollars set it or it is non-value. */
+export function pctSettingMeasure<T extends Pick<MeasureLite, "kind" | "order" | "createdAt">>(
+  measures: T[],
+  i: { valueType: string; progressActual: number | null; progressTarget: number | null },
+): T | null {
+  if (i.valueType !== "VALUE" || hasDollarProgress(i.progressActual, i.progressTarget)) return null;
+  return primaryKpi(measures);
 }
