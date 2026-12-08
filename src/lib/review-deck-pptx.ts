@@ -162,17 +162,19 @@ function summarySlide(pres: Pres, model: DeckModel) {
     const tw = (CW - (n - 1) * gap) / n;
     model.kpis.forEach((kpi, i) => {
       const x = L + i * (tw + gap);
-      s.addShape(pres.ShapeType.rect, { x, y: top, w: tw, h: 1.45, fill: { color: HEX.tile }, line: { color: HEX.tile }, objectName: `KPI ${i + 1}` });
+      s.addShape(pres.ShapeType.rect, { x, y: top, w: tw, h: 1.75, fill: { color: HEX.tile }, line: { color: HEX.tile }, objectName: `KPI ${i + 1}` });
       s.addText(
         [
           { text: kpi.label.toUpperCase(), options: { fontSize: 10, bold: true, color: HEX.teal, breakLine: true } },
-          { text: kpi.value, options: { fontSize: 28, bold: true, color: HEX.navy, breakLine: true } },
-          { text: kpi.note, options: { fontSize: 10, color: HEX.ink } },
+          { text: kpi.scope, options: { fontSize: 9, color: HEX.ink, breakLine: true } },
+          { text: kpi.value, options: { fontSize: 25, bold: true, color: HEX.navy, breakLine: true } },
+          { text: kpi.note, options: { fontSize: 10, color: HEX.ink, breakLine: true } },
+          { text: kpi.basis, options: { fontSize: 9, color: HEX.ink } },
         ],
-        { x: x + 0.18, y: top + 0.1, w: tw - 0.36, h: 1.25, valign: "top", margin: 0, fit: "shrink", objectName: `KPI ${i + 1} text` },
+        { x: x + 0.18, y: top + 0.1, w: tw - 0.36, h: 1.55, valign: "top", margin: 0, fit: "shrink", objectName: `KPI ${i + 1} text` },
       );
     });
-    top += 1.65;
+    top += 1.95;
   }
   header(s, "So what", L, top, CW);
   if (model.summary.length > 0) soWhatGrid(pres, s, model.summary, L, CW, top + 0.5, 6.78, 1.45);
@@ -194,38 +196,47 @@ function readingGrid(slide: Slide, model: DeckModel, top: number, bottom: number
 }
 
 function standingsSlide(pres: Pres, model: DeckModel) {
-  const s = pres.addSlide({ masterName: CONTENT, sectionTitle: "Overview" });
-  s.addText("Where the pillars stand", { placeholder: "title" });
-  s.addText(`WHERE THE PILLARS STAND · ${model.monthName.toUpperCase()}`, kicker());
-  header(s, "Where the pillars stand", L, 1.4, CW);
   const labels = ["Pillar", "Measure", model.monthName.slice(0, 3), "YTD", ...(model.showGoal ? ["2026 goal"] : []), "FY27", "Status"];
   const numeric = (j: number) => j >= 2 && j < labels.length - 1;
   const colW = model.showGoal ? [2.0, 3.5, 0.95, 1.0, 1.15, 2.2, 1.93] : [2.0, 3.8, 1.05, 1.2, 2.6, 2.08];
+  const rowsPerSlide = 12;
+  const pageCount = Math.max(1, Math.ceil(model.standings.length / rowsPerSlide));
   let end = 1.82;
-  if (model.standings.length > 0) {
-    const head = labels.map((text, j) => cell(text, { bold: true, color: HEX.ink, border: headBorder(), align: numeric(j) ? "right" : "left" }));
-    const rows = model.standings.map((line) => {
-      const st = STATUS[line.status.tone];
-      const values = [line.pillar, line.measure, line.month, line.ytd, ...(model.showGoal ? [line.goal] : []), line.fy27];
-      return [
-        ...values.map((text, j) => cell(text, { border: rowBorder(), align: numeric(j) ? "right" : "left", bold: j === 0 || j === 3, color: j === 0 ? HEX.navy : HEX.ink })),
-        cell(line.status.label === "—" ? "—" : `${st.glyph} ${line.status.label}`, { border: rowBorder(), bold: true, color: line.status.tone === "none" ? HEX.ink : st.fill }),
-      ];
-    });
-    s.addTable([head, ...rows], { x: L, y: 1.82, w: CW, colW, fontSize: 11, fontFace: FONT, color: HEX.ink, rowH: 0.31, margin: [2, 6, 2, 6], valign: "middle", objectName: "Pillar standings" });
-    end = 1.82 + 0.31 * (rows.length + 1);
-    s.addText(model.standingsNote, { x: L, y: end + 0.08, w: CW, h: 0.25, fontSize: 9.5, italic: true, color: HEX.ink, margin: 0 });
-    end += 0.4;
-  } else {
-    note(s, `No pillar measure has a value for ${model.label} yet.`, L, 1.9, CW);
-    end = 2.3;
+  let lastSlide: Slide | undefined;
+  for (let page = 0; page < pageCount; page++) {
+    const s = pres.addSlide({ masterName: CONTENT, sectionTitle: "Overview" });
+    s.addText(page === 0 ? "Where the pillars stand" : "Where the pillars stand (continued)", { placeholder: "title" });
+    s.addText(`WHERE THE PILLARS STAND · ${model.monthName.toUpperCase()}`, kicker());
+    header(s, "Where the pillars stand", L, 1.4, CW);
+    lastSlide = s;
+    const standings = model.standings.slice(page * rowsPerSlide, (page + 1) * rowsPerSlide);
+    if (standings.length > 0) {
+      const head = labels.map((text, j) => cell(text, { bold: true, color: HEX.ink, border: headBorder(), align: numeric(j) ? "right" : "left" }));
+      const rows = standings.map((line) => {
+        const st = STATUS[line.status.tone];
+        const values = [line.pillar, line.measure, line.month, line.ytd, ...(model.showGoal ? [line.goal] : []), line.fy27];
+        return [
+          ...values.map((text, j) => cell(text, { border: rowBorder(), align: numeric(j) ? "right" : "left", bold: j === 0 || j === 3, color: j === 0 ? HEX.navy : HEX.ink })),
+          cell(line.status.label === "—" ? "—" : `${st.glyph} ${line.status.label}`, { border: rowBorder(), bold: true, color: line.status.tone === "none" ? HEX.ink : st.fill }),
+        ];
+      });
+      s.addTable([head, ...rows], { x: L, y: 1.82, w: CW, colW, fontSize: 11, fontFace: FONT, color: HEX.ink, rowH: 0.31, margin: [2, 6, 2, 6], valign: "middle", objectName: "Pillar standings" });
+      end = 1.82 + 0.31 * (rows.length + 1);
+      if (page === pageCount - 1) {
+        s.addText(model.standingsNote, { x: L, y: end + 0.08, w: CW, h: 0.25, fontSize: 9.5, italic: true, color: HEX.ink, margin: 0 });
+        end += 0.4;
+      }
+    } else {
+      note(s, `No pillar measure has a value for ${model.label} yet.`, L, 1.9, CW);
+      end = 2.3;
+    }
   }
-  if (model.reading.length === 0) return;
+  if (!lastSlide || model.reading.length === 0) return;
   // Reading notes go under the table when they fit, else on a slide of their own.
   const top = Math.max(end + 0.13, 5.1);
   if (model.reading.length <= 3 && top + 0.45 + 1.2 <= 6.8) {
-    header(s, `Reading ${model.monthName}`, L, top, CW);
-    readingGrid(s, model, top + 0.45, 6.8);
+    header(lastSlide, `Reading ${model.monthName}`, L, top, CW);
+    readingGrid(lastSlide, model, top + 0.45, 6.8);
     return;
   }
   const r = pres.addSlide({ masterName: CONTENT, sectionTitle: "Overview" });

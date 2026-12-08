@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { isValidElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import PptxGenJS from "pptxgenjs";
 import JSZip from "jszip";
 import { buildReviewDeck, deckKpi, deckSi } from "./review-deck";
 import { renderReviewDeck } from "./review-deck-pptx";
-import { pillarTableLines } from "@/components/review/review-view";
+import { KpiStatusBadge } from "@/components/review/kpi-status-badge";
+import { KPI_STATUS_META } from "@/lib/kpi-status";
+import { MeasureStatus, pillarTableLines } from "@/components/review/review-view";
 import type { ReviewPeriod, ReviewPlan } from "./review-data";
 import type { ReviewArea, ReviewMeasure, ReviewSi } from "./review-model";
 import type { ExecCard } from "./review-report";
@@ -126,7 +127,16 @@ const report = {
   counts: { metricsWithValues: 0, unlinkedMetrics: 0, populations: 0 },
 } as unknown as ReviewedReport;
 
-const text = (node: unknown) => (isValidElement(node) ? renderToStaticMarkup(node).replace(/<[^>]+>/g, "").replace(/^[▲▼●◆○■]\s*/u, "") : String(node));
+function statusText(node: unknown): string {
+  if (typeof node === "string") return node;
+  const badge = isValidElement<Parameters<typeof MeasureStatus>[0]>(node) && node.type === MeasureStatus
+    ? MeasureStatus(node.props)
+    : node;
+  if (!isValidElement<Parameters<typeof KpiStatusBadge>[0]>(badge) || badge.type !== KpiStatusBadge) {
+    throw new Error("Expected a KPI status badge");
+  }
+  return badge.props.label ?? KPI_STATUS_META[badge.props.status].label;
+}
 
 describe("buildReviewDeck", () => {
   const deck = buildReviewDeck(plan, period, report);
@@ -142,7 +152,7 @@ describe("buildReviewDeck", () => {
   it("states the pillars table exactly as the page does", () => {
     const page = pillarTableLines(plan.areas, report.scorecards);
     expect(deck.standings.map((line) => [line.pillar, line.measure, line.month, line.ytd, line.goal, line.fy27, line.status.label])).toEqual(
-      page.map((line) => [line.pillar, line.measure, line.month, line.ytd, line.goal, line.fy27, text(line.status)]),
+      page.map((line) => [line.pillar, line.measure, line.month, line.ytd, line.goal, line.fy27, statusText(line.status)]),
     );
     expect(deck.standings.map((line) => line.status.tone)).toEqual(["up", "down"]);
   });
@@ -160,10 +170,10 @@ describe("buildReviewDeck", () => {
   });
 
   it("uses the reviewed comparison under a summary card, else the calculated one, else says there is none", () => {
-    expect(deck.kpis).toEqual([{ label: "YTD Adj. EBITDA", value: "$79.9M", note: "+3.6% vs budget · +9.0% vs PY" }]);
-    expect(deckKpi(card({ reviewed: null, delta: { display: "+3.6%" } as ExecCard["delta"] })).note).toBe("+3.6% vs budget");
-    expect(deckKpi(card({ reviewed: null })).note).toBe("No comparison recorded for this month.");
-    expect(deckKpi(card({ value: null })).value).toBe("—");
+    expect(deck.kpis).toEqual([{ label: "YTD Adj. EBITDA", scope: "Base Business", basis: "YTD · October", value: "$79.9M", note: "+3.6% vs budget · +9.0% vs PY" }]);
+    expect(deckKpi(card({ reviewed: null, delta: { display: "+3.6%" } as ExecCard["delta"] }), "October").note).toBe("+3.6% vs budget");
+    expect(deckKpi(card({ reviewed: null }), "October").note).toBe("No comparison recorded for this month.");
+    expect(deckKpi(card({ value: null }), "October").value).toBe("—");
   });
 
   it("fills an SI slide the way its card reads, with the card's fallbacks", () => {
@@ -202,9 +212,35 @@ describe("renderReviewDeck", () => {
     for (const words of ["October 2026 Strategy Review", "Where the pillars stand", "Reading October", "M&amp;A stays well ahead of goal.", "Build the tuck-in M&amp;A machine", "Talent upgrades", "Behind · October beat budget"]) {
       expect(all).toContain(words);
     }
+    const summary = await zip.file("ppt/slides/slide2.xml")!.async("string");
+    expect(summary).toContain("Base Business");
+    expect(summary).toContain("YTD · October");
     const layouts = (await Promise.all(Object.keys(zip.files).filter((name) => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(name)).map((name) => zip.file(name)!.async("string")))).join("\n");
     // The only placeholder on the content layout is the title, which every slide fills.
     expect(layouts.match(/<p:ph [^>]*type="body"/g) ?? []).toHaveLength(0);
     expect(all).not.toMatch(/Click to add/);
+  });
+
+  it("paginates large standings tables with repeated headers, all rows, and one note", async () => {
+    const deck = buildReviewDeck(plan, period, report);
+    deck.standings = Array.from({ length: 16 }, (_, index) => ({
+      ...deck.standings[0],
+      measure: `Measure number ${index + 1}`,
+    }));
+    const buffer = (await renderReviewDeck(PptxGenJS, deck, logo).write({ outputType: "nodebuffer" })) as Buffer;
+    const zip = await JSZip.loadAsync(buffer);
+    const first = await zip.file("ppt/slides/slide3.xml")!.async("string");
+    const second = await zip.file("ppt/slides/slide4.xml")!.async("string");
+
+    expect(first).toContain("<a:t>Measure</a:t>");
+    expect(second).toContain("<a:t>Measure</a:t>");
+    expect(second).toContain("Where the pillars stand (continued)");
+    expect(Array.from(first.matchAll(/Measure number (\d+)/g), (match) => Number(match[1]))).toEqual(
+      Array.from({ length: 12 }, (_, index) => index + 1),
+    );
+    expect(Array.from(second.matchAll(/Measure number (\d+)/g), (match) => Number(match[1]))).toEqual([13, 14, 15, 16]);
+    expect(first).not.toContain(deck.standingsNote);
+    expect(second).toContain(deck.standingsNote);
+    expect(second).toContain("Reading October");
   });
 });
