@@ -50,14 +50,6 @@ type Measure = {
   readings: Reading[];
 };
 
-/** The charter's wording from the slide, kept beside the rows until they say the same. */
-export type SlideValue = {
-  metric: string | null;
-  baseline: string | null;
-  target: string | null;
-  ebitda: string | null;
-};
-
 /**
  * Progress, Value, & KPIs: one row per metric with its progress, baseline, now
  * and target, written once. The chosen KPI sets a value SI's percent complete,
@@ -72,8 +64,6 @@ export function InitiativeMeasures({
   pace,
   dollars,
   investmentCost,
-  slide,
-  suggestedName,
 }: {
   initiativeId: string;
   measures: Measure[];
@@ -85,14 +75,10 @@ export function InitiativeMeasures({
   /** Value created and to create, entered before this layout; they set the percent when both are there. */
   dollars: { actual: number | null; target: number | null };
   investmentCost: string | null;
-  slide: SlideValue;
-  /** Pre-fills the first measure's name from the charter's Metric. */
-  suggestedName: string | null;
 }) {
   const dollarsSetPct = hasDollarProgress(dollars.actual, dollars.target);
   const setter = pctSettingMeasure(measures, { valueType: isValue ? "VALUE" : "NON_VALUE", progressActual: dollars.actual, progressTarget: dollars.target });
   const kpiCanSetPct = isValue && !dollarsSetPct;
-  const hasSlide = Object.values(slide).some(Boolean);
   const summary = [isValue ? `${Math.round(pct * 100)}% complete` : null, pace, `Investment cost: ${investmentCost ?? "not set"}`].filter(Boolean).join(" · ");
 
   return (
@@ -107,7 +93,7 @@ export function InitiativeMeasures({
         editable && (
           <form action={addInitiativeMeasure} className="grid gap-2">
             <input type="hidden" name="initiativeId" value={initiativeId} />
-            <MeasureFields defaultName={measures.length === 0 ? suggestedName : null} />
+            <MeasureFields />
             <p className="text-note text-ink-faint">
               Write each figure as the slide does (&ldquo;70–120 days&rdquo;); progress needs the numbers beside it, so add a baseline and target number to track it. If lower is better, set the target below the baseline. Enter 15 for 15%.
             </p>
@@ -165,41 +151,7 @@ export function InitiativeMeasures({
           )}
         </div>
       )}
-
-      {hasSlide &&
-        (measures.length === 0 ? (
-          <div className="mt-3 border-t border-border pt-3">
-            <p className="mb-2 text-note text-ink-faint">From the slide</p>
-            <SlideWording slide={slide} />
-          </div>
-        ) : (
-          <details className="group mt-3 border-t border-border pt-3">
-            <summary className="inline-flex cursor-pointer list-none text-xs font-medium text-navy hover:text-navy-deep group-open:text-ink [&::-webkit-details-marker]:hidden">
-              Slide wording
-            </summary>
-            <div className="mt-2"><SlideWording slide={slide} /></div>
-          </details>
-        ))}
     </DetailSection>
-  );
-}
-
-function SlideWording({ slide }: { slide: SlideValue }) {
-  const rows: [string, string | null][] = [
-    ["Metric", slide.metric],
-    ["Baseline", slide.baseline],
-    ["FY27 target + stretch", slide.target],
-    ["EBITDA value ($)", slide.ebitda],
-  ];
-  return (
-    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-      {rows.filter(([, v]) => v).map(([label, v]) => (
-        <div key={label}>
-          <dt className="text-note text-ink-faint">{label}</dt>
-          <dd className="whitespace-pre-line text-ink">{v}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 
@@ -340,7 +292,7 @@ function Figure({ value, text, unit }: { value: number | null; text: string | nu
   );
 }
 
-function MeasureFields({ measure, defaultName }: { measure?: Measure; defaultName?: string | null }) {
+function MeasureFields({ measure }: { measure?: Measure }) {
   const figure = (label: string, field: "baseline" | "target" | "stretch", text: string | null | undefined, value: number | null | undefined, example: string) => (
     <fieldset className="grid min-w-44 flex-1 gap-1">
       <legend className="mb-1 text-note text-ink-faint">{label}</legend>
@@ -351,7 +303,7 @@ function MeasureFields({ measure, defaultName }: { measure?: Measure; defaultNam
   return (
     <div className="grid gap-2">
     <div className="flex flex-wrap items-end gap-2">
-      <Input size="sm" name="name" required defaultValue={measure?.name ?? defaultName ?? ""} aria-label="Measure name" placeholder="Measure name" className="min-w-48 flex-1" />
+      <Input size="sm" name="name" required defaultValue={measure?.name ?? ""} aria-label="Measure name" placeholder="Measure name" className="min-w-48 flex-1" />
       <NativeSelect size="sm" name="kind" defaultValue={measure?.kind ?? "KPI"} aria-label="Type" className="w-28 px-2">
         {MEASURE_KINDS.map((k) => <option key={k} value={k}>{MEASURE_KIND_LABEL[k]}</option>)}
       </NativeSelect>
