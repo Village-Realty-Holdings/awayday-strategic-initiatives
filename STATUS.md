@@ -17,6 +17,14 @@
   change does not touch. The renderer was checked in PowerPoint with the October content; **the
   button itself was not clicked in a browser** (no local database).
 
+### Engineering review follow-up
+
+The follow-up to PR #57 carries the executive KPI scope and reporting basis into
+the deck and splits long standings tables across slides with repeated headings.
+The parity test now reads badge props directly. A scoped npm override pins
+PptxGenJS's unused image-size dependency to 2.3.0, which contains fixes for both
+advisories. The dependency and export remain subject to engineering review.
+
 ## Pushed to `master` 2026-12-02 (no PR): Back goes to the last screen (branch `fix/back-to-last-screen`, from `master` `20508ad`)
 
 - The page header's **Back** returns to the last screen visited in this tab (kept in

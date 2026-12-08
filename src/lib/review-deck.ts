@@ -11,7 +11,7 @@
 import type { ReviewPeriod, ReviewPlan } from "@/lib/review-data";
 import type { ReviewedReport } from "@/lib/review-report-data";
 import type { ExecCard } from "@/lib/review-report";
-import { approvedStatusWords, fy27CellText, goalCellText, pillarMeasureLabel, pillarShortName, splitTargetColumns } from "@/lib/review-report";
+import { approvedStatusWords, execCardBasisText, fy27CellText, goalCellText, pillarMeasureLabel, pillarShortName, splitTargetColumns } from "@/lib/review-report";
 import { fmtDay, fmtLong, NOT_CONFIGURED_LABEL, type Rag, type ReviewArea, type ReviewMeasure, type ReviewSecondaryFigure, type ReviewSi, type SoWhat } from "@/lib/review-model";
 import { formatMetricValue, goalYearFor } from "@/lib/review-format";
 import { KPI_STATUS_META, ragToStatus, type KpiStatus } from "@/lib/kpi-status";
@@ -23,7 +23,7 @@ export type DeckTone = "up" | "down" | "on" | "watch" | "none";
 export type DeckStatus = { tone: DeckTone; label: string };
 export type DeckSoWhat = { tone: "pos" | "neg" | "watch" | "note"; head: string; body: string | null };
 
-export type DeckKpi = { label: string; value: string; note: string };
+export type DeckKpi = { label: string; scope: string; basis: string; value: string; note: string };
 
 export type DeckStanding = { pillar: string; measure: string; month: string; ytd: string; goal: string; fy27: string; status: DeckStatus };
 
@@ -118,8 +118,9 @@ const soWhats = (items: readonly SoWhat[]): DeckSoWhat[] =>
   items.map((item) => ({ tone: SO_WHAT_TONE[item.tone ?? "NEUTRAL"] ?? "note", head: item.headline, body: item.body }));
 
 /** An exec card as the Summary shows it: the reviewed comparison, else the calculated one, else the page's own note. */
-export function deckKpi(card: ExecCard): DeckKpi {
-  if (!card.value) return { label: card.title, value: "—", note: `No observation for this identity. Expected: ${card.expected}.` };
+export function deckKpi(card: ExecCard, monthName: string): DeckKpi {
+  const identity = { label: card.title, scope: card.scopeLabel, basis: execCardBasisText(card, monthName) };
+  if (!card.value) return { ...identity, value: "—", note: `No observation for this identity. Expected: ${card.expected}.` };
   const reviewed = card.reviewed?.lines ?? [];
   const note =
     reviewed.length > 0
@@ -127,7 +128,7 @@ export function deckKpi(card: ExecCard): DeckKpi {
       : card.delta.display
         ? `${card.delta.display} ${card.deltaLabel}`
         : "No comparison recorded for this month.";
-  return { label: card.title, value: card.value, note };
+  return { ...identity, value: card.value, note };
 }
 
 /**
@@ -244,7 +245,7 @@ export function buildReviewDeck(plan: ReviewPlan, period: ReviewPeriod, report: 
       mission: plan.mission ? `Mission · ${plan.mission}` : null,
       goal: plan.goal,
     },
-    kpis: report.execCards.map(deckKpi),
+    kpis: report.execCards.map((card) => deckKpi(card, period.monthName)),
     summary: soWhats(period.summary),
     showGoal: goalYear === "2026",
     standingsNote:
