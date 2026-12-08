@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ArrowUpRight, ArrowRight, X } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,18 +13,9 @@ import { SiMetricLines, SiMetricTable } from "./si-metrics";
 /** SI card on the review; opens a short charter with a link to the full record. */
 export function SiCard({ si }: { si: ReviewSi }) {
   const [open, setOpen] = useState(false);
+  // Back from the full charter returns to the review scrolled to this card,
+  // with its summary closed (the address carries the card's anchor).
   const anchor = `charter-${si.id}`;
-  // Back from the full charter reopens it here (the address carries the anchor).
-  useEffect(() => {
-    if (window.location.hash !== `#${anchor}`) return;
-    const raf = requestAnimationFrame(() => setOpen(true));
-    return () => cancelAnimationFrame(raf);
-  }, [anchor]);
-  const change = (next: boolean) => {
-    setOpen(next);
-    // Closed: a reload must not open it again.
-    if (!next && window.location.hash === `#${anchor}`) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-  };
   const upcoming = si.milestones.filter((m) => !m.done && m.date).slice(0, 3);
 
   return (
@@ -70,7 +61,7 @@ export function SiCard({ si }: { si: ReviewSi }) {
         </Button>
       </article>
 
-      <Dialog open={open} onOpenChange={change}>
+      <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[min(760px,90dvh)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl">
           <DialogHeader className="border-b border-border px-6 pb-5 pt-5 pr-14">
             <div className="flex flex-wrap items-center gap-2">
