@@ -173,10 +173,11 @@ export type ReviewSiMetric = {
   name: string;
   /** Share of the way from baseline to target; 0 before the first value, null without both. */
   progress: number | null;
-  /** Formatted values; null when not set or, for `latest`, not entered yet. */
+  /** Figures as the slide words them, else formatted; null when not set or, for `latest`, not entered yet. */
   baseline: string | null;
   latest: string | null;
   target: string | null;
+  stretch: string | null;
   /** True for the one metric that sets the SI's percent complete. */
   setsPct: boolean;
   rag: Rag;

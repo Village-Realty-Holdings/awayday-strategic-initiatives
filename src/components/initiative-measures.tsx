@@ -25,10 +25,12 @@ import {
   MEASURE_UNIT_LABEL,
   MEASURE_UNITS,
   hasDollarProgress,
+  measureFigure,
   measureValueInput,
   pctSettingMeasure,
   shownProgress,
   sortReadings,
+  stretchProgress,
 } from "@/lib/measures";
 
 type Reading = { id: string; value: number; asOf: Date; note: string | null; enteredBy: string | null; createdAt: Date };
@@ -39,6 +41,10 @@ type Measure = {
   unit: string;
   baseline: number | null;
   target: number | null;
+  stretch: number | null;
+  baselineText: string | null;
+  targetText: string | null;
+  stretchText: string | null;
   order: number;
   createdAt: Date;
   readings: Reading[];
@@ -103,7 +109,7 @@ export function InitiativeMeasures({
             <input type="hidden" name="initiativeId" value={initiativeId} />
             <MeasureFields defaultName={measures.length === 0 ? suggestedName : null} />
             <p className="text-note text-ink-faint">
-              If lower is better, set the target below the baseline. Enter 15 for 15%.
+              Write each figure as the slide does (&ldquo;70–120 days&rdquo;); progress needs the numbers beside it, so add a baseline and target number to track it. If lower is better, set the target below the baseline. Enter 15 for 15%.
             </p>
             <div>
               <SubmitButton variant="secondary" size="sm">Add metric</SubmitButton>
@@ -121,7 +127,8 @@ export function InitiativeMeasures({
                 <th scope="col" className="w-32 py-1.5 pr-3 font-medium">Progress</th>
                 <th scope="col" className="py-1.5 pr-3 text-right font-medium">Baseline</th>
                 <th scope="col" className="py-1.5 pr-3 text-right font-medium">Now</th>
-                <th scope="col" className="py-1.5 text-right font-medium">Target</th>
+                <th scope="col" className="py-1.5 pr-3 text-right font-medium">Target</th>
+                <th scope="col" className="py-1.5 text-right font-medium">Stretch</th>
               </tr>
             </thead>
             {measures.map((m) => (
@@ -210,6 +217,7 @@ function MeasureRow({
   const readings = sortReadings(m.readings);
   const latest = readings[0];
   const progress = shownProgress(m);
+  const toStretch = stretchProgress(m);
   const controls = editable || readings.length > 0;
 
   return (
@@ -228,18 +236,22 @@ function MeasureRow({
           {progress !== null ? (
             <ProgressBar value={progress} />
           ) : (
-            <span className="text-note text-ink-faint" title="Progress needs a baseline and a target">—</span>
+            <span className="text-note text-ink-faint">{editable ? "Add baseline and target numbers to track" : "—"}</span>
           )}
         </td>
-        <td className="tabular pt-2.5 pr-3 text-right text-ink-muted">{formatMeasureValue(m.baseline, m.unit)}</td>
+        <td className="tabular pt-2.5 pr-3 text-right text-ink-muted"><Figure value={m.baseline} text={m.baselineText} unit={m.unit} /></td>
         <td className="tabular pt-2.5 pr-3 text-right">
           <span className="font-semibold text-ink">{formatMeasureValue(latest?.value, m.unit)}</span>
           {latest && <span className="block text-note text-ink-faint">{formatDateDay(latest.asOf)}</span>}
         </td>
-        <td className="tabular pt-2.5 text-right text-ink-muted">{formatMeasureValue(m.target, m.unit)}</td>
+        <td className="tabular pt-2.5 pr-3 text-right text-ink-muted"><Figure value={m.target} text={m.targetText} unit={m.unit} /></td>
+        <td className="tabular pt-2.5 text-right text-ink-muted">
+          <Figure value={m.stretch} text={m.stretchText} unit={m.unit} />
+          {toStretch !== null && latest && <span className="block text-note text-ink-faint">{Math.round(toStretch * 100)}% of stretch</span>}
+        </td>
       </tr>
       <tr>
-        <td colSpan={5} className="pb-2.5 pt-1">
+        <td colSpan={6} className="pb-2.5 pt-1">
           {controls && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               {editable && (
@@ -313,8 +325,31 @@ function MeasureRow({
   );
 }
 
-function MeasureFields({ measure, defaultName }: { measure?: Measure; defaultName?: string | null }) {
+/**
+ * A figure as the slide words it, with the number progress uses beneath when
+ * the two differ, so it is clear what the percent is measured from.
+ */
+function Figure({ value, text, unit }: { value: number | null; text: string | null; unit: string }) {
+  const shown = measureFigure(value, text, unit);
+  const number = value == null ? null : formatMeasureValue(value, unit);
   return (
+    <>
+      {shown ?? "—"}
+      {text && number && number !== text.trim() && <span className="block text-note text-ink-faint">{number} for progress</span>}
+    </>
+  );
+}
+
+function MeasureFields({ measure, defaultName }: { measure?: Measure; defaultName?: string | null }) {
+  const figure = (label: string, field: "baseline" | "target" | "stretch", text: string | null | undefined, value: number | null | undefined, example: string) => (
+    <fieldset className="grid min-w-44 flex-1 gap-1">
+      <legend className="mb-1 text-note text-ink-faint">{label}</legend>
+      <Input size="sm" name={`${field}Text`} maxLength={200} defaultValue={text ?? ""} aria-label={`${label} as the slide words it`} placeholder={`As the slide says, e.g. ${example}`} />
+      <Input size="sm" name={field} inputMode="decimal" defaultValue={measureValueInput(value ?? null)} aria-label={`${label} number for progress`} placeholder="Number for progress" className="tabular" />
+    </fieldset>
+  );
+  return (
+    <div className="grid gap-2">
     <div className="flex flex-wrap items-end gap-2">
       <Input size="sm" name="name" required defaultValue={measure?.name ?? defaultName ?? ""} aria-label="Measure name" placeholder="Measure name" className="min-w-48 flex-1" />
       <NativeSelect size="sm" name="kind" defaultValue={measure?.kind ?? "KPI"} aria-label="Type" className="w-28 px-2">
@@ -323,8 +358,12 @@ function MeasureFields({ measure, defaultName }: { measure?: Measure; defaultNam
       <NativeSelect size="sm" name="unit" defaultValue={measure?.unit ?? "NUMBER"} aria-label="Unit" className="w-28 px-2">
         {MEASURE_UNITS.map((u) => <option key={u} value={u}>{MEASURE_UNIT_LABEL[u]}</option>)}
       </NativeSelect>
-      <Input size="sm" name="baseline" inputMode="decimal" defaultValue={measureValueInput(measure?.baseline ?? null)} aria-label="Baseline" placeholder="Baseline" className="tabular w-28" />
-      <Input size="sm" name="target" inputMode="decimal" defaultValue={measureValueInput(measure?.target ?? null)} aria-label="Target" placeholder="Target" className="tabular w-28" />
+    </div>
+    <div className="flex flex-wrap gap-3">
+      {figure("Baseline", "baseline", measure?.baselineText, measure?.baseline, "70–120 days")}
+      {figure("Target", "target", measure?.targetText, measure?.target, "30 days")}
+      {figure("Stretch", "stretch", measure?.stretchText, measure?.stretch, "$13M")}
+    </div>
     </div>
   );
 }

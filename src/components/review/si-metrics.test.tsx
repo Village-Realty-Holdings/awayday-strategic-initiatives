@@ -14,6 +14,7 @@ const metric = (n: number, over: Partial<ReviewSiMetric> = {}): ReviewSiMetric =
   baseline: null,
   latest: null,
   target: null,
+  stretch: null,
   setsPct: false,
   rag: "GREY",
   ...over,
@@ -82,6 +83,6 @@ describe("SiMetricTable", () => {
     );
     expect(html).toContain("Sets % complete");
     expect(html).toContain("20%");
-    expect(html.match(/—/g)?.length).toBe(4);
+    expect(html.match(/—/g)?.length).toBe(6);
   });
 });

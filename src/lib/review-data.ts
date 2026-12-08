@@ -1,6 +1,6 @@
 import { cache } from "react";
 import type { InitiativeMeasure, InitiativeMeasureReading } from "@/generated/prisma/client";
-import { formatMeasureValue, latestReading, measureRag, pctSettingMeasure, shownProgress } from "@/lib/measures";
+import { formatMeasureValue, latestReading, measureFigure, measureRag, pctSettingMeasure, shownProgress } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
 import { getActivePlan } from "@/lib/active-plan";
 import { retiredWithinReview, reviewPeriodInitiativeWhere } from "@/lib/retirement";
@@ -168,9 +168,10 @@ function siMetrics(
       id: m.id,
       name: m.name,
       progress: shownProgress(m, through),
-      baseline: m.baseline != null ? formatMeasureValue(m.baseline, m.unit) : null,
+      baseline: measureFigure(m.baseline, m.baselineText, m.unit),
       latest: latest ? formatMeasureValue(latest.value, m.unit) : null,
-      target: m.target != null ? formatMeasureValue(m.target, m.unit) : null,
+      target: measureFigure(m.target, m.targetText, m.unit),
+      stretch: measureFigure(m.stretch, m.stretchText, m.unit),
       setsPct: setter?.id === m.id,
       rag: measureRag(latest?.value, m),
     };

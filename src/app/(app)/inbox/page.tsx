@@ -3,7 +3,7 @@ import type { MyItem, MySiRow } from "@/components/review/my-updates";
 import { PeriodSwitcherQuery } from "@/components/review/period-query";
 import { PageHeader } from "@/components/shell/page-header";
 import { formatDateDay } from "@/lib/initiatives";
-import { defaultAsOf, formatMeasureValue, MEASURE_KIND_LABEL, measureProgress, measureUpdatedInPeriod, sortReadings } from "@/lib/measures";
+import { defaultAsOf, formatMeasureValue, MEASURE_KIND_LABEL, measureFigure, measureProgress, measureUpdatedInPeriod, sortReadings } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
 import { requireApp } from "@/lib/session";
 import { allSis, getReviewPeriod, getReviewPlan, resolvePeriod } from "@/lib/review-data";
@@ -69,7 +69,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
           kindLabel: MEASURE_KIND_LABEL[m.kind] ?? m.kind,
           latestLabel: formatMeasureValue(latest?.value, m.unit),
           latestAsOf: latest ? formatDateDay(latest.asOf) : null,
-          targetLabel: formatMeasureValue(m.target, m.unit),
+          targetLabel: measureFigure(m.target, m.targetText, m.unit) ?? "—",
           progress: measureProgress(m),
           updated: measureUpdatedInPeriod(m, id),
         };
