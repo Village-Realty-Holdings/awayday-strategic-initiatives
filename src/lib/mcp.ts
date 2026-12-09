@@ -429,7 +429,7 @@ const TOOLS: Tool[] = [
     name: "add_si_update",
     title: "Add an SI update",
     description:
-      "Record a strategic initiative's monthly update: status, latest progress and what next. Admins and editors can update any SI; others only the SIs they lead. Each call adds a new update; the newest one for the month is what the review shows.",
+      "Record a strategic initiative's monthly update: status, latest progress and what next. Admins and editors can update any SI; others only the SIs they lead. Each call adds a new update; the newest one for the month is what the review shows. Leave a field out to keep what the month's newest update says (a status-only call keeps the progress and next steps); pass null or an empty string to clear it.",
     access: "owner",
     input: z.object({
       period,

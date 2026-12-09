@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   periodFindUnique: vi.fn(),
   periodUpsert: vi.fn(),
   initiativeFindUnique: vi.fn(),
+  updateFindFirst: vi.fn(async (): Promise<{ status: string | null; update: string | null; pathForward: string | null } | null> => null),
   recordSiUpdate: vi.fn(async () => ({ id: "upd1" })),
   audit: vi.fn(),
 }));
@@ -21,6 +22,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     reviewPeriod: { findUnique: m.periodFindUnique, upsert: m.periodUpsert },
     initiative: { findUnique: m.initiativeFindUnique },
+    initiativeUpdate: { findFirst: m.updateFindFirst },
   },
 }));
 
@@ -54,6 +56,32 @@ describe("review edits", () => {
     m.initiativeFindUnique.mockResolvedValue({ id: "i2", ownerUserId: "u-other", teamLead: "Val Viewer" });
     expect((await addSiUpdate(viewer, { periodId: "2026-10", initiativeId: "i2" })).ok).toBe(false);
     expect(m.recordSiUpdate).not.toHaveBeenCalled();
+  });
+
+  it("keep the month's progress and next steps when an update leaves them out, and clear them only when asked", async () => {
+    const editor = { id: "u-e", name: "Erin", role: "editor" };
+    m.initiativeFindUnique.mockResolvedValue({ id: "i1", ownerUserId: null, teamLead: null, retiredAt: null });
+    m.updateFindFirst.mockResolvedValue({ status: "AT_RISK", update: "Draft scorecard sent to RVPs.", pathForward: "Finalize the churn definition with BI." });
+
+    // "Set it to On track": the status changes, the words stay.
+    expect(await addSiUpdate(editor, { periodId: "2026-11", initiativeId: "i1", status: "ON_TRACK" })).toEqual({ ok: true });
+    expect(m.updateFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { initiativeId: "i1", reportingPeriod: "2026-11" }, orderBy: { createdAt: "desc" } }));
+    expect(m.recordSiUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ status: "ON_TRACK", update: "Draft scorecard sent to RVPs.", pathForward: "Finalize the churn definition with BI." }));
+
+    // New words with no status keep the month's status.
+    await addSiUpdate(editor, { periodId: "2026-11", initiativeId: "i1", update: "Scorecard live." });
+    expect(m.recordSiUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ status: "AT_RISK", update: "Scorecard live.", pathForward: "Finalize the churn definition with BI." }));
+
+    // Null or blank clears; a full update (as Edit Mode sends) reads nothing back.
+    m.updateFindFirst.mockClear();
+    await addSiUpdate(editor, { periodId: "2026-11", initiativeId: "i1", status: "ON_TRACK", update: null, pathForward: "  " });
+    expect(m.recordSiUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ status: "ON_TRACK", update: null, pathForward: null }));
+    expect(m.updateFindFirst).not.toHaveBeenCalled();
+
+    // The month's first update has nothing to keep.
+    m.updateFindFirst.mockResolvedValue(null);
+    await addSiUpdate(editor, { periodId: "2026-12", initiativeId: "i1", status: "ON_TRACK" });
+    expect(m.recordSiUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ status: "ON_TRACK", update: null, pathForward: null, reportingPeriod: "2026-12" }));
   });
 
   it("refuse an update for a month that began after the SI retired, and keep earlier months open", async () => {
