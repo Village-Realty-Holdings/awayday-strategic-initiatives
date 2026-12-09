@@ -1,6 +1,25 @@
 # Status
 
-## In review 2026-12-08: Download deck on the Strategy Review (branch `hannah/download-deck`, from `master` `26498c4`, not merged)
+## In review 2026-12-09: a shorter Download deck (branch `hannah/concise-deck`, from `master` `41e35c0`, not merged)
+
+- **Download deck** now builds a short deck (about 6 slides) instead of one slide per area and per SI:
+  a **strategy house** (mission and goal, the summary cards, the summary headlines, a column per pillar
+  with its measure, targets and status, and the enablers along the foundation), then the areas **two to
+  a slide**, each SI one **scorecard row**: status, % complete with a bar, the first KPI's reading against
+  its target, a dot per milestone (done, past due, upcoming) with the next one's date, open and past-due
+  dependencies, and the month's update or a "No <month> update" chip. An area with more than nine SIs
+  runs over slides of its own. The cover, the standings table slide and the per-SI slides are gone.
+- The longer words move to **speaker notes**: summary and area so-what bodies, the reading notes, each
+  SI's objective, every KPI, the update in full, and past-due milestones and dependencies by name.
+- `src/lib/review-deck.ts` adds per-SI milestone and dependency counts (past due = open with a day
+  before the day the deck is built), the first KPI and % complete as shares, and each area's standings
+  lines. Same data the page already loads; nothing stored. No schema, auth, dependency or data change.
+- Typecheck, lint, build and the deck tests pass. The same four tests as before fail on Windows
+  (`app-entry-guards`, `primary-measure`, path separators) in files this change does not touch. Checked by
+  rendering the October content through the new renderer and exporting it from PowerPoint; **the button
+  itself was not clicked in a browser** (no local database).
+
+## Merged 2026-12-08: Download deck on the Strategy Review (branch `hannah/download-deck`, from `master` `26498c4`; PR #57 with PR #58)
 
 - **Download deck** in the review's header builds the month as a PowerPoint on the Awayday template:
   cover, summary cards and so-whats, Where the pillars stand with the month's reading notes, then each
