@@ -3,7 +3,7 @@ import { isValidElement } from "react";
 import PptxGenJS from "pptxgenjs";
 import JSZip from "jszip";
 import { buildReviewDeck, deckKpi, deckSi } from "./review-deck";
-import { renderReviewDeck } from "./review-deck-pptx";
+import { clip, pageAreas, renderReviewDeck } from "./review-deck-pptx";
 import { KpiStatusBadge } from "@/components/review/kpi-status-badge";
 import { KPI_STATUS_META } from "@/lib/kpi-status";
 import { MeasureStatus, pillarTableLines } from "@/components/review/review-view";
@@ -138,14 +138,16 @@ function statusText(node: unknown): string {
   return badge.props.label ?? KPI_STATUS_META[badge.props.status].label;
 }
 
-describe("buildReviewDeck", () => {
-  const deck = buildReviewDeck(plan, period, report);
+const TODAY = "2026-12-09";
 
-  it("names the file and the cover from the month, and marks an unpublished month a draft", () => {
+describe("buildReviewDeck", () => {
+  const deck = buildReviewDeck(plan, period, report, TODAY);
+
+  it("names the file and the house's roof from the month and plan, and marks an unpublished month a draft", () => {
     expect(deck.fileName).toBe("October 2026 Strategy Review.pptx");
     expect(deck.confidential).toBe("Draft · Highly Confidential");
-    expect(deck.cover.details).toEqual(["Awayday Strategic Initiatives — FY27", "Prepared by Strategy", "ELT meeting 18 Nov 2026", "Data as of 31 Oct 2026"]);
-    expect(deck.cover.mission).toBe("Mission · To perfect the vacation rental experience");
+    expect(deck.mission).toBe("Mission · To perfect the vacation rental experience");
+    expect(deck.goal).toBe("$300M EBITDA BHAG");
     expect(buildReviewDeck(plan, { ...period, status: "PUBLISHED" }, report).confidential).toBe("Highly Confidential");
   });
 
@@ -155,10 +157,14 @@ describe("buildReviewDeck", () => {
       page.map((line) => [line.pillar, line.measure, line.month, line.ytd, line.goal, line.fy27, statusText(line.status)]),
     );
     expect(deck.standings.map((line) => line.status.tone)).toEqual(["up", "down"]);
+    // Each area carries its own lines of that table, for the house and its band.
+    expect(deck.areas.flatMap((a) => a.standings)).toEqual(deck.standings);
+    expect(deck.areas.map((a) => a.standings.length)).toEqual([1, 1, 0]);
   });
 
   it("gives each area its status, measure lines and so-whats, pillars before enablers", () => {
     expect(deck.areas.map((a) => a.kicker)).toEqual(["Pillar 1 · M&A", "Pillar 3 · Owner Retention", "Enabler · Talent"]);
+    expect(deck.areas.map((a) => [a.short, a.enabler])).toEqual([["M&A", false], ["Owner Retention", false], ["Talent", true]]);
     const [ma, retention, talent] = deck.areas;
     expect(ma.status).toEqual({ tone: "up", label: "Ahead" });
     expect(ma.measure).toMatchObject({ value: "$34.8M", lines: ["YTD"] });
@@ -191,9 +197,25 @@ describe("buildReviewDeck", () => {
         ],
       }),
     );
-    expect(full).toMatchObject({ status: { tone: "watch", label: "At-risk" }, pct: "40%", updated: true, goingFor: null, milestones: [["5 Dec", "Playbook signed off"]] });
+    expect(full).toMatchObject({ status: { tone: "watch", label: "At-risk" }, pct: "40%", pctShare: 0.4, updated: true, goingFor: null, milestones: [["5 Dec", "Playbook signed off"]] });
+    expect(full.kpi).toEqual({ name: "Tuck-ins closed", now: "4", target: "10", progress: 0.4 });
     expect(full.metrics).toEqual([["Tuck-ins closed", "0", "4", "10", "—", "40%"]]);
     expect(full.retired).toMatch(/^Retired /);
+  });
+
+  it("counts milestones and open dependencies, past due before the as-of day, and names the next one due", () => {
+    const ms = (id: string, title: string, date: string | null, done = false) => ({ id, siId: "i1", siCode: "", siName: "", areaCode: "MA", title, owner: null, date, done });
+    const act = (id: string, kind: string, title: string, date: string | null, done = false) => ({ id, siCode: "", kind, title, owner: "Finance", date, done });
+    const row = deckSi(
+      si({
+        milestones: [ms("1", "Done already", "2026-10-01", true), ms("2", "Pilot live", "2026-11-30"), ms("3", "No date", null), ms("4", "Rollout", "2027-02-28"), ms("5", "Due today", TODAY)],
+        actions: [act("a", "DEPENDENCY", "Budget approved", "2026-11-30"), act("b", "DEPENDENCY", "Data access", "2027-01-31"), act("c", "DEPENDENCY", "Closed one", "2026-10-01", true), act("d", "ACTION", "Not a dependency", "2026-10-01")],
+      }),
+      TODAY,
+    );
+    expect(row.milestoneCount).toEqual({ done: 1, total: 5, late: [{ title: "Pilot live", owner: null, day: "30 Nov" }], next: { title: "Due today", owner: null, day: "9 Dec" } });
+    expect(row.dependencies).toEqual({ open: 2, late: [{ title: "Budget approved", owner: "Finance", day: "30 Nov" }], next: { title: "Data access", owner: "Finance", day: "31 Jan" } });
+    expect(deckSi(si(), TODAY)).toMatchObject({ kpi: null, pctShare: null, milestoneCount: { done: 0, total: 0, late: [], next: null }, dependencies: { open: 0, late: [], next: null } });
   });
 });
 
@@ -201,46 +223,58 @@ describe("renderReviewDeck", () => {
   // A 1×1 PNG stands in for the logo.
   const logo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
-  it("writes a cover, summary and standings slide, then each area and its SIs, with no empty placeholder", async () => {
-    const deck = buildReviewDeck(plan, period, report);
+  async function slidesOf(deck: ReturnType<typeof buildReviewDeck>) {
     const buffer = (await renderReviewDeck(PptxGenJS, deck, logo).write({ outputType: "nodebuffer" })) as Buffer;
     const zip = await JSZip.loadAsync(buffer);
-    const slides = Object.keys(zip.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
-    // 3 overview slides + 3 areas + 2 SIs.
-    expect(slides).toHaveLength(8);
-    const all = (await Promise.all(slides.map((name) => zip.file(name)!.async("string")))).join("\n");
-    for (const words of ["October 2026 Strategy Review", "Where the pillars stand", "Reading October", "M&amp;A stays well ahead of goal.", "Build the tuck-in M&amp;A machine", "Talent upgrades", "Behind · October beat budget"]) {
-      expect(all).toContain(words);
+    const names = Object.keys(zip.files)
+      .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+      .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
+    const notes = Object.keys(zip.files).filter((name) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(name));
+    return {
+      zip,
+      slides: await Promise.all(names.map((name) => zip.file(name)!.async("string"))),
+      notes: (await Promise.all(notes.map((name) => zip.file(name)!.async("string")))).join("\n"),
+    };
+  }
+
+  it("writes the strategy house, then the areas two to a slide as scorecard rows, with no empty placeholder", async () => {
+    const deck = buildReviewDeck(plan, period, report, TODAY);
+    const { zip, slides, notes } = await slidesOf(deck);
+    // The house, M&A with Owner Retention, then Talent.
+    expect(slides).toHaveLength(3);
+    const [house, first, second] = slides;
+    for (const words of ["Strategy house", "MISSION · TO PERFECT THE VACATION RENTAL EXPERIENCE", "$300M EBITDA BHAG", "Base Business · YTD · October", "M&amp;A stays well ahead of goal.", "ENABLERS", "Behind · October beat budget"]) {
+      expect(house).toContain(words);
     }
-    const summary = await zip.file("ppt/slides/slide2.xml")!.async("string");
-    expect(summary).toContain("Base Business");
-    expect(summary).toContain("YTD · October");
+    expect(first).toContain("M&amp;A and Owner Retention");
+    expect(first).toContain("Build the tuck-in M&amp;A machine");
+    expect(first).toContain("No strategic initiatives in this area.");
+    expect(first).toContain("No October update");
+    expect(second).toContain("Talent upgrades");
+    // The words the rows leave out are in the notes.
+    expect(notes).toContain("21 deals closed.");
+    expect(notes).toContain("It excludes the 2026 acquisitions.");
+    expect(notes).toContain("One close in October.");
     const layouts = (await Promise.all(Object.keys(zip.files).filter((name) => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(name)).map((name) => zip.file(name)!.async("string")))).join("\n");
     // The only placeholder on the content layout is the title, which every slide fills.
     expect(layouts.match(/<p:ph [^>]*type="body"/g) ?? []).toHaveLength(0);
-    expect(all).not.toMatch(/Click to add/);
+    expect(slides.join("\n")).not.toMatch(/Click to add/);
   });
 
-  it("paginates large standings tables with repeated headers, all rows, and one note", async () => {
-    const deck = buildReviewDeck(plan, period, report);
-    deck.standings = Array.from({ length: 16 }, (_, index) => ({
-      ...deck.standings[0],
-      measure: `Measure number ${index + 1}`,
-    }));
-    const buffer = (await renderReviewDeck(PptxGenJS, deck, logo).write({ outputType: "nodebuffer" })) as Buffer;
-    const zip = await JSZip.loadAsync(buffer);
-    const first = await zip.file("ppt/slides/slide3.xml")!.async("string");
-    const second = await zip.file("ppt/slides/slide4.xml")!.async("string");
+  it("pairs areas while their rows fit, and runs a long area over slides of its own", () => {
+    const deck = buildReviewDeck(plan, period, report, TODAY);
+    const [ma, retention, talent] = deck.areas;
+    const many = { ...talent, sis: Array.from({ length: 11 }, (_, i) => ({ ...talent.sis[0], name: `SI ${i + 1}` })) };
+    const pages = pageAreas([ma, retention, many, talent], 9);
+    expect(pages.map((page) => page.map((p) => [p.area.short, p.sis.length, p.first, p.continued]))).toEqual([
+      [["M&A", 1, 0, false], ["Owner Retention", 0, 0, false]],
+      [["Talent", 9, 0, false]],
+      [["Talent", 2, 9, true], ["Talent", 1, 0, false]],
+    ]);
+  });
 
-    expect(first).toContain("<a:t>Measure</a:t>");
-    expect(second).toContain("<a:t>Measure</a:t>");
-    expect(second).toContain("Where the pillars stand (continued)");
-    expect(Array.from(first.matchAll(/Measure number (\d+)/g), (match) => Number(match[1]))).toEqual(
-      Array.from({ length: 12 }, (_, index) => index + 1),
-    );
-    expect(Array.from(second.matchAll(/Measure number (\d+)/g), (match) => Number(match[1]))).toEqual([13, 14, 15, 16]);
-    expect(first).not.toContain(deck.standingsNote);
-    expect(second).toContain(deck.standingsNote);
-    expect(second).toContain("Reading October");
+  it("clips long text at a word", () => {
+    expect(clip("short", 10)).toBe("short");
+    expect(clip("Pre-LOI module live for deal analysis", 20)).toBe("Pre-LOI module live…");
   });
 });

@@ -1,6 +1,8 @@
-// The monthly review as a slide deck: every line of text the "Download deck"
-// button puts on a slide, worked out from the same plan, period and report the
-// review page renders. Pure and serialisable, so the page builds it on the server
+// The monthly review as a short slide deck: a strategy house, then every pillar
+// and enabler's SIs as scorecard rows (status, % complete, primary KPI against
+// target, milestones, dependencies, the month's update). Every line of text the
+// "Download deck" button puts on a slide is worked out here from the same plan,
+// period and report the review page renders. Pure and serialisable, so the page builds it on the server
 // and hands it to the button; `review-deck-pptx.ts` only lays it out.
 //
 // Nothing here is new wording or a new figure. Values go through the shared
@@ -12,7 +14,7 @@ import type { ReviewPeriod, ReviewPlan } from "@/lib/review-data";
 import type { ReviewedReport } from "@/lib/review-report-data";
 import type { ExecCard } from "@/lib/review-report";
 import { approvedStatusWords, execCardBasisText, fy27CellText, goalCellText, pillarMeasureLabel, pillarShortName, splitTargetColumns } from "@/lib/review-report";
-import { fmtDay, fmtLong, NOT_CONFIGURED_LABEL, type Rag, type ReviewArea, type ReviewMeasure, type ReviewSecondaryFigure, type ReviewSi, type SoWhat } from "@/lib/review-model";
+import { fmtDay, NOT_CONFIGURED_LABEL, todayIso, type Rag, type ReviewArea, type ReviewMeasure, type ReviewSecondaryFigure, type ReviewSi, type SoWhat } from "@/lib/review-model";
 import { formatMetricValue, goalYearFor } from "@/lib/review-format";
 import { KPI_STATUS_META, ragToStatus, type KpiStatus } from "@/lib/kpi-status";
 import { statusDisplay } from "@/lib/initiatives";
@@ -42,10 +44,28 @@ export type DeckSi = {
   milestones: [string, string][];
   latest: string;
   next: string;
+  /** The charter objective, for the speaker notes. */
+  objective: string | null;
+  /** % complete as a share, for the bar; null when no metric sets it. */
+  pctShare: number | null;
+  /** The first metric row, for the scorecard: now against target, and its progress as a share. */
+  kpi: { name: string; now: string | null; target: string | null; progress: number | null } | null;
+  /** Every milestone, counted: done, past due (open with a day before the as-of day), and the next one due. */
+  milestoneCount: { done: number; total: number; late: DeckItem[]; next: DeckItem | null };
+  /** Open dependencies (what the SI needs from someone): past due, and the next one due. */
+  dependencies: { open: number; late: DeckItem[]; next: DeckItem | null };
 };
+
+/** A milestone or dependency as the deck names it: its title, owner and day ("31 Dec", or "TBD" undated). */
+export type DeckItem = { title: string; owner: string | null; day: string };
 
 export type DeckArea = {
   name: string;
+  /** The name as the standings table shortens it ("TRevPAR" for "TRevPAR Expansion"). */
+  short: string;
+  enabler: boolean;
+  /** This area's lines of "Where the pillars stand": its measure first, then its secondary figures. */
+  standings: DeckStanding[];
   kicker: string;
   owners: string;
   status: DeckStatus;
@@ -64,13 +84,13 @@ export type DeckModel = {
   draft: boolean;
   /** "Highly Confidential", with "Draft · " in front while the month is unpublished. */
   confidential: string;
-  cover: { eyebrow: string; lead: string; details: string[]; mission: string | null; goal: string | null };
+  /** The strategy house's roof. */
+  mission: string | null;
+  goal: string | null;
   kpis: DeckKpi[];
   summary: DeckSoWhat[];
   /** Whether the standings table has the 2026 goal column (it is dropped from January 2027). */
   showGoal: boolean;
-  /** The note under the standings table, as the page words it for the goal year. */
-  standingsNote: string;
   /** Shown in place of the summary so-whats when none are written. */
   noSummary: string;
   standings: DeckStanding[];
@@ -174,9 +194,19 @@ export function deckStandings(areas: readonly ReviewArea[], scorecards: Reviewed
 
 const pctText = (progress: number | null) => (progress == null ? "—" : `${Math.round(progress * 100)}%`);
 
-export function deckSi(si: ReviewSi): DeckSi {
+const item = (title: string, owner: string | null, day: string | null): DeckItem => ({ title, owner, day: day ? fmtDay(day) : "TBD" });
+const byDay = <T extends { date: string | null }>(a: T, b: T) => (a.date ?? "9999").localeCompare(b.date ?? "9999");
+
+/** One SI as its card reads, with milestones and dependencies past due as of `today` (an ISO day). */
+export function deckSi(si: ReviewSi, today: string = todayIso()): DeckSi {
   const display = statusDisplay(si.status);
   const pct = si.metrics.find((m) => m.setsPct);
+  const first = si.metrics[0];
+  const late = (x: { done: boolean; date: string | null }) => !x.done && x.date !== null && x.date < today;
+  const open = si.milestones.filter((m) => !m.done).sort(byDay);
+  const deps = si.actions.filter((a) => a.kind === "DEPENDENCY" && !a.done).sort(byDay);
+  const nextMs = open.find((m) => !late(m));
+  const nextDep = deps.find((d) => !late(d));
   return {
     name: si.name,
     status: { tone: si.status ? (SI_TONE[si.status] ?? "none") : "none", label: display.label },
@@ -193,10 +223,24 @@ export function deckSi(si: ReviewSi): DeckSi {
       .map((m): [string, string] => [fmtDay(m.date), m.title]),
     latest: si.latestProgress ?? "TBD",
     next: si.whatNext ?? "TBD",
+    objective: si.objective,
+    pctShare: pct?.progress ?? null,
+    kpi: first ? { name: first.name, now: first.latest, target: first.target, progress: first.progress } : null,
+    milestoneCount: {
+      done: si.milestones.filter((m) => m.done).length,
+      total: si.milestones.length,
+      late: open.filter(late).map((m) => item(m.title, m.owner, m.date)),
+      next: nextMs ? item(nextMs.title, nextMs.owner, nextMs.date) : null,
+    },
+    dependencies: {
+      open: deps.length,
+      late: deps.filter(late).map((d) => item(d.title, d.owner, d.date)),
+      next: nextDep ? item(nextDep.title, nextDep.owner, nextDep.date) : null,
+    },
   };
 }
 
-export function deckArea(area: ReviewArea, monthName: string, items: readonly SoWhat[]): DeckArea {
+export function deckArea(area: ReviewArea, monthName: string, items: readonly SoWhat[], scorecards: ReviewedReport["scorecards"] = {}, today: string = todayIso()): DeckArea {
   const measure = area.measure;
   const value = measure ? valueText(measure, measure.value) : null;
   const lines: string[] = [];
@@ -210,17 +254,21 @@ export function deckArea(area: ReviewArea, monthName: string, items: readonly So
   }
   return {
     name: area.name,
+    short: pillarShortName(area.name),
+    enabler: area.kind !== "VALUE_DRIVER",
+    standings: deckStandings([area], scorecards),
     kicker: `${area.kind === "VALUE_DRIVER" ? `Pillar ${area.number}` : "Enabler"} · ${area.name}`,
     owners: area.ownerLine ?? "",
     status: areaStatus(area),
     measure: { label: measure?.name || "Not set", value, lines, target: measure?.target || "Not set" },
     objective: area.goal,
     soWhats: soWhats(items),
-    sis: area.sis.map(deckSi),
+    sis: area.sis.map((si) => deckSi(si, today)),
   };
 }
 
-export function buildReviewDeck(plan: ReviewPlan, period: ReviewPeriod, report: ReviewedReport): DeckModel {
+/** The deck for one month; milestones and dependencies are past due as of `today` (an ISO day). */
+export function buildReviewDeck(plan: ReviewPlan, period: ReviewPeriod, report: ReviewedReport, today: string = todayIso()): DeckModel {
   const title = `${period.label} Strategy Review`;
   const draft = period.status !== "PUBLISHED";
   const goalYear = goalYearFor(period.id);
@@ -233,28 +281,14 @@ export function buildReviewDeck(plan: ReviewPlan, period: ReviewPeriod, report: 
     monthName: period.monthName,
     draft,
     confidential: `${draft ? "Draft · " : ""}Highly Confidential`,
-    cover: {
-      eyebrow: "Awayday · Monthly Strategy Review",
-      lead: "Where each pillar stands, the SIs behind it, and what the ELT needs to decide next.",
-      details: [
-        plan.title ?? "No active plan",
-        period.preparedBy ? `Prepared by ${period.preparedBy}` : null,
-        period.meetingDate ? `ELT meeting ${fmtLong(period.meetingDate)}` : null,
-        period.dataAsOf ? `Data as of ${fmtLong(period.dataAsOf)}` : "No figures loaded for this month",
-      ].filter((text): text is string => text !== null),
-      mission: plan.mission ? `Mission · ${plan.mission}` : null,
-      goal: plan.goal,
-    },
+    mission: plan.mission ? `Mission · ${plan.mission}` : null,
+    goal: plan.goal,
     kpis: report.execCards.map((card) => deckKpi(card, period.monthName)),
     summary: soWhats(period.summary),
     showGoal: goalYear === "2026",
-    standingsNote:
-      goalYear === "FY27"
-        ? "Pillar status is judged against the FY27 budget; FY27 shows budget / stretch from the target each measure states."
-        : "Pillar status is judged against the 2026 goal; FY27 shows budget / stretch from the target each measure states.",
     noSummary: `Strategy hasn't written the so-whats for ${period.label} yet.`,
     standings: deckStandings(plan.areas, report.scorecards),
     reading: period.reading.map((item) => ({ head: item.headline, body: item.body })),
-    areas: [...pillars, ...enablers].map((area) => deckArea(area, period.monthName, period.areaSoWhats[area.code] ?? [])),
+    areas: [...pillars, ...enablers].map((area) => deckArea(area, period.monthName, period.areaSoWhats[area.code] ?? [], report.scorecards, today)),
   };
 }
