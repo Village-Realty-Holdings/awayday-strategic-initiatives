@@ -1,6 +1,15 @@
 # Status
 
-## In review 2026-12-09: a shorter Download deck (branch `hannah/concise-deck`, from `master` `41e35c0`, not merged)
+## In review 2026-12-15: the review's Financials section drops the reviewed report tables (branch `hannah/drop-report-tables`, from `master` `25e6f28`, not merged)
+
+- Hannah asked to remove "Base Business P&L" and "Operating, unit economics and other reviewed KPIs"
+  from the Strategy Review's Financials section. `review-view.tsx` no longer renders them (nor their
+  Edit Mode table editor, nor the "No user-reviewed report tables" note). The charts and financial
+  so-whats stay.
+- Display only: the report data, its loaders, `ReportSectionTable` and `TableCellsEditor` are untouched,
+  so the tables can come back by restoring the block. No schema, data or auth change.
+
+## Merged 2026-12-09: a shorter Download deck (branch `hannah/concise-deck`, from `master` `41e35c0`; PR #60, live)
 
 - **Download deck** now builds a short deck (about 6 slides) instead of one slide per area and per SI:
   a **strategy house** (mission and goal, the summary cards, the summary headlines, a column per pillar
