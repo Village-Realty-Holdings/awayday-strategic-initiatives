@@ -155,6 +155,10 @@ export async function setSoWhats(actor: Actor, input: { periodId: string; scope:
  * An SI's update for the month (status, latest progress, what next), stored as
  * a new InitiativeUpdate like the ones leads save in Inbox. Admins, editors and
  * the SI's own lead may save one. An unknown status is stored as none.
+ *
+ * The review shows the month's newest update whole, so a field left out
+ * (undefined) keeps what the month's newest update says: "set it to On track"
+ * keeps the progress and next steps already written. Null or blank clears it.
  */
 export async function addSiUpdate(
   actor: Actor,
@@ -174,12 +178,16 @@ export async function addSiUpdate(
   // A retired SI takes updates only for months it was live in.
   const retired = retiredUpdateError(initiative.retiredAt, id, appNow());
   if (retired) return { ok: false, error: retired };
-  const status = parseStatus(input.status);
+  const kept =
+    input.status === undefined || input.update === undefined || input.pathForward === undefined
+      ? await prisma.initiativeUpdate.findFirst({ where: { initiativeId: initiative.id, reportingPeriod: id }, orderBy: { createdAt: "desc" }, select: { status: true, update: true, pathForward: true } })
+      : null;
+  const status = parseStatus(input.status === undefined ? kept?.status : input.status);
   const created = await recordSiUpdate({
     initiativeId: initiative.id,
     status,
-    update: trimmed(input.update, 10_000),
-    pathForward: trimmed(input.pathForward, 10_000),
+    update: input.update === undefined ? (kept?.update ?? null) : trimmed(input.update, 10_000),
+    pathForward: input.pathForward === undefined ? (kept?.pathForward ?? null) : trimmed(input.pathForward, 10_000),
     reportingPeriod: id,
     updatedBy: actor.name,
   });
