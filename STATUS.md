@@ -1,6 +1,15 @@
 # Status
 
-## In review 2026-12-09: a status-only SI update keeps the month's words (branch `hannah/si-update-keeps-text`, from `master` `25e6f28`, not merged)
+## In review 2026-12-15: the review's Financials section drops the reviewed report tables (branch `hannah/drop-report-tables`, from `master` `25e6f28`, master `29fcac5` merged in; PR #62, not merged)
+
+- Hannah asked to remove "Base Business P&L" and "Operating, unit economics and other reviewed KPIs"
+  from the Strategy Review's Financials section. `review-view.tsx` no longer renders them (nor their
+  Edit Mode table editor, nor the "No user-reviewed report tables" note). The charts and financial
+  so-whats stay.
+- Display only: the report data, its loaders, `ReportSectionTable` and `TableCellsEditor` are untouched,
+  so the tables can come back by restoring the block. No schema, data or auth change.
+
+## Merged 2026-12-15: a status-only SI update keeps the month's words (branch `hannah/si-update-keeps-text`, from `master` `25e6f28`; PR #61)
 
 - The review shows each SI's newest update for the month whole, so an update through MCP
   (`add_si_update`, e.g. Claude asked to "set it to On track") that gave only a status used to show

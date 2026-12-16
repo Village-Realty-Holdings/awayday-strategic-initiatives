@@ -10,7 +10,7 @@ import { AsksByLeaderToggle } from "./asks-by-leader";
 import { DataTable } from "./data-table";
 import type { ReviewDraft } from "@/lib/plan-draft-edits";
 import { DraftNotice } from "@/components/draft-notice";
-import { AreaEditor, type AreaDraft, ChartPointsEditor, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor, TableCellsEditor } from "./edit-dialogs";
+import { AreaEditor, type AreaDraft, ChartPointsEditor, MeasureValueEditor, PlanHeaderEditor, ReviewDetailsEditor, SiUpdateEditor, SoWhatsEditor } from "./edit-dialogs";
 import { Editable, EditModeBar, EditModeProvider, EditModeToggle, EditOnly } from "./edit-mode";
 import { DraftHistoryButton } from "./draft-history-button";
 import { AssistantButton, ChatToggle, ReviewChatRoot, SuggestFor } from "./review-chat";
@@ -19,7 +19,7 @@ import { NoDataNote, SectionTitle } from "./preview";
 import { PageHeader } from "@/components/shell/page-header";
 import { SiCard } from "./si-charter-dialog";
 import { SoWhatList, soWhatItems, toneForRag, toneForStatuses } from "./so-whats";
-import { ExecSummary, PopulationCard, ReportSectionTable } from "./report-sections";
+import { ExecSummary } from "./report-sections";
 import { PillarScorecardDetails } from "./pillar-scorecard";
 import { PillarMetricTable } from "./pillar-metric-table";
 import { BriefSources, CitedSources } from "./review-sources";
@@ -894,42 +894,11 @@ export function ReviewView({
         )}
       </section>
 
-      {/* The reviewed report's financials: the Base Business P&L in P&L order, the
-          KPI tables, then the lender EBITDA history beside the bridge so-whats. */}
+      {/* The month's financials: the lender EBITDA history beside the bridge so-whats.
+          The reviewed report's P&L and KPI tables are not shown (Hannah, 2026-12-15). */}
       <section id="financials" data-review-scope={FINANCIALS_SCOPE} className="scroll-mt-20">
         <SectionTitle>{period.monthName} financials</SectionTitle>
         <SuggestFor label="Financials" heading="# Financials" />
-        {[...report.sections]
-          .sort((x, y) => Number(y.kind === "base-business") - Number(x.kind === "base-business"))
-          .map((section) => {
-            const title = section.kind === "base-business" ? "Base Business P&L" : "Operating, unit economics and other reviewed KPIs";
-            const card = (
-            <PopulationCard
-              key={section.id}
-              title={title}
-              scopeLabel={section.scopeLabel}
-              description={
-                section.kind === "base-business"
-                  ? "User-reviewed strategy report, Base Business only. Not directly comparable with Awayday consolidated totals."
-                  : "User-reviewed strategy report. Source definitions and reporting populations vary by metric; each metric keeps its own identity."
-              }
-            >
-              <ReportSectionTable section={section} monthName={period.monthName} />
-            </PopulationCard>
-            );
-            return canEdit ? (
-              <Editable key={section.id} label={title} periodLocked wide editor={<TableCellsEditor section={section} title={title} periodId={period.id} periodLabel={period.label} />}>
-                {card}
-              </Editable>
-            ) : (
-              card
-            );
-          })}
-        {report.sections.length === 0 && (
-          <p className="mt-4 rounded-lg border border-dashed border-border px-4 py-3 text-xs text-ink-muted">
-            No user-reviewed report tables are loaded for {period.label}.
-          </p>
-        )}
         <div className={`mt-4 grid gap-4 ${financeCharts.some((chart) => drawnCharts.includes(chart)) ? "xl:grid-cols-2" : ""}`}>
           {financeCharts.map(chartCard)}
           <div>
