@@ -1,6 +1,17 @@
 # Status
 
-## In review 2026-12-09: a shorter Download deck (branch `hannah/concise-deck`, from `master` `41e35c0`, not merged)
+## In review 2026-12-09: a status-only SI update keeps the month's words (branch `hannah/si-update-keeps-text`, from `master` `25e6f28`, not merged)
+
+- The review shows each SI's newest update for the month whole, so an update through MCP
+  (`add_si_update`, e.g. Claude asked to "set it to On track") that gave only a status used to show
+  the progress and what next as TBD. Now a field left out keeps what the month's newest update says;
+  null or blank still clears it. Each save is still a new `InitiativeUpdate` row, so history is unchanged.
+- Edit Mode always sends all three fields, so it behaves as before. The Inbox's own update dialog does
+  not go through `addSiUpdate`. The `add_si_update` description tells Claude the rule.
+- **Changes an MCP write's behaviour: needs engineering review (AGENTS.md).** No schema, auth or data
+  change. New test in `review-edits.test.ts`.
+
+## Merged 2026-12-09: a shorter Download deck (branch `hannah/concise-deck`, from `master` `41e35c0`; PR #60, live)
 
 - **Download deck** now builds a short deck (about 6 slides) instead of one slide per area and per SI:
   a **strategy house** (mission and goal, the summary cards, the summary headlines, a column per pillar
