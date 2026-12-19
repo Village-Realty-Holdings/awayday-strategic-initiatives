@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
+import { useSignOut } from "@/components/sign-out-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -23,6 +24,7 @@ const QRCode = dynamic(() => import("react-qr-code"), { ssr: false });
  */
 export function SetupMfaForm({ needsPassword }: { needsPassword: boolean }) {
   const router = useRouter();
+  const signOut = useSignOut();
   const [stage, setStage] = useState<"password" | "verify">(needsPassword ? "password" : "verify");
   const [password, setPassword] = useState("");
   const [totpURI, setTotpURI] = useState("");
@@ -170,6 +172,14 @@ export function SetupMfaForm({ needsPassword }: { needsPassword: boolean }) {
               </Button>
             </form>
           )}
+        </div>
+
+        {/* A plain link to /login would bounce straight back here while the
+            session is live, so this ends the session first. */}
+        <div className="mt-4 text-center">
+          <Button type="button" variant="faint" size="bare" className="text-xs" onClick={() => void signOut()}>
+            Back to sign in
+          </Button>
         </div>
       </div>
     </main>
