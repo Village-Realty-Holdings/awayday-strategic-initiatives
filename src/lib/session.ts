@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { exemptFromAppTotp } from "@/lib/mfa-policy";
+import { exemptFromAppTotp, sessionSignedInWithEntra } from "@/lib/mfa-policy";
 import { hasApp, type AppKey } from "@/lib/apps";
 import { devAuthEmail } from "@/lib/dev-auth";
 import { canEdit } from "@/lib/roles";
@@ -85,10 +85,16 @@ export async function requireSession(options: RequireOptions = {}) {
     const from = (await headers()).get("x-pathname");
     redirect(from && from !== "/" ? `/login?redirect=${encodeURIComponent(from)}` : "/login");
   }
-  // App TOTP is required unless the account holds no password to enrol it with
-  // (Entra SSO, sign-in link); see mfa-policy.ts. The account lookup only runs
-  // for users who are not yet enrolled, so enrolled password users pay nothing.
-  if (requireMFA && !session.user.twoFactorEnabled && !(await mfaExempt(session.user.id))) {
+  // App TOTP is required unless this session was signed in through Entra, or
+  // the account holds no password to enrol it with (sign-in link); see
+  // mfa-policy.ts. The account lookup only runs for users who are not yet
+  // enrolled, so enrolled password users pay nothing.
+  if (
+    requireMFA &&
+    !session.user.twoFactorEnabled &&
+    !sessionSignedInWithEntra(session.session) &&
+    !(await mfaExempt(session.user.id))
+  ) {
     redirect("/setup-mfa");
   }
   if (role && session.user.role !== role) redirect("/");

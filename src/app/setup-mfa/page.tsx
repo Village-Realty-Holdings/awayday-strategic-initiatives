@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { exemptFromAppTotp } from "@/lib/mfa-policy";
+import { exemptFromAppTotp, sessionSignedInWithEntra } from "@/lib/mfa-policy";
 import { SetupMfaForm } from "./setup-mfa-form";
 
 export const metadata = { title: "Set up MFA | Awayday" };
@@ -26,6 +26,8 @@ export default async function SetupMfaPage() {
   // Already enrolled: nothing to set up, and leaving the page reachable would
   // let someone re-roll a working authenticator by accident.
   if (session.user.twoFactorEnabled) redirect("/");
+  // An Entra sign-in already passed Microsoft's MFA; nothing to ask for here.
+  if (sessionSignedInWithEntra(session.session)) redirect("/");
 
   const accounts = await prisma.account.findMany({
     where: { userId: session.user.id },

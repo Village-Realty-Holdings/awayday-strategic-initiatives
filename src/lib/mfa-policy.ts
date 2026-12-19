@@ -12,8 +12,25 @@
 //     magic-link-policy.ts.
 //
 // So the rule is: an app password is what obliges you to enrol app TOTP.
-// Anyone holding a password credential must still enrol, admins included.
+// Anyone holding a password credential must still enrol, admins included,
+// unless THIS session was signed in through Entra (see sessionSignedInWithEntra).
 // Kept pure so it is testable without a session or a database.
+
+import { ENTRA_SIGN_IN_METHOD } from "@/lib/mcp-oauth";
+
+/**
+ * True when the current session was created by the Microsoft Entra callback.
+ * Entra already enforced MFA for that sign-in, so the app asks for nothing
+ * more, even from an account that also holds a password or TOTP.
+ *
+ * signInMethod is written server-side by the session create hook from the auth
+ * endpoint that minted the session (input: false, so never taken from a
+ * request); a password or two-factor sign-in records "password" and still
+ * gets the app's TOTP.
+ */
+export function sessionSignedInWithEntra(session: { signInMethod?: unknown } | null | undefined): boolean {
+  return session?.signInMethod === ENTRA_SIGN_IN_METHOD;
+}
 
 export type AccountFacts = {
   providerId: string;

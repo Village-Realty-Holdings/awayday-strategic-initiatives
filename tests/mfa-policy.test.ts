@@ -1,5 +1,28 @@
 import { describe, it, expect } from "vitest";
-import { exemptFromAppTotp } from "../src/lib/mfa-policy";
+import { exemptFromAppTotp, sessionSignedInWithEntra } from "../src/lib/mfa-policy";
+import { signInMethodFromPath } from "../src/lib/mcp-oauth";
+
+// The reported bug: an Entra sign-in by someone who ALSO holds a password was
+// sent to /setup-mfa, because the gate only looked at the account's rows.
+describe("an Entra session skips app TOTP, decided by how THIS session signed in", () => {
+  const methodFor = (path: string, params?: Record<string, unknown>) => ({ signInMethod: signInMethodFromPath(path, params) });
+
+  it("Microsoft callback session is exempt, whatever else the account holds", () => {
+    expect(sessionSignedInWithEntra(methodFor("/callback/:id", { id: "microsoft" }))).toBe(true);
+  });
+
+  it("password and two-factor sign-ins of the same account are not", () => {
+    expect(sessionSignedInWithEntra(methodFor("/sign-in/email"))).toBe(false);
+    expect(sessionSignedInWithEntra(methodFor("/two-factor/verify-totp"))).toBe(false);
+    expect(sessionSignedInWithEntra(methodFor("/magic-link/verify"))).toBe(false);
+  });
+
+  it("a session with no recorded method (older sessions) is not", () => {
+    expect(sessionSignedInWithEntra({})).toBe(false);
+    expect(sessionSignedInWithEntra({ signInMethod: null })).toBe(false);
+    expect(sessionSignedInWithEntra(null)).toBe(false);
+  });
+});
 
 describe("app TOTP enrolment: only password holders must enrol", () => {
   it("password (credential) account must enrol", () => {
