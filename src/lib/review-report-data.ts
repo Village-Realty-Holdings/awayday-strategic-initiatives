@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { PUBLICATION_APPROVED } from "@/lib/kpi";
 import { prisma } from "@/lib/prisma";
+import { BRIEF_SOURCE_CATEGORY } from "@/lib/review-brief-plan";
 import { CHART_POINTS_PREFIX, chartPointsFor } from "@/lib/review-chart-points";
 import { applyTypedCells, parseTableCells, tableCellsKey } from "@/lib/review-table-cells";
 import {
@@ -56,11 +57,12 @@ const CURRENT_WHERE = {
 };
 
 /**
- * Only rows the reviewed-report ingestion published belong in these sections.
- * The same guard PR #23 used, so a hand-entered or differently-sourced value on
- * a reviewed definition cannot enter the Base Business or reported tables.
+ * Only rows a reviewed document published belong in these sections: the reviewed
+ * report's ingestion, or a review brief an admin previewed and applied. The same
+ * guard PR #23 used, so a hand-entered or differently-sourced value on a reviewed
+ * definition cannot enter the Base Business or reported tables.
  */
-const REVIEWED_SOURCE_CATEGORY = "USER_REVIEWED_REPORT";
+const REVIEWED_SOURCE = { in: ["USER_REVIEWED_REPORT", BRIEF_SOURCE_CATEGORY] };
 
 /** Chart history is read for this many months, including the review month. */
 const HISTORY_MONTHS = 24;
@@ -130,7 +132,7 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
         // approved mapping. Read-only, one row per definition.
         measureMapping: { select: { higherIsBetter: true } },
         observations: {
-          where: { ...CURRENT_WHERE, reportingPeriod: period, sourceCategory: REVIEWED_SOURCE_CATEGORY },
+          where: { ...CURRENT_WHERE, reportingPeriod: period, sourceCategory: REVIEWED_SOURCE },
           select: OBSERVATION_SELECT,
         },
       },
@@ -140,7 +142,7 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
       where: {
         ...CURRENT_WHERE,
         reportingPeriod: { gte: monthsBefore(period, HISTORY_MONTHS), lte: period },
-        sourceCategory: REVIEWED_SOURCE_CATEGORY,
+        sourceCategory: REVIEWED_SOURCE,
         kpi: { metricKey: { startsWith: REVIEWED_METRIC_PREFIX } },
         OR: [
           { kpi: { name: { contains: "ebitda", mode: "insensitive" } } },
@@ -175,7 +177,7 @@ export const getReviewedReport = cache(async (period: string): Promise<ReviewedR
             strategicArea: { select: { code: true, name: true } },
             measureMapping: { select: { higherIsBetter: true } },
             observations: {
-              where: { ...CURRENT_WHERE, reportingPeriod: period, sourceCategory: REVIEWED_SOURCE_CATEGORY },
+              where: { ...CURRENT_WHERE, reportingPeriod: period, sourceCategory: REVIEWED_SOURCE },
               select: OBSERVATION_SELECT,
             },
           },

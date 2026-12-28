@@ -8,7 +8,7 @@
 // section names the population it belongs to.
 
 import { formatDelta, formatMetricValue, formatValueForKind, metricKind, pairedBasisName, parseNumber, parseTargetMarkers, goalQuantityFor, primaryGoalMarker, goalYearFor, type GoalYear, quantityCompatibility, quantityOfKind, sameQuantity, type MetricKind } from "@/lib/review-format";
-import { parseApprovedPillarStatus } from "@/lib/review-model";
+import { parseApprovedPillarStatus, periodMonthName } from "@/lib/review-model";
 import { KPI_STATUS_META, type KpiStatus } from "@/lib/kpi-status";
 
 // Formatters live in review-format.ts so client components can use them without
@@ -541,6 +541,7 @@ export function groupReportRows(rows: readonly ReportTableRow[], groups: readonl
 
 export type ExecCardSpec = {
   id: string;
+  /** "{month}" stands for the review month's short name ("Oct"). */
   title: string;
   /** Printed when nothing matches, so the gap names the exact identity needed. */
   expected: string;
@@ -561,7 +562,7 @@ function hasAdjustedEbitda(metric: ReportMetric): boolean {
 export const EXEC_CARD_SPECS: ExecCardSpec[] = [
   {
     id: "month-adjusted-ebitda",
-    title: "Oct Adj. EBITDA (base business)",
+    title: "{month} Adj. EBITDA (base business)",
     expected: "Monthly actual · Adjusted EBITDA · Base Business",
     timeBasis: "MONTHLY",
     scope: BASE_BUSINESS_SCOPE,
@@ -585,7 +586,7 @@ export const EXEC_CARD_SPECS: ExecCardSpec[] = [
   },
   {
     id: "month-shop-noi",
-    title: "Oct Shop NOI",
+    title: "{month} Shop NOI",
     expected: "Monthly actual · Shop NOI · Base Business",
     timeBasis: "MONTHLY",
     scope: BASE_BUSINESS_SCOPE,
@@ -744,12 +745,14 @@ function pickMetric(
  */
 export function buildExecCards(metrics: readonly ReportMetric[], rows: readonly ReportObservation[], period: string): ExecCard[] {
   const periodRows = currentPeriodRows(rows, period).filter((row) => (row.entityId ?? null) === null);
+  const month = periodMonthName(period).slice(0, 3);
   return EXEC_CARD_SPECS.map((spec) => {
+    const title = spec.title.replace("{month}", month);
     const found = pickMetric(metrics, periodRows, spec);
     if (!found) {
       return {
         id: spec.id,
-        title: spec.title,
+        title,
         scopeLabel: spec.scope ? scopeLabel(spec.scope) : "Not loaded",
         expected: spec.expected,
         metricId: null,
@@ -782,7 +785,7 @@ export function buildExecCards(metrics: readonly ReportMetric[], rows: readonly 
       if (comparison) {
         return {
           id: spec.id,
-          title: spec.title,
+          title,
           scopeLabel: scopeLabel(foundScope),
           expected: spec.expected,
           metricId: metric.id,
@@ -804,7 +807,7 @@ export function buildExecCards(metrics: readonly ReportMetric[], rows: readonly 
     // identities required rather than implying the figure itself failed to load.
     return {
       id: spec.id,
-      title: spec.title,
+      title,
       scopeLabel: scopeLabel(foundScope),
       expected: spec.expected,
       metricId: metric.id,

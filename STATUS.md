@@ -1,5 +1,18 @@
 # Status
 
+## In review 2026-12-28: a month loaded from a review brief shows its own figures (branch `hannah/november-review-figures`, from `master` `40eb825`; not merged)
+
+- November 2026 was loaded by brief, and its headline EBITDA and NOI cards were blank:
+  `review-report-data.ts` read only `USER_REVIEWED_REPORT` rows, and a brief writes `REVIEW_BRIEF`.
+  Both are now read, on the headline cards, scorecards, reviewed tables and charts. Hand-entered
+  (`MANUAL`) values are still left out.
+- A pillar card's month line and its second basis (ex-OTA beside reported) took the first stored row of
+  any month, so November showed October's 330 adds, 12.2% churn, etc. Both now match the review month
+  (`review-data.ts`). The Download deck reads the same data.
+- The "Oct Adj. EBITDA" and "Oct Shop NOI" card titles now name the review's own month.
+- **Changes which KPI rows the review reads: needs engineering review (AGENTS.md).** No schema, auth or
+  data change, and no script to run. Not checked against production data before merge.
+
 ## In review 2026-12-28: Grow New Units goal line without October budgets (branch `hannah/grow-goal-line`, from `master` `da84521`; not merged, not run)
 
 - A goal line is stored once per measure, so October's "YTD budget 2,608 (+28%) · full-year budget 3,152"
