@@ -420,6 +420,36 @@ describe("primary measure selection", () => {
     expect(planDefinition.measureMapping.active).toBe(false);
   });
 
+  it("shows the month's own figures, never another month's", async () => {
+    // Every stored month is loaded with the definition, so October's rows come
+    // first here. November's card must not caption October's figures "November".
+    const oct = (value: string, timeBasis: string) => observation(value, { reportingPeriod: "2026-10", timeBasis });
+    const nov = (value: string, timeBasis: string) => observation(value, { reportingPeriod: "2026-11", timeBasis });
+    const base = { target: "2026 goal +3.3% reported", displayFormat: "percent", unit: "percent" };
+    const reported = {
+      ...base,
+      id: "k-trevpar-reported",
+      name: "TRevPAR Growth vs PY (Reported)",
+      measureMapping: mapping({ displayFormat: "percent" }),
+      observations: [oct("4.1", "YTD"), oct("-0.9", "MONTHLY"), nov("4.4", "YTD"), nov("-3", "MONTHLY")],
+    };
+    const exOta = { ...base, id: "k-trevpar-ex-ota", name: "TRevPAR Growth vs PY (Ex-OTA)", measureMapping: null, observations: [oct("0.6", "YTD"), nov("0.9", "YTD")] };
+    areaFindMany.mockResolvedValue([area([reported], { code: "TREVPAR", kpiName: reported.name })]);
+    definitionFindMany.mockImplementation(async (args: { where?: { OR?: unknown } }) => (args?.where?.OR ? [exOta] : []));
+
+    const november = (await getReviewPlan("2026-11")).areas[0].measure;
+    expect(november).toMatchObject({ value: "4.4", monthValue: "-3" });
+    expect(november?.secondary?.map((figure) => figure.value)).toEqual(["0.9"]);
+
+    // A month with no figure of its own says nothing about the month.
+    reported.observations = [oct("4.1", "YTD"), oct("-0.9", "MONTHLY"), nov("4.4", "YTD")];
+    exOta.observations = [oct("0.6", "YTD")];
+    areaFindMany.mockResolvedValue([area([reported], { code: "TREVPAR", kpiName: reported.name })]);
+    const partial = (await getReviewPlan("2026-11")).areas[0].measure;
+    expect(partial).toMatchObject({ value: "4.4", monthValue: null });
+    expect(partial?.secondary ?? []).toEqual([]);
+  });
+
   it("shows the other reviewed basis without that definition being owned by the pillar", async () => {
     // The October card states TRevPAR growth on both bases. Only the reported
     // definition is mapped to the pillar; the ex-OTA one is a reviewed metric the

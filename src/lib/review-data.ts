@@ -379,7 +379,7 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
         const monthlyObs =
           kpi && obs && observedBasis !== "MONTHLY"
             ? ((kpi.observations as KpiRow[]).find(
-                (row) => (row.timeBasis ?? "YTD") === "MONTHLY" && (row.comparisonBasis ?? "ACTUAL") === "ACTUAL" && sameScopeAsObs(row),
+                (row) => row.reportingPeriod === period && (row.timeBasis ?? "YTD") === "MONTHLY" && (row.comparisonBasis ?? "ACTUAL") === "ACTUAL" && sameScopeAsObs(row),
               ) ?? null)
             : null;
         // The same measure on its other stated basis (ex-OTA beside reported, and
@@ -392,6 +392,7 @@ export const getReviewPlan = cache(async (period: string): Promise<ReviewPlan> =
           pairedKpi && obs
             ? (pairedKpi.observations as KpiRow[]).find(
                 (row) =>
+                  row.reportingPeriod === obs.reportingPeriod &&
                   (row.timeBasis ?? "YTD") === observedBasis &&
                   (row.comparisonBasis ?? "ACTUAL") === (obs.comparisonBasis ?? "ACTUAL") &&
                   sameScopeAsObs(row),

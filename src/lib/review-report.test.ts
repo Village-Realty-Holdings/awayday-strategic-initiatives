@@ -395,6 +395,11 @@ describe("executive summary cards", () => {
     expect(cards[3].deltaLabel).toBe("vs prior year");
   });
 
+  it("names the review's own month", () => {
+    const titles = buildExecCards([], [], "2026-11").map((card) => card.title);
+    expect(titles).toEqual(["Nov Adj. EBITDA (base business)", "YTD Adj. EBITDA", "LTM PF Lender EBITDA", "Nov Shop NOI"]);
+  });
+
   it("does not fill a Base Business card from the consolidated population", () => {
     const cards = buildExecCards(
       [adjustedEbitda],
