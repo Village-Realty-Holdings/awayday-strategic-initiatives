@@ -1,5 +1,18 @@
 # Status
 
+## In review 2026-12-28: renaming someone in People also renames their login (branch `hannah/rename-updates-login-name`, from `master` `35032aa`; not merged)
+
+- A person's name is stored twice: on the roster (People page, name suggestions) and on the login. Editing
+  People changed only the roster, but the Inbox and an SI lead's edit rights go by the login name, so a
+  renamed lead could stop seeing their SIs. Saving a person in People now sets the login with the same
+  email to the same name, and audits it (`people/roster/actions.ts`).
+- A rename also carries over milestones and action items that name only that person. Items listing several
+  owners are left alone.
+- It runs on every save, so opening a person whose names already differ and saving corrects them. No
+  script, schema or data change. A signed-in person sees the new name within about a minute (session cache).
+- **Admin-only as before, but the login name decides what a lead may edit: needs engineering review
+  (AGENTS.md).**
+
 ## In review 2026-12-28: a month loaded from a review brief shows its own figures (branch `hannah/november-review-figures`, from `master` `40eb825`; not merged)
 
 - November 2026 was loaded by brief, and its headline EBITDA and NOI cards were blank:

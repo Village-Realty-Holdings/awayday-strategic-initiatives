@@ -23,7 +23,8 @@ async function emailTakenByOther(email: string | null, selfId: string | null): P
 }
 
 // Owners are stored as names, so a renamed person keeps their SIs: the SI lead
-// (which may list several people, "A / B / C") and the ELT sponsor.
+// (which may list several people, "A / B / C") and the ELT sponsor. Milestones and
+// action items follow too, because the Inbox finds a person's items by owner name.
 async function relinkRenamedPerson(before: string, after: string) {
   const led = await prisma.initiative.findMany({ where: { teamLead: { contains: before, mode: "insensitive" } }, select: { id: true, teamLead: true } });
   for (const si of led) {
@@ -31,6 +32,26 @@ async function relinkRenamedPerson(before: string, after: string) {
     if (renamed && renamed !== si.teamLead) await prisma.initiative.update({ where: { id: si.id }, data: { teamLead: renamed } });
   }
   await prisma.initiative.updateMany({ where: { secondaryLead: before }, data: { secondaryLead: after } });
+  await prisma.initiativeMilestone.updateMany({ where: { owner: before }, data: { owner: after } });
+  await prisma.initiativeActionItem.updateMany({ where: { owner: before }, data: { owner: after } });
+}
+
+/** The login account with this email. Compared here, exactly but for case, because a database ILIKE reads "_" as a wildcard. */
+async function loginFor(email: string | null) {
+  if (!email) return null;
+  const key = email.toLowerCase();
+  const found = await prisma.user.findMany({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true, email: true, name: true } });
+  return found.find((u) => u.email.toLowerCase() === key) ?? null;
+}
+
+// The Inbox and an SI lead's edit rights go by the name on the login, which is
+// stored apart from the roster. Keep it the same as the People page. This runs on
+// every save, not only a rename, so saving a person whose names already differ
+// brings them back in line.
+async function syncLoginName(actorId: string, login: Awaited<ReturnType<typeof loginFor>>, name: string | null) {
+  if (!login || !name || login.name === name) return;
+  await prisma.user.update({ where: { id: login.id }, data: { name } });
+  await audit(actorId, "UPDATE", "User", login.id, { before: { name: login.name }, after: { name } });
 }
 
 export async function createRosterMember(formData: FormData) {
@@ -75,6 +96,7 @@ export async function updateRosterMember(formData: FormData) {
     revalidatePath("/admin/initiatives");
   }
   await audit(session.user.id, "UPDATE", "RosterMember", id, { before, after });
+  await syncLoginName(session.user.id, await loginFor(after.email), str(formData, "name"));
   revalidatePath("/admin/people");
   await flash("Person updated");
   redirect("/admin/people");
@@ -112,9 +134,19 @@ export async function upsertPersonDetails(formData: FormData) {
       revalidatePath("/admin/initiatives");
     }
     await audit(session.user.id, "UPDATE", "RosterMember", after.id, { before, after });
+    await syncLoginName(session.user.id, await loginFor(after.email), str(formData, "name"));
   } else {
     const created = await prisma.rosterMember.create({ data: { name, email, position, department } });
     await audit(session.user.id, "CREATE", "RosterMember", created.id, { after: created });
+    // Until now the People page showed this person's login name, so that is the name being changed.
+    const login = await loginFor(email);
+    const posted = str(formData, "name");
+    if (login && posted && login.name !== posted) {
+      await relinkRenamedPerson(login.name, posted);
+      revalidatePath("/scorecard");
+      revalidatePath("/admin/initiatives");
+    }
+    await syncLoginName(session.user.id, login, posted);
   }
   revalidatePath("/admin/people");
   await flash("Details saved");
