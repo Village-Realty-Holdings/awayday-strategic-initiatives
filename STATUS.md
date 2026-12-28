@@ -1,5 +1,17 @@
 # Status
 
+## In review 2026-12-28: Grow New Units goal line without October budgets (branch `hannah/grow-goal-line`, from `master` `da84521`; not merged, not run)
+
+- A goal line is stored once per measure, so October's "YTD budget 2,608 (+28%) · full-year budget 3,152"
+  also showed on November's card. `prisma/configure-grow-goal-line-2026-12.ts` sets
+  `user_review:bd_unit_adds` to "2026 goal +3,148 units · FY27 22% gross adds (30% stretch)".
+  3,148 is the BD 2026 Master's full-year budget, read 2026-12-28 (October read 3,152 from the same live file).
+- Dry run by default; it refuses to write if the stored line has changed. **Production content change:
+  engineering runs it after merge, with approval.** No schema, auth, figure, mapping or status change.
+- Every month's card changes, October included. The line now states a 2026 goal in units, so a month with
+  no approved status is rated YTD against 3,148 (October would read On track; its approved status stands).
+  2027 months have only the FY27 percentages, which a unit count cannot be rated against.
+
 ## In review 2026-12-15: the review's Financials section drops the reviewed report tables (branch `hannah/drop-report-tables`, from `master` `25e6f28`, master `29fcac5` merged in; PR #62, not merged)
 
 - Hannah asked to remove "Base Business P&L" and "Operating, unit economics and other reviewed KPIs"
