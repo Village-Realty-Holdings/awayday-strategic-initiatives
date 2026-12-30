@@ -197,7 +197,7 @@ export async function createInitiative(formData: FormData) {
 }
 
 // Inline charter progress update. Percent is value created ÷ value to create (may
-// exceed 100%), or the first KPI's progress without both; there is no manual percent entry.
+// exceed 100%), or the first KPI's progress without both, unless the lead enters it (setPctSource).
 export async function updateProgress(formData: FormData) {
   const session = await requireAppEditor();
   const id = String(formData.get("initiativeId"));
@@ -316,12 +316,17 @@ export async function updateInitiativeMeasure(formData: FormData) {
   await back(initiativeId, await edits.updateMeasure(session.user, id, measureInput(formData)), "Measure saved");
 }
 
-// Moves a KPI ahead of the others, which makes it the one percent complete follows.
-export async function setPrimaryInitiativeMeasure(formData: FormData) {
-  const id = String(formData.get("id"));
-  const initiativeId = await measureOf(id);
+// How percent complete is set: the lead's own figure, a chosen KPI, or the SI's dollars.
+export async function setPctSource(formData: FormData) {
+  const initiativeId = String(formData.get("initiativeId"));
   const session = await requireMeasureEditor(initiativeId);
-  await back(initiativeId, await edits.setPrimaryMeasure(session.user, id), "Percent complete now follows this KPI");
+  if (str(formData, "source") === "own") {
+    return back(initiativeId, await edits.setOwnPct(session.user, initiativeId, { pct: str(formData, "pct") }), "Percent complete saved");
+  }
+  const measureId = str(formData, "measureId");
+  if (!measureId) return back(initiativeId, await edits.clearOwnPct(session.user, initiativeId), "Percent complete is now calculated");
+  if ((await measureOf(measureId)) !== initiativeId) redirect(`/initiatives/${initiativeId}`);
+  await back(initiativeId, await edits.setPrimaryMeasure(session.user, measureId), "Percent complete now follows this metric");
 }
 
 export async function removeInitiativeMeasure(formData: FormData) {
@@ -336,11 +341,6 @@ export async function addInitiativeMeasureReading(formData: FormData) {
   const initiativeId = await measureOf(measureId);
   const session = await requireMeasureEditor(initiativeId);
   const result = await edits.addMeasureReading(session.user, measureId, { value: str(formData, "value") ?? "", asOf: date(formData, "asOf"), note: str(formData, "note") });
-  // Inbox enters values from a dialog, which stays open; the SI page reloads itself.
-  if (str(formData, "returnTo") === "inbox") {
-    await flash(result.ok ? "Measure updated" : result.error, result.ok ? undefined : "error");
-    return;
-  }
   await back(initiativeId, result, "Measure updated");
 }
 

@@ -2,8 +2,8 @@ import { InboxView, type InboxAsk } from "@/components/review/inbox-view";
 import type { MyItem, MySiRow } from "@/components/review/my-updates";
 import { PeriodSwitcherQuery } from "@/components/review/period-query";
 import { PageHeader } from "@/components/shell/page-header";
-import { formatDateDay } from "@/lib/initiatives";
-import { defaultAsOf, formatMeasureValue, MEASURE_KIND_LABEL, measureFigure, measureProgress, measureUpdatedInPeriod, sortReadings } from "@/lib/measures";
+import { askedMonthly, monthlyFigures } from "@/lib/monthly-figures";
+import { measureUpdatedInPeriod } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
 import { requireApp } from "@/lib/session";
 import { allSis, getReviewPeriod, getReviewPlan, resolvePeriod } from "@/lib/review-data";
@@ -41,15 +41,18 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     si.asks.map((a) => ({ id: a.id, siId: si.id, siLabel: label(si), request: a.request, kind: a.kind, raisedLabel: fmtDay(a.raisedOn), open: a.status === "REQUESTED" })),
   );
 
-  const measures = mine.length
+  const stored = mine.length
     ? await prisma.initiativeMeasure.findMany({
         where: { initiativeId: { in: mine.map((s) => s.id) } },
         orderBy: [{ order: "asc" }, { createdAt: "asc" }],
-        include: { readings: true },
+        include: { readings: true, initiative: { select: { valueType: true, progressActual: true, progressTarget: true } } },
       })
     : [];
+  // Only metrics tracked with numbers are asked for each month.
+  const measures = askedMonthly(stored);
   const kpisUpdated = measures.filter((m) => measureUpdatedInPeriod(m, id)).length;
 
+  const byInitiative = (siId: string) => stored.filter((m) => m.initiativeId === siId);
   const rows: MySiRow[] = mine.map((si) => ({
     id: si.id,
     name: si.name,
@@ -59,21 +62,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     status: si.status,
     latestProgress: si.latestProgress ?? "",
     whatNext: si.whatNext ?? "",
-    measures: measures
-      .filter((m) => m.initiativeId === si.id)
-      .map((m) => {
-        const latest = sortReadings(m.readings)[0];
-        return {
-          id: m.id,
-          name: m.name,
-          kindLabel: MEASURE_KIND_LABEL[m.kind] ?? m.kind,
-          latestLabel: formatMeasureValue(latest?.value, m.unit),
-          latestAsOf: latest ? formatDateDay(latest.asOf) : null,
-          targetLabel: measureFigure(m.target, m.targetText, m.unit) ?? "—",
-          progress: measureProgress(m),
-          updated: measureUpdatedInPeriod(m, id),
-        };
-      }),
+    ...monthlyFigures(byInitiative(si.id), byInitiative(si.id)[0]?.initiative, id),
   }));
 
   return (
@@ -81,7 +70,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       <PageHeader
         eyebrow="Inbox"
         title={`Inbox · ${me.name}`}
-        description="Your monthly update and KPI values for each SI you lead, the milestones and action items you own, and ELT asks on your SIs. Updates feed the review and Asks by leader. Ticking an item off saves it."
+        description="Your monthly update for each SI you lead, with its KPI values and % complete, the milestones and action items you own, and ELT asks on your SIs. Updates feed the review and Asks by leader. Ticking an item off saves it."
         actions={<PeriodSwitcherQuery periods={periods} current={id} home={home} basePath="/inbox" />}
       />
       <InboxView
@@ -90,7 +79,6 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         dueLabel={period.updatesDueDate ? fmtLong(period.updatesDueDate) : null}
         sis={rows}
         period={id}
-        asOf={defaultAsOf(id, today)}
         kpis={{ updated: kpisUpdated, total: measures.length }}
         items={items}
         asks={asks}

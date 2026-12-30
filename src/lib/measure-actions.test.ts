@@ -107,11 +107,10 @@ describe("addInitiativeMeasureReading", () => {
     expect(m.flash).toHaveBeenCalledWith(expect.any(String), "error");
   });
 
-  it("lets the SI's own lead update, and stays in Inbox's dialog", async () => {
+  it("lets the SI's own lead update", async () => {
     m.session.user = { id: "u-kyle", name: "Kyle Sullivan", role: "user" };
     m.initiativeFindUnique.mockResolvedValue(initiative({ ownerUserId: null, teamLead: "Kyle Sullivan" }));
-    await addInitiativeMeasureReading(form({ measureId: "m1", value: "75", returnTo: "inbox" }));
-    expect(m.redirect).not.toHaveBeenCalled();
+    await expect(addInitiativeMeasureReading(form({ measureId: "m1", value: "75" }))).rejects.toThrow("REDIRECT /initiatives/i1");
     expect(m.readingCreate).toHaveBeenCalledOnce();
   });
 

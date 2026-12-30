@@ -13,6 +13,7 @@ import { resolvePeriod } from "@/lib/review-data";
 import { initiativeOwnerMatches, periodLabel } from "@/lib/review-model";
 import { siLabel } from "@/lib/si-label";
 import { SiUpdateForm } from "@/components/review/my-updates";
+import { monthlyFigures } from "@/lib/monthly-figures";
 import { canEdit, requireApp } from "@/lib/session";
 import { DeleteInitiativeButton } from "@/components/delete-initiative-button";
 import {
@@ -446,6 +447,7 @@ export default async function InitiativeDetail({
                   name={i.name}
                   status={i.status}
                   period={openPeriods.includes(home) ? home : openPeriods[0]}
+                  {...monthlyFigures(i.measures, i, null)}
                   months={openPeriods.map((period) => ({ value: period, label: periodLabel(period) }))}
                   returnTo="initiative"
                 />

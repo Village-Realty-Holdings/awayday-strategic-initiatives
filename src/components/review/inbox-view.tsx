@@ -53,7 +53,7 @@ function Tracker({ sis, kpis, openAsks, pastDue, periodLabel, dueLabel, locked }
 }
 
 /** One row per SI: a red x until the month's update is saved, then a green check. */
-function UpdateChecklist({ sis, period, asOf, locked }: { sis: MySiRow[]; period: string; asOf: string; locked: boolean }) {
+function UpdateChecklist({ sis, period, locked }: { sis: MySiRow[]; period: string; locked: boolean }) {
   return (
     <ul className="flex flex-col gap-2">
       {sis.map((s) => (
@@ -70,7 +70,7 @@ function UpdateChecklist({ sis, period, asOf, locked }: { sis: MySiRow[]; period
             <p className={`text-note ${s.updated ? "text-ok" : "text-risk"}`}>{s.updated ? "Updated" : "Needs an update"}</p>
           </div>
           {s.updated && <StatusBadge status={s.status} />}
-          <SiUpdateDialog row={s} period={period} asOf={asOf} locked={locked} />
+          <SiUpdateDialog row={s} period={period} locked={locked} />
         </li>
       ))}
     </ul>
@@ -83,7 +83,6 @@ export function InboxView({
   items,
   asks,
   period,
-  asOf,
   periodLabel,
   dueLabel,
   locked,
@@ -93,8 +92,6 @@ export function InboxView({
   items: MyItem[];
   asks: InboxAsk[];
   period: string;
-  /** The as-of date offered when entering a KPI value. */
-  asOf: string;
   periodLabel: string;
   dueLabel: string | null;
   /** The month's review is published: updates are read-only. */
@@ -110,7 +107,7 @@ export function InboxView({
       )}
 
       <Panel title={`My SIs for ${periodLabel}`} count={locked ? 0 : sis.filter((s) => !s.updated).length}>
-        {sis.length === 0 ? <p className="text-xs text-ink-faint">You don&apos;t lead any SIs.</p> : <UpdateChecklist sis={sis} period={period} asOf={asOf} locked={locked} />}
+        {sis.length === 0 ? <p className="text-xs text-ink-faint">You don&apos;t lead any SIs.</p> : <UpdateChecklist sis={sis} period={period} locked={locked} />}
       </Panel>
 
       <Panel title="ELT asks on my SIs" count={openAsks}>

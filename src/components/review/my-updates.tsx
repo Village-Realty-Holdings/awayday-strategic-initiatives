@@ -2,11 +2,9 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { addInitiativeMeasureReading } from "@/app/(app)/initiatives/actions";
 import { saveInitiativeUpdate, toggleActionItem, toggleMilestone } from "@/app/(app)/review-actions";
 import { ProgressBar } from "@/components/badges";
 import { X } from "@/components/icons";
-import { DatePicker } from "@/components/date-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,6 +15,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Textarea } from "@/components/ui/textarea";
 import type { InitiativeStatus } from "@/generated/prisma/client";
+import { OWN_PCT_RULE, parseMeasureValue, parseOwnPct } from "@/lib/measures";
 import { groupItemsBySi, periodLabel as periodLabelFor } from "@/lib/review-model";
 import { SiStatusPicker } from "./status";
 
@@ -32,7 +31,10 @@ export type MySiRow = {
   latestProgress: string;
   whatNext: string;
   measures: MyMeasure[];
+  ownPct: OwnPct | null;
 };
+/** The percent an SI's lead enters: the one to start from, and when it was last entered. */
+export type OwnPct = { value: number | null; last: string | null };
 export type MyMeasure = {
   id: string;
   name: string;
@@ -41,6 +43,8 @@ export type MyMeasure = {
   latestAsOf: string | null;
   targetLabel: string;
   progress: number | null;
+  /** True for the one metric that sets the SI's percent complete. */
+  setsPct: boolean;
   updated: boolean;
 };
 
@@ -97,13 +101,19 @@ export function ItemChecklist({ title, items }: { title: string; items: MyItem[]
   );
 }
 
-/** An SI's status, latest progress and what next, for one month. */
+/**
+ * An SI's monthly update, saved in one go: status, latest progress, what next,
+ * the latest value of each tracked metric, and percent complete when the lead
+ * enters it. The values are optional; the percent isn't.
+ */
 export function SiUpdateForm({
   initiativeId,
   name,
   status: initialStatus,
   latestProgress = "",
   whatNext = "",
+  measures = [],
+  ownPct = null,
   period,
   months,
   locked = false,
@@ -116,6 +126,10 @@ export function SiUpdateForm({
   status: InitiativeStatus | null;
   latestProgress?: string;
   whatNext?: string;
+  /** The metrics tracked with numbers. */
+  measures?: MyMeasure[];
+  /** Set when the lead enters percent complete, which is then asked for. */
+  ownPct?: OwnPct | null;
   period: string;
   /** Offered as a month picker; without it the form saves to `period`. */
   months?: { value: string; label: string }[];
@@ -130,13 +144,24 @@ export function SiUpdateForm({
   return (
     <form
       action={async (fd) => {
-        await saveInitiativeUpdate(fd);
-        onSaved?.();
+        const refused = await saveInitiativeUpdate(fd);
+        if (refused) setError(refused.error);
+        else onSaved?.();
       }}
       className="flex flex-col gap-3"
       onSubmit={(e) => {
         const fd = new FormData(e.currentTarget);
-        if (!status || !String(fd.get("update") ?? "").trim() || !String(fd.get("pathForward") ?? "").trim()) {
+        const unreadable = measures.find((m) => {
+          const v = String(fd.get(`value:${m.id}`) ?? "").trim();
+          return v !== "" && parseMeasureValue(v) === null;
+        });
+        if (ownPct && parseOwnPct(String(fd.get("pct") ?? "")) === null) {
+          e.preventDefault();
+          setError(OWN_PCT_RULE);
+        } else if (unreadable) {
+          e.preventDefault();
+          setError(`Enter ${unreadable.name} as a number, e.g. 18, 12.5% or $1.5M.`);
+        } else if (!status || !String(fd.get("update") ?? "").trim() || !String(fd.get("pathForward") ?? "").trim()) {
           e.preventDefault();
           setError("Pick a status and fill in both latest progress and what next.");
         } else setError(null);
@@ -157,6 +182,16 @@ export function SiUpdateForm({
             </NativeSelect>
           </Label>
         )}
+        {ownPct && (
+          <Label className="flex flex-col gap-1.5">
+            % complete
+            <span className="flex items-center gap-1.5 font-normal text-ink-muted">
+              <Input size="sm" name="pct" type="number" min={0} max={100} step={1} required defaultValue={ownPct.value ?? ""} className="tabular w-20" />%
+              {ownPct.last && <span className="ml-1 text-xs text-ink-faint">Last entered: {ownPct.last}</span>}
+            </span>
+          </Label>
+        )}
+        {measures.length > 0 && <MeasureValues measures={measures} />}
         <Label className="flex flex-col gap-1.5">
           Latest progress
           <Textarea name="update" rows={3} defaultValue={latestProgress} placeholder="What moved since last month?" />
@@ -178,49 +213,36 @@ export function SiUpdateForm({
   );
 }
 
-/** Latest value against target for each measure, with a quick way to enter this month's. */
-function MeasureUpdates({ row, asOf, locked }: { row: MySiRow; asOf: string; locked: boolean }) {
+/** Each tracked metric's latest value against target, with a box for this month's. */
+function MeasureValues({ measures }: { measures: MyMeasure[] }) {
   return (
-    <section className="mt-5 border-t border-border/70 pt-4" aria-label={`KPIs and leading measures for ${row.name}`}>
-      <p className="mb-2 text-xs font-semibold text-ink">KPIs &amp; leading measures</p>
-      {row.measures.length === 0 ? (
-        <p className="text-xs text-ink-faint">
-          None yet.{" "}
-          <Link href={`/initiatives/${row.id}`} className="text-navy hover:underline">Add one on the SI page</Link>.
-        </p>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {row.measures.map((m) => (
-            <li key={m.id} className="rounded-lg border border-border/70 bg-surface-2/30 px-3 py-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="min-w-0 text-sm font-medium text-ink">{m.name}</p>
-                <Badge variant="secondary">{m.kindLabel}</Badge>
-                <Badge variant={m.updated ? "ok" : "outline"} className="ml-auto">{m.updated ? "Updated" : "No value this month"}</Badge>
-              </div>
-              <p className="mt-1 text-xs text-ink-muted">
-                Latest <span className="tabular font-semibold text-ink">{m.latestLabel}</span>
-                {m.latestAsOf ? ` · ${m.latestAsOf}` : ""} · Target <span className="tabular text-ink">{m.targetLabel}</span>
-              </p>
-              {m.progress !== null && <div className="mt-2 max-w-sm"><ProgressBar value={m.progress} /></div>}
-              {!locked && (
-                <form action={addInitiativeMeasureReading} className="mt-2 flex flex-wrap items-end gap-2">
-                  <input type="hidden" name="measureId" value={m.id} />
-                  <input type="hidden" name="returnTo" value="inbox" />
-                  <Input size="sm" name="value" required inputMode="decimal" aria-label={`Latest value of ${m.name}`} placeholder="Latest value" className="tabular w-32" />
-                  <div className="w-44"><DatePicker name="asOf" label="As of" defaultValue={asOf} align="start" /></div>
-                  <SubmitButton variant="secondary" size="sm">Save value</SubmitButton>
-                </form>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <div role="group" aria-label="Latest metric values">
+      <p className="text-xs font-semibold text-ink">Latest metric values</p>
+      <p className="mb-2 mt-0.5 text-xs text-ink-faint">Leave a box blank if there is no new number.</p>
+      <ul className="flex flex-col gap-3">
+        {measures.map((m) => (
+          <li key={m.id} className="rounded-lg border border-border/70 bg-surface-2/30 px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="min-w-0 text-sm font-medium text-ink">{m.name}</p>
+              <Badge variant="secondary">{m.kindLabel}</Badge>
+              {m.setsPct && <Badge variant="outline">Sets % complete</Badge>}
+              <Badge variant={m.updated ? "ok" : "outline"} className="ml-auto">{m.updated ? "Updated" : "No value this month"}</Badge>
+            </div>
+            <p className="mt-1 text-xs text-ink-muted">
+              Latest <span className="tabular font-semibold text-ink">{m.latestLabel}</span>
+              {m.latestAsOf ? ` · ${m.latestAsOf}` : ""} · Target <span className="tabular text-ink">{m.targetLabel}</span>
+            </p>
+            {m.progress !== null && <div className="mt-2 max-w-sm"><ProgressBar value={m.progress} /></div>}
+            <Input size="sm" name={`value:${m.id}`} inputMode="decimal" aria-label={`Latest value of ${m.name}`} placeholder="New value" className="tabular mt-2 w-32" />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
-/** Opens an SI's monthly update and KPI values in a dialog. */
-export function SiUpdateDialog({ row, period, asOf, locked }: { row: MySiRow; period: string; asOf: string; locked: boolean }) {
+/** Opens an SI's monthly update in a dialog. */
+export function SiUpdateDialog({ row, period, locked }: { row: MySiRow; period: string; locked: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -244,12 +266,13 @@ export function SiUpdateDialog({ row, period, asOf, locked }: { row: MySiRow; pe
             status={row.status}
             latestProgress={row.latestProgress}
             whatNext={row.whatNext}
+            measures={row.measures}
+            ownPct={row.ownPct}
             period={period}
             locked={locked}
             submitLabel={row.updated ? "Save a new update" : "Save update"}
             onSaved={() => setOpen(false)}
           />
-          <MeasureUpdates row={row} asOf={asOf} locked={locked} />
         </DialogContent>
       </Dialog>
     </>

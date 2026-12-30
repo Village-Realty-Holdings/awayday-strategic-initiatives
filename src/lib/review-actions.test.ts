@@ -10,6 +10,8 @@ const m = vi.hoisted(() => ({
   initiativeFindUnique: vi.fn(),
   initiativeUpdate: vi.fn(),
   recordSiUpdate: vi.fn(),
+  measureFindMany: vi.fn(),
+  addMeasureReading: vi.fn(),
   milestoneFindUnique: vi.fn(),
   milestoneUpdate: vi.fn(),
   periodFindUnique: vi.fn(),
@@ -36,6 +38,7 @@ vi.mock("@/lib/flash", () => ({ flash: m.flash }));
 vi.mock("@/lib/review-data", () => ({ getReviewPlan: m.getReviewPlan }));
 vi.mock("@/lib/review-snapshots", () => ({ snapshotPublishedReview: m.snapshot, withdrawReviewSnapshots: m.withdraw }));
 vi.mock("@/lib/si-updates", () => ({ recordSiUpdate: m.recordSiUpdate }));
+vi.mock("@/lib/initiative-edits", async (original) => ({ ...(await original<object>()), addMeasureReading: m.addMeasureReading }));
 vi.mock("@/lib/session", () => ({
   requireApp: vi.fn(async () => m.session),
   requireAdmin: vi.fn(async () => {
@@ -47,6 +50,7 @@ vi.mock("@/lib/session", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     initiative: { findUnique: m.initiativeFindUnique, update: m.initiativeUpdate },
+    initiativeMeasure: { findMany: m.measureFindMany },
     initiativeMilestone: { findUnique: m.milestoneFindUnique, update: m.milestoneUpdate },
     reviewPeriod: { findUnique: m.periodFindUnique, create: m.periodCreate, upsert: m.periodUpsert, update: m.periodUpdate },
     reviewSoWhat: { deleteMany: m.soWhatDeleteMany, createMany: m.soWhatCreateMany },
@@ -66,6 +70,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.session.user = { id: "u-kyle", name: "Kyle Sullivan", role: "viewer" };
   m.periodFindUnique.mockResolvedValue(null);
+  m.measureFindMany.mockResolvedValue([]);
+  m.addMeasureReading.mockResolvedValue({ ok: true, id: "r1" });
 });
 
 describe("saveInitiativeUpdate", () => {
@@ -125,6 +131,59 @@ describe("saveInitiativeUpdate", () => {
     m.initiativeFindUnique.mockResolvedValue({ id: "i2", ownerUserId: null, teamLead: "Curt Stark" });
     await expect(saveInitiativeUpdate(form({ initiativeId: "i2", status: "ON_TRACK" }))).rejects.toThrow("REDIRECT /inbox");
     expect(m.recordSiUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("saveInitiativeUpdate's figures", () => {
+  const row = (over: Record<string, unknown>) => ({ id: "m1", name: "Employees trained", kind: "KPI", baseline: 0, target: 100, stretch: null, order: 0, createdAt: new Date("2026-01-01"), readings: [], ...over });
+  const own = (over: Record<string, unknown> = {}) => row({ id: "own", name: "% complete", kind: "OWN_PCT", ...over });
+  const update = (fields: Record<string, string> = {}) => saveInitiativeUpdate(form({ initiativeId: "i1", status: "ON_TRACK", update: "Moved", pathForward: "Next", reportingPeriod: "2026-09", ...fields }));
+
+  beforeEach(() => {
+    m.initiativeFindUnique.mockResolvedValue({ id: "i1", ownerUserId: null, teamLead: "Kyle Sullivan" });
+    m.recordSiUpdate.mockResolvedValue({ id: "upd1", reportingPeriod: "2026-09" });
+  });
+
+  it("saves the lead's percent and each filled-in value with the update, as of the month's last day", async () => {
+    m.measureFindMany.mockResolvedValue([own(), row({}), row({ id: "m2", name: "Audits" })]);
+    await expect(update({ pct: "80", "value:m1": "70%", "value:m2": "" })).resolves.toBeUndefined();
+    expect(m.recordSiUpdate).toHaveBeenCalledOnce();
+    expect(m.addMeasureReading.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      ["own", { value: 80, asOf: "2026-09-30" }],
+      ["m1", { value: 70, asOf: "2026-09-30" }],
+    ]);
+  });
+
+  it.each([
+    ["a missing percent", { pct: "" }],
+    ["a percent over 100", { pct: "101" }],
+    ["a fraction", { pct: "0.8" }],
+    ["an unreadable value", { pct: "80", "value:m1": "about 70" }],
+    ["a metric of another SI", { pct: "80", "value:other": "5" }],
+    ["a metric that isn't tracked with numbers", { pct: "80", "value:words": "5" }],
+    ["the percent's own row posted as a metric", { pct: "80", "value:own": "5" }],
+  ])("saves nothing for %s", async (_label, fields) => {
+    m.measureFindMany.mockResolvedValue([own(), row({}), row({ id: "words", baseline: null, target: null })]);
+    await expect(update(fields)).resolves.toEqual({ error: expect.any(String) });
+    expect(m.recordSiUpdate).not.toHaveBeenCalled();
+    expect(m.addMeasureReading).not.toHaveBeenCalled();
+  });
+
+  it("asks for no percent when a metric sets it, and refuses one", async () => {
+    m.measureFindMany.mockResolvedValue([own({ target: null }), row({})]);
+    await update();
+    expect(m.recordSiUpdate).toHaveBeenCalledOnce();
+    await expect(update({ pct: "80" })).resolves.toEqual({ error: expect.stringContaining("calculated") });
+    expect(m.recordSiUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't log the same percent twice for one month", async () => {
+    const at = new Date("2026-09-30T00:00:00Z");
+    m.measureFindMany.mockResolvedValue([own({ readings: [{ value: 80, asOf: at, createdAt: at }] })]);
+    await update({ pct: "80" });
+    expect(m.addMeasureReading).not.toHaveBeenCalled();
+    await update({ pct: "85" });
+    expect(m.addMeasureReading).toHaveBeenCalledOnce();
   });
 });
 

@@ -201,7 +201,7 @@ const byDay = <T extends { date: string | null }>(a: T, b: T) => (a.date ?? "999
 export function deckSi(si: ReviewSi, today: string = todayIso()): DeckSi {
   const display = statusDisplay(si.status);
   const pct = si.metrics.find((m) => m.setsPct);
-  const first = si.metrics[0];
+  const first = si.metrics.find((m) => !m.own);
   const late = (x: { done: boolean; date: string | null }) => !x.done && x.date !== null && x.date < today;
   const open = si.milestones.filter((m) => !m.done).sort(byDay);
   const deps = si.actions.filter((a) => a.kind === "DEPENDENCY" && !a.done).sort(byDay);
