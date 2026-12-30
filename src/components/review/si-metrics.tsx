@@ -21,7 +21,7 @@ export function SiMetricLines({ metrics }: { metrics: ReviewSiMetric[] }) {
             <span className="w-14 shrink-0">{m.progress != null && <ProgressBar value={m.progress} hideLabel />}</span>
           </div>
           <p className="tabular text-ink-muted">
-            {pctText(m.progress)} · {m.latest ?? "no update"}
+            {m.own ? pctText(m.progress) : <>{pctText(m.progress)} · {m.latest ?? "no update"}</>}
             {m.target && <> · target {m.target}</>}
           </p>
         </li>

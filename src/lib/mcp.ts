@@ -429,7 +429,7 @@ const TOOLS: Tool[] = [
     name: "add_si_update",
     title: "Add an SI update",
     description:
-      "Record a strategic initiative's monthly update: status, latest progress and what next. Admins and editors can update any SI; others only the SIs they lead. Each call adds a new update; the newest one for the month is what the review shows. Leave a field out to keep what the month's newest update says (a status-only call keeps the progress and next steps); pass null or an empty string to clear it.",
+      "Record a strategic initiative's monthly update: status, latest progress and what next. Admins and editors can update any SI; others only the SIs they lead. Each call adds a new update; the newest one for the month is what the review shows. Leave a field out to keep what the month's newest update says (a status-only call keeps the progress and next steps); pass null or an empty string to clear it. Give pctComplete only when get_initiative says percentCompleteSetBy is LEAD; ask the user for it, never estimate it.",
     access: "owner",
     input: z.object({
       period,
@@ -437,11 +437,12 @@ const TOOLS: Tool[] = [
       status: z.enum(STATUS_ORDER as [string, ...string[]]).nullable().optional(),
       update: z.string().max(10_000).nullable().optional().describe("Latest progress."),
       pathForward: z.string().max(10_000).nullable().optional().describe("What happens next."),
+      pctComplete: z.number().int().min(0).max(100).optional().describe("The SI's % complete, for SIs whose lead enters it themselves."),
     }),
-    run: async (actor, { period: id, initiative: ref, status, update, pathForward }) => {
+    run: async (actor, { period: id, initiative: ref, status, update, pathForward, pctComplete }) => {
       const initiative = await resolveInitiative(ref);
       if (!initiative) return { text: `No initiative "${ref}". Use get_review to see initiative codes.`, isError: true };
-      return fromEdit(await addSiUpdate(actor, { periodId: id, initiativeId: initiative.id, status, update, pathForward }), `Saved the ${ref} update for ${id}.`);
+      return fromEdit(await addSiUpdate(actor, { periodId: id, initiativeId: initiative.id, status, update, pathForward, pctComplete }), `Saved the ${ref} update for ${id}.`);
     },
   }),
 ];

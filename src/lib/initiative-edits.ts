@@ -6,7 +6,7 @@ import { getActivePlan } from "@/lib/active-plan";
 import { canEdit } from "@/lib/roles";
 import { effortToLift, quadrantFor, valueFromDollars } from "@/lib/initiatives";
 import { initiativeOwnerMatches } from "@/lib/review-model";
-import { derivedPct, MEASURE_KINDS, MEASURE_UNITS, parseMeasureValue } from "@/lib/measures";
+import { derivedPct, MEASURE_KINDS, MEASURE_UNITS, OWN_PCT_KIND, OWN_PCT_RULE, parseMeasureValue, parseOwnPct } from "@/lib/measures";
 import { saveCharterFields, siTarget, wrongSide } from "@/lib/plan-draft-edits";
 import type { Actor } from "@/lib/review-edits";
 
@@ -178,7 +178,8 @@ export async function setInitiativeRetirement(
 
 /**
  * Value created and value to create, in dollars. Percent complete is worked
- * out from them, or from the first KPI without both; there is no manual percent.
+ * out from them, or from the first KPI without both, unless the SI's lead enters
+ * it themselves (setOwnPct).
  */
 export async function updateInitiativeProgress(actor: Actor, initiativeId: string, input: { actual: number | null; target: number | null }): Promise<InitiativeEditResult> {
   if (!canEdit(actor.role)) return NOT_EDITOR;
@@ -372,7 +373,7 @@ export async function removeEltRequest(actor: Actor, id: string): Promise<Initia
 // keeps these up to date, so they pass as well as editors.
 // ---------------------------------------------------------------------------
 
-/** A value initiative's percent follows its measures unless dollars drive it. Returns the percent now stored. */
+/** A value initiative's percent follows its lead's own figure, its dollars or its measures (derivedPct). Returns the percent now stored. */
 async function syncMeasurePct(initiativeId: string): Promise<number | null> {
   const i = await prisma.initiative.findUnique({
     where: { id: initiativeId },
@@ -460,10 +461,12 @@ export async function addMeasure(actor: Actor, initiativeId: string, input: Meas
   return { ok: true, id: created.id };
 }
 
+const NO_MEASURE: InitiativeEditResult = { ok: false, error: "That measure no longer exists." };
+
 /** Edit a measure. Fields left undefined keep their saved value. */
 export async function updateMeasure(actor: Actor, id: string, input: Partial<MeasureInput>): Promise<InitiativeEditResult> {
   const existing = await prisma.initiativeMeasure.findUnique({ where: { id } });
-  if (!existing) return { ok: false, error: "That measure no longer exists." };
+  if (!existing || existing.kind === OWN_PCT_KIND) return NO_MEASURE;
   const denied = await measureAccess(actor, existing.initiativeId);
   if (denied) return denied;
   const fields = measureFields({
@@ -485,15 +488,51 @@ export async function updateMeasure(actor: Actor, id: string, input: Partial<Mea
   return { ok: true, id };
 }
 
-/** Move a KPI ahead of the others, which makes it the one percent complete follows. */
+/** Stops the lead's own percent setting percent complete. Its entries are kept. */
+const stopOwnPct = (initiativeId: string) =>
+  prisma.initiativeMeasure.updateMany({ where: { initiativeId, kind: OWN_PCT_KIND, target: { not: null } }, data: { target: null } });
+
+/**
+ * The SI's percent complete as its lead judges it, in place of a calculated one.
+ * Stored as a reading of the SI's own-percent row, so every month's entry is kept.
+ */
+export async function setOwnPct(actor: Actor, initiativeId: string, input: { pct: string | number | null }): Promise<InitiativeEditResult> {
+  const denied = await measureAccess(actor, initiativeId);
+  if (denied) return denied;
+  const pct = parseOwnPct(input.pct);
+  if (pct === null) return { ok: false, error: OWN_PCT_RULE };
+  const initiative = await prisma.initiative.findUnique({ where: { id: initiativeId }, select: { valueType: true } });
+  if (initiative?.valueType !== "VALUE") return { ok: false, error: "This SI is an enabler: its progress follows its status." };
+  const existing = await prisma.initiativeMeasure.findFirst({ where: { initiativeId, kind: OWN_PCT_KIND }, orderBy: { createdAt: "asc" } });
+  const row = { name: "% complete", kind: OWN_PCT_KIND, unit: "PERCENT", baseline: 0, target: 100 };
+  const saved = existing
+    ? await prisma.initiativeMeasure.update({ where: { id: existing.id }, data: row })
+    : await prisma.initiativeMeasure.create({ data: { initiativeId, ...row } });
+  if (existing?.target == null) await audit(actor.id, existing ? "UPDATE" : "CREATE", "InitiativeMeasure", saved.id, { after: { initiativeId, percentCompleteSetBy: "LEAD" } });
+  return addMeasureReading(actor, saved.id, { value: pct });
+}
+
+/** Goes back to the calculated percent (dollars or the first KPI) without choosing a KPI. */
+export async function clearOwnPct(actor: Actor, initiativeId: string): Promise<InitiativeEditResult> {
+  const denied = await measureAccess(actor, initiativeId);
+  if (denied) return denied;
+  await stopOwnPct(initiativeId);
+  const pctComplete = await syncMeasurePct(initiativeId);
+  await audit(actor.id, "UPDATE", "Initiative", initiativeId, { after: { percentCompleteSetBy: "CALCULATED", pctComplete } });
+  revalidateInitiatives();
+  return { ok: true, id: initiativeId };
+}
+
+/** Move a KPI ahead of the others, which makes it the one percent complete follows, in place of the lead's own percent. */
 export async function setPrimaryMeasure(actor: Actor, id: string): Promise<InitiativeEditResult> {
   const existing = await prisma.initiativeMeasure.findUnique({ where: { id } });
-  if (!existing) return { ok: false, error: "That measure no longer exists." };
+  if (!existing || existing.kind === OWN_PCT_KIND) return NO_MEASURE;
   const denied = await measureAccess(actor, existing.initiativeId);
   if (denied) return denied;
   const { _min } = await prisma.initiativeMeasure.aggregate({ where: { initiativeId: existing.initiativeId }, _min: { order: true } });
   const order = (_min.order ?? 0) - 1;
   await prisma.initiativeMeasure.update({ where: { id }, data: { order } });
+  if (existing.kind === "KPI") await stopOwnPct(existing.initiativeId);
   const pctComplete = await syncMeasurePct(existing.initiativeId);
   await audit(actor.id, "UPDATE", "InitiativeMeasure", id, { before: { order: existing.order }, after: { order, pctComplete } });
   revalidateInitiatives();
@@ -502,7 +541,7 @@ export async function setPrimaryMeasure(actor: Actor, id: string): Promise<Initi
 
 export async function removeMeasure(actor: Actor, id: string): Promise<InitiativeEditResult> {
   const existing = await prisma.initiativeMeasure.findUnique({ where: { id }, include: { readings: true } });
-  if (!existing) return { ok: false, error: "That measure no longer exists." };
+  if (!existing || existing.kind === OWN_PCT_KIND) return NO_MEASURE;
   const denied = await measureAccess(actor, existing.initiativeId);
   if (denied) return denied;
   await prisma.initiativeMeasure.delete({ where: { id } });
@@ -518,12 +557,13 @@ export async function addMeasureReading(
   measureId: string,
   input: { value: string | number; asOf?: string | Date | null; note?: string | null },
 ): Promise<InitiativeEditResult> {
-  const measure = await prisma.initiativeMeasure.findUnique({ where: { id: measureId }, select: { initiativeId: true } });
-  if (!measure) return { ok: false, error: "That measure no longer exists." };
+  const measure = await prisma.initiativeMeasure.findUnique({ where: { id: measureId }, select: { initiativeId: true, kind: true } });
+  if (!measure) return NO_MEASURE;
   const denied = await measureAccess(actor, measure.initiativeId);
   if (denied) return denied;
   const value = typeof input.value === "number" ? (Number.isFinite(input.value) ? input.value : null) : parseMeasureValue(input.value);
   if (value === null) return { ok: false, error: "Enter the latest value as a number, e.g. 18, 12.5% or $1.5M." };
+  if (measure.kind === OWN_PCT_KIND && parseOwnPct(value) === null) return { ok: false, error: OWN_PCT_RULE };
   const now = appNow();
   const asOf = input.asOf ? dayOf(input.asOf) : now;
   if (!asOf) return { ok: false, error: "Give the as-of day as YYYY-MM-DD." };

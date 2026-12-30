@@ -7,6 +7,15 @@ export const MEASURE_KINDS = ["KPI", "LEADING"] as const;
 export const MEASURE_UNITS = ["PERCENT", "DOLLARS", "NUMBER", "DAYS"] as const;
 export type MeasureUnit = (typeof MEASURE_UNITS)[number];
 
+/**
+ * The row that holds a percent complete the SI's lead enters themselves. Its
+ * readings are the percents (0 to 100), one per entry, so each month keeps its
+ * own. It has a target of 100 while it sets the percent and none while a metric
+ * does. It isn't a metric, so it is never listed or offered as one.
+ */
+export const OWN_PCT_KIND = "OWN_PCT";
+export const OWN_PCT_RULE = "Enter % complete as a whole number from 0 to 100.";
+
 export const MEASURE_KIND_LABEL: Record<string, string> = { KPI: "KPI", LEADING: "Leading" };
 export const MEASURE_UNIT_LABEL: Record<MeasureUnit, string> = { PERCENT: "%", DOLLARS: "$", NUMBER: "Number", DAYS: "Days" };
 
@@ -65,6 +74,33 @@ export function measureProgress(m: Pick<MeasureLite, "baseline" | "target" | "re
   return Math.max(0, (latest.value - m.baseline) / (m.target - m.baseline));
 }
 
+/** The row holding the lead's own percent, while that is what sets percent complete. */
+export function activeOwnPct<T extends Pick<MeasureLite, "kind" | "target">>(measures: T[]): T | null {
+  return measures.find((m) => m.kind === OWN_PCT_KIND && m.target != null) ?? null;
+}
+
+/** An SI's metrics, without the row that holds the lead's own percent. */
+export function metricRows<T extends Pick<MeasureLite, "kind">>(measures: T[]): T[] {
+  return measures.filter((m) => m.kind !== OWN_PCT_KIND);
+}
+
+/** Whether a metric is tracked with numbers, so its latest value is asked for each month. */
+export function isTracked(m: { baseline: number | null; target: number | null; stretch: number | null }): boolean {
+  return m.baseline != null || m.target != null || m.stretch != null;
+}
+
+/** Whether a metric can set percent complete: a KPI with a start and a different target. */
+export function canSetPct(m: Pick<MeasureLite, "kind" | "baseline" | "target">): boolean {
+  return m.kind === "KPI" && m.baseline != null && m.target != null && m.baseline !== m.target;
+}
+
+/** A percent the lead typed: a whole number from 0 to 100, with or without "%". Null for anything else. */
+export function parseOwnPct(raw: string | number | null | undefined): number | null {
+  const m = String(raw ?? "").trim().match(/^(\d{1,3})\s*%?$/);
+  const n = m ? Number(m[1]) : NaN;
+  return n >= 0 && n <= 100 ? n : null;
+}
+
 /** The KPI that stands in for dollars: the first by order. Leading measures never qualify. */
 export function primaryKpi<T extends Pick<MeasureLite, "kind" | "order" | "createdAt">>(measures: T[]): T | null {
   const kpis = measures.filter((m) => m.kind === "KPI");
@@ -78,10 +114,13 @@ export function hasDollarProgress(actual: number | null, target: number | null):
 }
 
 /**
- * A value initiative's percent complete: value created ÷ value to create when
- * both are set, otherwise the first KPI's progress. Null when neither gives one.
+ * A value initiative's percent complete: the lead's own percent when they enter
+ * it, otherwise value created ÷ value to create when both are set, otherwise the
+ * first KPI's progress. Null when none gives one.
  */
 export function derivedPct(actual: number | null, target: number | null, measures: MeasureLite[]): number | null {
+  const own = activeOwnPct(measures);
+  if (own) return measureProgress(own);
   if (hasDollarProgress(actual, target)) return Math.max(0, actual! / target!);
   const kpi = primaryKpi(measures);
   return kpi ? measureProgress(kpi) : null;
@@ -130,12 +169,12 @@ export function shownProgress(m: Pick<MeasureLite, "baseline" | "target" | "read
   return latest ? measureProgress({ ...m, readings: [latest] }) : 0;
 }
 
-/** The measure, if any, that sets a value initiative's percent complete; null when dollars set it or it is non-value. */
-export function pctSettingMeasure<T extends Pick<MeasureLite, "kind" | "order" | "createdAt">>(
+/** The metric, if any, that sets a value initiative's percent complete; null when its lead or dollars set it, or it is non-value. */
+export function pctSettingMeasure<T extends Pick<MeasureLite, "kind" | "target" | "order" | "createdAt">>(
   measures: T[],
   i: { valueType: string; progressActual: number | null; progressTarget: number | null },
 ): T | null {
-  if (i.valueType !== "VALUE" || hasDollarProgress(i.progressActual, i.progressTarget)) return null;
+  if (i.valueType !== "VALUE" || activeOwnPct(measures) || hasDollarProgress(i.progressActual, i.progressTarget)) return null;
   return primaryKpi(measures);
 }
 

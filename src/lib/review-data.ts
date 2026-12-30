@@ -1,6 +1,6 @@
 import { cache } from "react";
 import type { InitiativeMeasure, InitiativeMeasureReading } from "@/generated/prisma/client";
-import { formatMeasureValue, latestReading, measureFigure, measureRag, pctSettingMeasure, shownProgress } from "@/lib/measures";
+import { formatMeasureValue, latestReading, measureFigure, measureRag, measureUpdatedInPeriod, metricRows, OWN_PCT_KIND, pctSettingMeasure, shownProgress } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
 import { getActivePlan } from "@/lib/active-plan";
 import { retiredWithinReview, reviewPeriodInitiativeWhere } from "@/lib/retirement";
@@ -155,14 +155,28 @@ export async function loadMappingInputs(keys: readonly string[], period: string)
   };
 }
 
+/**
+ * The percent the SI's lead entered, when that is what sets percent complete.
+ * A published month shows it by that month's own entries, so choosing it or
+ * leaving it later doesn't change a month already reviewed.
+ */
+function ownPctMetric(measures: InitiativeMeasureWithReadings[], through: string | null): ReviewSiMetric | null {
+  const own = measures.find((m) => m.kind === OWN_PCT_KIND);
+  const latest = own && latestReading(own.readings, through);
+  if (!own || !latest) return null;
+  if (own.target == null && !(through && measureUpdatedInPeriod({ readings: [latest] }, through))) return null;
+  return { id: own.id, name: "% complete, entered by the lead", progress: latest.value / 100, baseline: null, latest: `${latest.value}%`, target: null, stretch: null, setsPct: true, rag: "GREY", own: true };
+}
+
 /** The SI's metric rows in the charter's order, each as of the review month when it is published. */
 function siMetrics(
   i: { valueType: string; progressActual: number | null; progressTarget: number | null; measures: InitiativeMeasureWithReadings[] },
   through: string | null,
 ): ReviewSiMetric[] {
-  const ordered = [...i.measures].sort((a, b) => a.order - b.order || a.createdAt.getTime() - b.createdAt.getTime());
-  const setter = pctSettingMeasure(ordered, i);
-  return ordered.map((m) => {
+  const own = i.valueType === "VALUE" ? ownPctMetric(i.measures, through) : null;
+  const ordered = metricRows(i.measures).sort((a, b) => a.order - b.order || a.createdAt.getTime() - b.createdAt.getTime());
+  const setter = own ? null : pctSettingMeasure(ordered, i);
+  const rows = ordered.map((m): ReviewSiMetric => {
     const latest = latestReading(m.readings, through);
     return {
       id: m.id,
@@ -176,6 +190,7 @@ function siMetrics(
       rag: measureRag(latest?.value, m),
     };
   });
+  return own ? [own, ...rows] : rows;
 }
 
 /** Every review period, newest first, and which of them are published. */

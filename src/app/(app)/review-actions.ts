@@ -25,14 +25,23 @@ import { recordSiUpdate } from "@/lib/si-updates";
 import { retiredUpdateError } from "@/lib/retirement";
 import { appNow } from "@/lib/clock";
 import { setActionItemDone, setMilestoneDone } from "@/lib/initiative-edits";
+import { planMonthlyValues, saveMonthlyValues } from "@/lib/monthly-values";
 
 
 function revalidateReview() {
   revalidatePath("/", "layout");
 }
 
-/** An SI lead's monthly update: status, latest progress and what next. */
-export async function saveInitiativeUpdate(formData: FormData) {
+/** The metric values on the monthly update form, by metric id. */
+const metricValues = (fd: FormData) =>
+  Object.fromEntries([...fd.entries()].flatMap(([key, v]) => (key.startsWith("value:") && typeof v === "string" ? [[key.slice(6), v]] : [])));
+
+/**
+ * An SI lead's monthly update: status, latest progress, what next, each tracked
+ * metric's latest value and, when they enter it, percent complete. Returns the
+ * error when a figure is refused, so Inbox's dialog can show it; nothing is saved then.
+ */
+export async function saveInitiativeUpdate(formData: FormData): Promise<{ error: string } | void> {
   const session = await requireApp("initiatives");
   const initiativeId = String(formData.get("initiativeId") ?? "");
   const rawPeriod = str(formData, "reportingPeriod");
@@ -60,6 +69,14 @@ export async function saveInitiativeUpdate(formData: FormData) {
     redirect(str(formData, "returnTo") === "initiative" ? `/initiatives/${initiativeId}` : `/inbox${period ? `?period=${period}` : ""}`);
   }
 
+  const fromSiPage = str(formData, "returnTo") === "initiative";
+  const values = await planMonthlyValues(initiativeId, period, { pct: str(formData, "pct"), metrics: metricValues(formData) }, { pctRequired: true });
+  if (!values.ok) {
+    if (!fromSiPage) return { error: values.error };
+    await flash(values.error, "error");
+    redirect(`/initiatives/${initiativeId}`);
+  }
+
   const status = parseStatus(str(formData, "status"));
   const created = await recordSiUpdate({
     initiativeId,
@@ -71,10 +88,12 @@ export async function saveInitiativeUpdate(formData: FormData) {
     updatedBy: session.user.name,
   });
   await audit(session.user.id, "CREATE", "InitiativeUpdate", created.id, { after: { initiativeId, status, reportingPeriod: created.reportingPeriod } });
+  const saved = await saveMonthlyValues(session.user, period, values.readings);
   revalidateReview();
+  if (!saved.ok) await flash(`The update was saved, but not all of its figures: ${saved.error}`, "error");
   // Inbox saves from a dialog, which closes itself; the SI page goes back to the SI.
-  if (str(formData, "returnTo") === "initiative") {
-    await flash("Status update saved");
+  if (fromSiPage) {
+    if (saved.ok) await flash("Status update saved");
     redirect(`/initiatives/${initiativeId}`);
   }
 }

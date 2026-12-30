@@ -10,6 +10,7 @@ import { parseStatus } from "@/lib/initiatives";
 import { canEdit } from "@/lib/roles";
 import { futureMonthError, initiativeOwnerMatches, isApprovedPillarStatus, isoDay, normalizeSoWhats, parseIsoDay, PERIOD_PATTERN, reviewSoWhatScopeList } from "@/lib/review-model";
 import { recordSiUpdate } from "@/lib/si-updates";
+import { planMonthlyValues, saveMonthlyValues } from "@/lib/monthly-values";
 import { retiredUpdateError } from "@/lib/retirement";
 import { appNow } from "@/lib/clock";
 import { recordManualInput, type ManualParts } from "@/lib/review-manual-input";
@@ -159,10 +160,11 @@ export async function setSoWhats(actor: Actor, input: { periodId: string; scope:
  * The review shows the month's newest update whole, so a field left out
  * (undefined) keeps what the month's newest update says: "set it to On track"
  * keeps the progress and next steps already written. Null or blank clears it.
+ * `pctComplete` is only for an SI whose lead enters its percent themselves.
  */
 export async function addSiUpdate(
   actor: Actor,
-  input: { periodId: string; initiativeId: string; status?: string | null; update?: string | null; pathForward?: string | null },
+  input: { periodId: string; initiativeId: string; status?: string | null; update?: string | null; pathForward?: string | null; pctComplete?: number },
 ): Promise<EditResult> {
   const id = input.periodId;
   if (!validPeriod(id)) return UNKNOWN_MONTH;
@@ -178,6 +180,8 @@ export async function addSiUpdate(
   // A retired SI takes updates only for months it was live in.
   const retired = retiredUpdateError(initiative.retiredAt, id, appNow());
   if (retired) return { ok: false, error: retired };
+  const values = input.pctComplete === undefined ? null : await planMonthlyValues(initiative.id, id, { pct: input.pctComplete }, { pctRequired: false });
+  if (values && !values.ok) return values;
   const kept =
     input.status === undefined || input.update === undefined || input.pathForward === undefined
       ? await prisma.initiativeUpdate.findFirst({ where: { initiativeId: initiative.id, reportingPeriod: id }, orderBy: { createdAt: "desc" }, select: { status: true, update: true, pathForward: true } })
@@ -192,7 +196,9 @@ export async function addSiUpdate(
     updatedBy: actor.name,
   });
   await audit(actor.id, "CREATE", "InitiativeUpdate", created.id, { after: { initiativeId: initiative.id, status, reportingPeriod: id } });
+  const saved = values ? await saveMonthlyValues(actor, id, values.readings) : null;
   revalidateReview();
+  if (saved && !saved.ok) return { ok: false, error: `The update was saved, but not its % complete: ${saved.error}` };
   return { ok: true };
 }
 

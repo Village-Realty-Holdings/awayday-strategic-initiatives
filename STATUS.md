@@ -1,5 +1,22 @@
 # Status
 
+## In review 2026-12-30: an SI's lead can enter % complete themselves (branch `hannah/own-percent-complete`, from `master` `7fe932a`; not merged)
+
+- A charter's Progress, Value, & KPIs section now asks how % complete is set: calculated from a chosen
+  metric (or the SI's dollars), or entered by the lead as a whole percent. This replaces "Use for % complete".
+- The metric form has two parts: the wording people read, then optional numbers (unit, start, target,
+  stretch). Turning the numbers off clears them; past values stay.
+- The monthly update (Inbox and the SI page) saves in one go. It asks for each metric that has numbers
+  (optional) and for % complete when the lead enters it (required). Metrics without numbers are no longer
+  asked for. Values are dated today, or the month's last day once it has passed.
+- **No schema change.** The lead's percent is a row in `InitiativeMeasure` with kind `OWN_PCT` whose
+  readings are the monthly percents; its target is 100 while it sets the percent and null otherwise. Lists,
+  Inbox and MCP leave it out of the metrics. Published months show their own entry.
+- Existing SIs are unchanged until someone switches them. Enablers (NON_VALUE) still follow their status.
+- MCP: `get_initiative` says who sets the percent, and `add_si_update` takes an optional `pctComplete`.
+- **Changes how % complete is calculated and an MCP write: needs engineering review (AGENTS.md).** Saving
+  was tested with a mocked database only.
+
 ## In review 2026-12-28: renaming someone in People also renames their login (branch `hannah/rename-updates-login-name`, from `master` `35032aa`; not merged)
 
 - A person's name is stored twice: on the roster (People page, name suggestions) and on the login. Editing

@@ -5,7 +5,7 @@ import { appNow } from "@/lib/clock";
 import { isRetired, notRetiredWhere } from "@/lib/retirement";
 import { isoDay, initiativeOwnerMatches } from "@/lib/review-model";
 import { parseDollars } from "@/lib/initiatives";
-import { MEASURE_KINDS, MEASURE_UNITS, primaryKpi } from "@/lib/measures";
+import { activeOwnPct, hasDollarProgress, MEASURE_KINDS, MEASURE_UNITS, metricRows, primaryKpi, sortReadings } from "@/lib/measures";
 import * as edits from "@/lib/initiative-edits";
 import { savedToDraft } from "@/lib/plan-draft-edits";
 import { day, defineTool, fromEdit, resolveArea, resolveInitiative, type Tool, type ToolOutput } from "@/lib/mcp-tool";
@@ -129,7 +129,8 @@ export const INITIATIVE_TOOLS: Tool[] = [
         },
       });
       if (!i) return NOT_FOUND(ref);
-      const primary = primaryKpi(i.measures);
+      const own = activeOwnPct(i.measures);
+      const primary = own ? null : primaryKpi(i.measures);
       const data = {
         id: i.id,
         code: i.code,
@@ -138,6 +139,8 @@ export const INITIATIVE_TOOLS: Tool[] = [
         valueType: i.valueType,
         status: i.status,
         pctComplete: Math.round(i.pctComplete * 1000) / 10,
+        percentCompleteSetBy: i.valueType !== "VALUE" ? "STATUS" : own ? "LEAD" : hasDollarProgress(i.progressActual, i.progressTarget) ? "DOLLARS" : "KPI",
+        ...(own ? { leadPercentHistory: sortReadings(own.readings).map((r) => ({ id: r.id, value: r.value, asOf: isoDay(r.asOf), enteredBy: r.enteredBy })) } : {}),
         progress: { actual: i.progressActual, target: i.progressTarget },
         youLeadIt: initiativeOwnerMatches({ ownerUserId: i.ownerUserId, teamLead: i.teamLead }, actor),
         retired: isRetired(i.retiredAt, appNow()),
@@ -157,7 +160,7 @@ export const INITIATIVE_TOOLS: Tool[] = [
         milestones: i.milestones.map((m) => ({ id: m.id, title: m.title, owner: m.owner, due: isoDay(m.dueAt), done: Boolean(m.completedAt) })),
         actionItems: i.actionItems.map((a) => ({ id: a.id, kind: a.kind, title: a.title, owner: a.owner, due: isoDay(a.dueAt), byWhen: a.byWhen, done: a.status === "DONE" })),
         eltAsks: i.eltRequests.map((r) => ({ id: r.id, kind: r.kind, request: r.request, amount: r.amount === null ? null : Number(r.amount), status: r.status, decidedNote: r.decidedNote })),
-        measures: i.measures.map((m) => ({
+        measures: metricRows(i.measures).map((m) => ({
           id: m.id,
           name: m.name,
           kind: m.kind,
@@ -224,7 +227,7 @@ export const INITIATIVE_TOOLS: Tool[] = [
   defineTool({
     name: "update_initiative_progress",
     title: "Set value created",
-    description: "Set the dollars of value created so far and the value to create. Percent complete follows them (or the primary KPI when either is blank). Accepts numbers or text like \"$1.5M\".",
+    description: "Set the dollars of value created so far and the value to create. Percent complete follows them (or the primary KPI when either is blank), unless the SI's lead enters it themselves. Accepts numbers or text like \"$1.5M\".",
     access: "editor",
     input: z.object({ initiative: initiativeRef, actual: amount.nullable(), target: amount.nullable() }),
     run: async (actor, { initiative, actual, target }) => {
@@ -401,7 +404,7 @@ export const INITIATIVE_TOOLS: Tool[] = [
   defineTool({
     name: "set_primary_measure",
     title: "Make a KPI primary",
-    description: "Make a KPI the one the initiative's percent complete follows. Editors and the SI's lead can.",
+    description: "Make a KPI the one the initiative's percent complete follows, in place of any percent its lead enters themselves. Editors and the SI's lead can.",
     access: "owner",
     input: z.object({ measure: itemId("measure") }),
     run: async (actor, { measure }) => fromEdit(await edits.setPrimaryMeasure(actor, measure), "Percent complete now follows this KPI."),

@@ -109,6 +109,27 @@ describe("getReviewPlan", () => {
     expect(plan.areas[0].sis[0].metrics[0]).toMatchObject({ latest: "2", progress: 0, rag: "RED" });
   });
 
+  it("shows the lead's own percent first, and keeps published months on their own figures", async () => {
+    getActivePlan.mockResolvedValue({ id: "fy27", code: "FY27", title: "FY27" });
+    areaFindMany.mockResolvedValue([{ id: "a-ma", code: "M&A", name: "M&A", kind: "VALUE_DRIVER", goal: null, owner: null, kpiName: null, kpiTarget: null, kpis: [] }]);
+    const at = new Date("2026-01-01T00:00:00Z");
+    const reading = (value: number, asOf: string) => ({ value, asOf: new Date(`${asOf}T00:00:00Z`), createdAt: at });
+    const kpi = { id: "m1", name: "Score", kind: "KPI", unit: "NUMBER", baseline: 2, target: 3, order: 0, createdAt: at, readings: [] };
+    const own = (target: number | null) => ({ id: "own", name: "% complete", kind: "OWN_PCT", unit: "PERCENT", baseline: 0, target, order: 0, createdAt: at, readings: [reading(60, "2026-10-31"), reading(80, "2026-11-30")] });
+    const shown = async (period: string, target: number | null, published: boolean) => {
+      initiativeFindMany.mockResolvedValue([initiative({ valueType: "VALUE", progressActual: null, progressTarget: null, measures: [kpi, own(target)] })]);
+      if (published) periodFindUnique.mockResolvedValueOnce({ status: "PUBLISHED" });
+      return (await getReviewPlan(period)).areas[0].sis[0].metrics.map((x) => [x.id, x.latest, x.setsPct]);
+    };
+    expect(await shown("2026-11", 100, false)).toEqual([["own", "80%", true], ["m1", null, false]]);
+    // Published before the lead first entered one, and in a month they did.
+    expect(await shown("2026-09", 100, true)).toEqual([["m1", null, true]]);
+    expect(await shown("2026-10", 100, true)).toEqual([["own", "60%", true], ["m1", null, false]]);
+    // Back to a metric: the open month follows it, the published one keeps its figure.
+    expect(await shown("2026-12", null, false)).toEqual([["m1", null, true]]);
+    expect(await shown("2026-10", null, true)).toEqual([["own", "60%", true], ["m1", null, false]]);
+  });
+
   it("marks no metric as setting the percent when the SI is non-value or its dollars set it", async () => {
     getActivePlan.mockResolvedValue({ id: "fy27", code: "FY27", title: "FY27" });
     areaFindMany.mockResolvedValue([{ id: "a-ma", code: "M&A", name: "M&A", kind: "VALUE_DRIVER", goal: null, owner: null, kpiName: null, kpiTarget: null, kpis: [] }]);
