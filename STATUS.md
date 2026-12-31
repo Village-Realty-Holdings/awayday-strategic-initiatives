@@ -1,5 +1,14 @@
 # Status
 
+## In review 2026-12-31: SI metrics lose their target labels (branch `hannah/remove-target-labels`, from `master` `8dd9f44`; not merged)
+
+- The review's SI cards no longer show "At target", "Near target" or "Off target" beside each metric. The label
+  compared today's value with the final target and ignored the timeline, so an SI its lead marked On track could
+  also read Off target. The lead's status is now the only one on the card.
+- Each metric keeps its progress bar, percent, value and target. Pillar statuses are unchanged.
+- The rule behind the label (`measureRag`) had no other use and is removed with its tests. No schema, data or
+  percent complete change.
+
 ## In review 2026-12-30: the charter form can set the working team (branch `hannah/working-team`, from `master` `cebac53`; not merged)
 
 - The charter page has always shown "Working team", but the simplified form (`1d66061`) dropped the field, so

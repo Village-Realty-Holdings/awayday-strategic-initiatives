@@ -1,6 +1,5 @@
 import { ProgressBar } from "@/components/badges";
 import type { ReviewSiMetric } from "@/lib/review-model";
-import { ValueRagBadge } from "./status";
 
 /** How many metrics a review card lists before pointing to the charter for the rest. */
 export const CARD_METRICS = 3;
@@ -17,7 +16,6 @@ export function SiMetricLines({ metrics }: { metrics: ReviewSiMetric[] }) {
         <li key={m.id} className="grid gap-0.5">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 font-medium text-ink">{m.name}</span>
-            <ValueRagBadge rag={m.rag} />
             <span className="w-14 shrink-0">{m.progress != null && <ProgressBar value={m.progress} hideLabel />}</span>
           </div>
           <p className="tabular text-ink-muted">
