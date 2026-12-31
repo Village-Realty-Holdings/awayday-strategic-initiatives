@@ -1,5 +1,17 @@
 # Status
 
+## In review 2026-12-30: the charter form can set the working team (branch `hannah/working-team`, from `master` `cebac53`; not merged)
+
+- The charter page has always shown "Working team", but the simplified form (`1d66061`) dropped the field, so
+  no one could fill it in. The new and edit forms now have a people picker for it, under SI lead.
+- It is a label only: team members get no Inbox tasks and no edit access. The same people can edit it as before
+  (admins and editors), and the save is audited with the rest of the charter.
+- **No schema change:** it uses the existing `Initiative.supports` column. A team that can't be read is refused.
+- Renaming someone in People also renames them in working teams.
+- While the plan draft holds an SI the form shows the team read-only: the draft and the published plan format
+  don't carry it. MCP can't set it either. Both are possible follow-ups.
+- Saving was tested with a mocked database only.
+
 ## In review 2026-12-30: an SI's lead can enter % complete themselves (branch `hannah/own-percent-complete`, from `master` `7fe932a`; not merged)
 
 - A charter's Progress, Value, & KPIs section now asks how % complete is set: calculated from a chosen

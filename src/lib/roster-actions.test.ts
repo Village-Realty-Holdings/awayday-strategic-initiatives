@@ -72,6 +72,17 @@ describe("saving a person in People", () => {
     }
   });
 
+  it("renames them in working teams, in either stored form, and not in someone else's longer name", async () => {
+    m.initiativeFindMany.mockImplementation(async ({ where }) =>
+      where.supports ? [{ id: "si2", supports: '["Sam Roe","Patrick Lee"]' }, { id: "si3", supports: "patrick lee, Sam Roe" }, { id: "si4", supports: '["Patrick Leeson"]' }] : [],
+    );
+    await expect(save("Pat Lee")).rejects.toThrow("REDIRECT /admin/people");
+    expect(m.initiativeUpdate.mock.calls.map(([c]) => c)).toEqual([
+      { where: { id: "si2" }, data: { supports: '["Sam Roe","Pat Lee"]' } },
+      { where: { id: "si3" }, data: { supports: '["Pat Lee","Sam Roe"]' } },
+    ]);
+  });
+
   it("corrects a login that already differs, without a rename", async () => {
     m.userFindMany.mockResolvedValue([login("P. Lee")]);
     await expect(save("Patrick Lee")).rejects.toThrow("REDIRECT");

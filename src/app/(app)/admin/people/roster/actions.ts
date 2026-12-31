@@ -8,6 +8,7 @@ import { audit } from "@/lib/audit";
 import { flash } from "@/lib/flash";
 import { requireAdmin } from "@/lib/session";
 import { renameInLeads } from "@/lib/lead-names";
+import { renameInTeam } from "@/lib/initiatives";
 
 
 // True if a DIFFERENT roster member already uses this email. Pointing two rows
@@ -23,13 +24,18 @@ async function emailTakenByOther(email: string | null, selfId: string | null): P
 }
 
 // Owners are stored as names, so a renamed person keeps their SIs: the SI lead
-// (which may list several people, "A / B / C") and the ELT sponsor. Milestones and
+// (which may list several people, "A / B / C"), the ELT sponsor and the working team. Milestones and
 // action items follow too, because the Inbox finds a person's items by owner name.
 async function relinkRenamedPerson(before: string, after: string) {
   const led = await prisma.initiative.findMany({ where: { teamLead: { contains: before, mode: "insensitive" } }, select: { id: true, teamLead: true } });
   for (const si of led) {
     const renamed = renameInLeads(si.teamLead, before, after);
     if (renamed && renamed !== si.teamLead) await prisma.initiative.update({ where: { id: si.id }, data: { teamLead: renamed } });
+  }
+  const teams = await prisma.initiative.findMany({ where: { supports: { contains: before, mode: "insensitive" } }, select: { id: true, supports: true } });
+  for (const si of teams) {
+    const renamed = renameInTeam(si.supports, before, after);
+    if (renamed) await prisma.initiative.update({ where: { id: si.id }, data: { supports: renamed } });
   }
   await prisma.initiative.updateMany({ where: { secondaryLead: before }, data: { secondaryLead: after } });
   await prisma.initiativeMilestone.updateMany({ where: { owner: before }, data: { owner: after } });
