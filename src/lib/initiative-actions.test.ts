@@ -67,6 +67,29 @@ describe("updateInitiative", () => {
   });
 });
 
+describe("the working team on the form", () => {
+  const updatedAt = new Date("2026-11-01T00:00:00Z");
+  const post = (teamJson: string) => updateInitiative(form({ id: "i1", updatedAt: updatedAt.toISOString(), name: "SI", teamJson }));
+  beforeEach(() => {
+    m.findUnique.mockResolvedValue({ id: "i1", updatedAt });
+    m.update.mockResolvedValue({ id: "i1" });
+  });
+
+  it("saves the names, and clears the team when the last one is removed", async () => {
+    await expect(post('["Sam Roe","Pat Lee"," sam  roe "]')).rejects.toThrow("REDIRECT /initiatives/i1");
+    expect(m.update.mock.calls[0][0].data.supports).toBe('["Sam Roe","Pat Lee"]');
+    await expect(post("[]")).rejects.toThrow("REDIRECT /initiatives/i1");
+    expect(m.update.mock.calls[1][0].data.supports).toBeNull();
+  });
+
+  it("refuses a team it can't read, before anything is saved", async () => {
+    for (const bad of ["", "Sam Roe", '{"a":1}', "[1]", JSON.stringify(Array(51).fill("x")), JSON.stringify(["x".repeat(201)])]) {
+      expect(await post(bad)).toEqual({ error: expect.stringMatching(/working team couldn't be read/) });
+    }
+    expect(m.update).not.toHaveBeenCalled();
+  });
+});
+
 describe("the charter's tables on the form", () => {
   const updatedAt = new Date("2026-11-01T00:00:00Z");
   const stored = [
@@ -113,9 +136,9 @@ describe("createInitiative", () => {
     m.findUnique.mockResolvedValue(null);
     m.areaFindFirst.mockResolvedValue({ id: "area1" });
     m.create.mockResolvedValue({ id: "new1" });
-    await expect(createInitiative(form({ code: "grw-01", name: "New SI", cimDriver: "Grow new units", strategicAreaId: "area1" }))).rejects.toThrow("REDIRECT /initiatives/new1");
+    await expect(createInitiative(form({ code: "grw-01", name: "New SI", cimDriver: "Grow new units", strategicAreaId: "area1", teamJson: '["Sam Roe"]' }))).rejects.toThrow("REDIRECT /initiatives/new1");
     const { data } = m.create.mock.calls[0][0];
-    expect(data).toMatchObject({ code: "GRW-01", name: "New SI", cimDriver: "Grow new units", strategicAreaId: "area1", planVersionId: "plan1", value: 3, lift: 3 });
+    expect(data).toMatchObject({ code: "GRW-01", name: "New SI", cimDriver: "Grow new units", strategicAreaId: "area1", planVersionId: "plan1", value: 3, lift: 3, supports: '["Sam Roe"]' });
     expect(data).not.toHaveProperty("status");
   });
 });

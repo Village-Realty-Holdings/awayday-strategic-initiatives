@@ -155,6 +155,35 @@ export function parseTeam(raw: string | null | undefined): string[] {
 export const formatTeam = (raw: string | null | undefined): string => parseTeam(raw).join(", ");
 export const serializeTeam = (names: string[]): string => JSON.stringify(names);
 
+const TEAM_MAX = 50;
+const TEAM_NAME_MAX = 200;
+
+/** A working team as the charter form posts it (a JSON array of names): tidied, repeats dropped. Null when it can't be read, so a bad post never empties a team. */
+export function readPostedTeam(raw: string): string[] | null {
+  let posted: unknown;
+  try {
+    posted = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(posted) || posted.length > TEAM_MAX || !posted.every((n) => typeof n === "string" && n.length <= TEAM_NAME_MAX)) return null;
+  const team = new Map<string, string>();
+  for (const n of posted as string[]) {
+    const name = n.replace(/\s+/g, " ").trim();
+    if (name && !team.has(name.toLowerCase())) team.set(name.toLowerCase(), name);
+  }
+  return [...team.values()];
+}
+
+/** The stored team with one person renamed, or null when they aren't in it. */
+export function renameInTeam(raw: string | null | undefined, before: string, after: string): string | null {
+  const names = parseTeam(raw);
+  const at = names.findIndex((n) => n.toLowerCase() === before.trim().toLowerCase());
+  if (at < 0) return null;
+  names[at] = after;
+  return serializeTeam(names);
+}
+
 // Charter Effort badge: L/M/H derived from lift (higher lift = more effort to ship).
 export function effortBadge(lift: number): "L" | "M" | "H" {
   if (lift >= 4) return "H";

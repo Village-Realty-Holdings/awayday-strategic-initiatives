@@ -9,7 +9,7 @@ import { requireAppEditor } from "@/lib/app-guards";
 import { canEdit, requireAdmin, requireApp } from "@/lib/session";
 import { audit } from "@/lib/audit";
 import { deleteAttachment } from "@/lib/storage";
-import { parseDollars } from "@/lib/initiatives";
+import { parseDollars, readPostedTeam } from "@/lib/initiatives";
 import { initiativeOwnerMatches } from "@/lib/review-model";
 import { normalizeLeads } from "@/lib/lead-names";
 import { diffRows, parseDependencyRows, parseMilestoneRows, parseRiskRows, splitByWhen } from "@/lib/charter-rows";
@@ -27,7 +27,7 @@ function money(fd: FormData, key: string): number | null {
 }
 
 // The charter fields on the form, shared by create + update. Everything else
-// (dates, team, deliverables, dollars, scoring, status) isn't on the form, so it
+// (dates, deliverables, dollars, scoring, status) isn't on the form, so it
 // is intentionally NOT written here and keeps its saved value.
 function parseFields(fd: FormData) {
   return {
@@ -42,6 +42,11 @@ function parseFields(fd: FormData) {
     ebitdaValue: str(fd, "ebitdaValue"),
     investmentCost: str(fd, "investmentCost"),
   };
+}
+
+/** The working team the form posted: undefined when it wasn't on the form, null when it can't be read. */
+function postedTeam(fd: FormData): string[] | null | undefined {
+  return fd.has("teamJson") ? readPostedTeam(String(fd.get("teamJson"))) : undefined;
 }
 
 // The charter's risk, dependency and milestone tables, posted as JSON rows.
@@ -168,7 +173,9 @@ export async function updateInitiative(formData: FormData): Promise<Refused> {
   if (target.kind === "error") return { error: target.error };
   const tables = postedTablesError(formData);
   if (tables) return { error: tables };
-  const result = await edits.updateInitiativeCharter(session.user, id, parseFields(formData), String(formData.get("updatedAt")));
+  const team = postedTeam(formData);
+  if (team === null) return { error: "The working team couldn't be read; nothing was saved." };
+  const result = await edits.updateInitiativeCharter(session.user, id, { ...parseFields(formData), team }, String(formData.get("updatedAt")));
   if (!result.ok) {
     // Optimistic concurrency: someone else saved since this form was loaded.
     if (result.reason === "conflict") redirect(`/admin/initiatives/${id}/edit?conflict=1`);
@@ -188,6 +195,7 @@ export async function createInitiative(formData: FormData) {
     cimDriver: str(formData, "cimDriver"),
     strategicAreaId: str(formData, "strategicAreaId"),
     ...parseFields(formData),
+    team: postedTeam(formData) ?? undefined,
   });
   if (!result.ok) redirect(`/admin/initiatives/new?error=${result.reason ?? "code"}`);
   await saveCharterRows(session.user.id, result.id!, formData);

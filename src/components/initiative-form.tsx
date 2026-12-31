@@ -14,6 +14,7 @@ import { draftFromName } from "@/app/(app)/ai-actions";
 import { CharterRowsEditor } from "@/components/charter-rows-editor";
 import type { DependencyRow, MilestoneRow, RiskRow } from "@/lib/charter-rows";
 import type { FormField, ShownCharter } from "@/lib/plan-draft-form";
+import { parseTeam, serializeTeam } from "@/lib/initiatives";
 import { joinLeads, splitLeads } from "@/lib/lead-names";
 
 // CIM driver → ID prefix (source: Tracker). Drives auto-generated codes.
@@ -180,6 +181,17 @@ export function InitiativeForm({
         <Field label="SI lead">
           <LeadsPicker name="teamLead" required={keep("teamLead")} value={i?.teamLead} options={ownerOptions} />
         </Field>
+        <div className="sm:col-span-2 lg:col-span-3">
+          {planDraft ? (
+            <Field label="Working team" asDiv hint="The plan draft doesn't hold the working team, so it can't be changed while the draft is on.">
+              <ReadOnlyValue>{parseTeam(i?.supports).join(", ") || "None yet"}</ReadOnlyValue>
+            </Field>
+          ) : (
+            <Field label="Working team" asDiv hint="Everyone else doing the work. They don't get Inbox tasks or edit access.">
+              <TeamPicker value={i?.supports} options={ownerOptions} />
+            </Field>
+          )}
+        </div>
       </section>
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -332,24 +344,62 @@ function PersonSelect({ name, value, options, empty, required }: { name: string;
  */
 function LeadsPicker({ name, value, options, required }: { name: string; required?: boolean; value?: string | null; options: string[] }) {
   const [leads, setLeads] = useState(() => splitLeads(value));
-  const chosen = new Set(leads.map((n) => n.toLowerCase()));
-  const addable = options.filter((o) => !chosen.has(o.toLowerCase()));
-  const lockLast = Boolean(required) && leads.length === 1;
   return (
     <div className="grid gap-1.5" data-leads-picker>
       <input type="hidden" name={name} value={joinLeads(leads) ?? ""} />
-      {leads.length > 0 ? (
-        <ul className="flex flex-wrap gap-1.5" aria-label="SI leads">
-          {leads.map((lead) => (
-            <li key={lead} className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2/50 py-0.5 pl-2 pr-1 text-sm text-ink">
-              {lead}
-              {!options.includes(lead) && <span className="text-note text-ink-faint">(not in People)</span>}
+      <PeoplePicker
+        people={leads}
+        onChange={setLeads}
+        options={options}
+        listLabel="SI leads"
+        empty="Unassigned"
+        addLabel="Add an SI lead"
+        addText={leads.length ? "+ Add another lead" : "+ Add a lead"}
+        lockLast={required}
+      />
+    </div>
+  );
+}
+
+/** The working team: people from the directory, posted as a JSON array of names. */
+function TeamPicker({ value, options }: { value?: string | null; options: string[] }) {
+  const [team, setTeam] = useState(() => [...new Set(parseTeam(value))]);
+  return (
+    <div className="grid gap-1.5">
+      <input type="hidden" name="teamJson" value={serializeTeam(team)} />
+      <PeoplePicker people={team} onChange={setTeam} options={options} listLabel="Working team" empty="None yet" addLabel="Add a working team member" addText="+ Add a team member" />
+    </div>
+  );
+}
+
+/** The chosen people, each removable, over a list to add more from. A name missing from the directory is kept until removed. */
+function PeoplePicker({ people, onChange, options, listLabel, empty, addLabel, addText, lockLast: keepOne }: {
+  people: string[];
+  onChange: (people: string[]) => void;
+  options: string[];
+  listLabel: string;
+  empty: string;
+  addLabel: string;
+  addText: string;
+  lockLast?: boolean;
+}) {
+  const chosen = new Set(people.map((n) => n.toLowerCase()));
+  const addable = options.filter((o) => !chosen.has(o.toLowerCase()));
+  const lockLast = Boolean(keepOne) && people.length === 1;
+  return (
+    <>
+      {people.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5" aria-label={listLabel}>
+          {people.map((person) => (
+            <li key={person} className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2/50 py-0.5 pl-2 pr-1 text-sm text-ink">
+              {person}
+              {!options.includes(person) && <span className="text-note text-ink-faint">(not in People)</span>}
               <button
                 type="button"
-                onClick={() => setLeads((all) => all.filter((n) => n !== lead))}
+                onClick={() => onChange(people.filter((n) => n !== person))}
                 disabled={lockLast}
-                aria-label={`Remove ${lead}`}
-                title={lockLast ? "The draft keeps at least one lead" : `Remove ${lead}`}
+                aria-label={`Remove ${person}`}
+                title={lockLast ? "The draft keeps at least one lead" : `Remove ${person}`}
                 className="rounded p-0.5 text-ink-muted hover:bg-surface-2 hover:text-ink disabled:opacity-40"
               >
                 <X size={12} aria-hidden />
@@ -358,20 +408,20 @@ function LeadsPicker({ name, value, options, required }: { name: string; require
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-ink-faint">Unassigned</p>
+        <p className="text-sm text-ink-faint">{empty}</p>
       )}
       <NativeSelect
-        aria-label="Add an SI lead"
+        aria-label={addLabel}
         value=""
         onChange={(e) => {
           const pick = e.target.value;
-          if (pick) setLeads((all) => [...all, pick]);
+          if (pick) onChange([...people, pick]);
         }}
       >
-        <option value="">{leads.length ? "+ Add another lead" : "+ Add a lead"}</option>
+        <option value="">{addText}</option>
         {addable.map((o) => <option key={o} value={o}>{o}</option>)}
       </NativeSelect>
-    </div>
+    </>
   );
 }
 

@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { getActivePlan } from "@/lib/active-plan";
 import { canEdit } from "@/lib/roles";
-import { effortToLift, quadrantFor, valueFromDollars } from "@/lib/initiatives";
+import { effortToLift, quadrantFor, valueFromDollars, serializeTeam } from "@/lib/initiatives";
 import { initiativeOwnerMatches } from "@/lib/review-model";
 import { derivedPct, MEASURE_KINDS, MEASURE_UNITS, OWN_PCT_KIND, OWN_PCT_RULE, parseMeasureValue, parseOwnPct } from "@/lib/measures";
 import { saveCharterFields, siTarget, wrongSide } from "@/lib/plan-draft-edits";
@@ -38,6 +38,10 @@ export const CHARTER_FIELDS = ["name", "teamLead", "secondaryLead", "valueWhenCo
 export type CharterField = (typeof CHARTER_FIELDS)[number];
 /** Each field: undefined leaves it as it is, null (or blank) clears it. A name can't be cleared. */
 export type CharterInput = Partial<Record<CharterField, string | null>>;
+/** The working team's names: a label only, giving no one access. Not part of the plan, so the plan draft doesn't hold it. Undefined leaves it as it is. */
+type TeamInput = { team?: string[] };
+
+const teamData = ({ team }: TeamInput) => (team === undefined ? {} : { supports: team.length ? serializeTeam(team) : null });
 
 const NOT_EDITOR: InitiativeEditResult = { ok: false, error: "Only admins and editors can change initiatives." };
 const NO_INITIATIVE: InitiativeEditResult = { ok: false, error: "That initiative no longer exists." };
@@ -84,7 +88,7 @@ export const CONFLICT_ERROR = "Someone else saved this initiative since you load
  * While the plan draft holds the SI, the fields go into the draft; `expected` is then what
  * the caller read there (see saveCharterFields), and it refuses a save that would go live.
  */
-export async function updateInitiativeCharter(actor: Actor, initiativeId: string, fields: CharterInput, expectedUpdatedAt?: string, expected?: CharterInput): Promise<InitiativeEditResult> {
+export async function updateInitiativeCharter(actor: Actor, initiativeId: string, { team, ...fields }: CharterInput & TeamInput, expectedUpdatedAt?: string, expected?: CharterInput): Promise<InitiativeEditResult> {
   if (!canEdit(actor.role)) return NOT_EDITOR;
   const target = await siTarget(initiativeId);
   if (target.kind === "error") return { ok: false, error: target.error };
@@ -103,7 +107,7 @@ export async function updateInitiativeCharter(actor: Actor, initiativeId: string
   if (expectedUpdatedAt && before.updatedAt.toISOString() !== expectedUpdatedAt) return { ok: false, error: CONFLICT_ERROR, reason: "conflict" };
   const { name, ...rest } = charterData(fields);
   if (name === null) return { ok: false, error: "An initiative needs a name." };
-  const after = await prisma.initiative.update({ where: { id: initiativeId }, data: { ...rest, ...(name ? { name } : {}) } });
+  const after = await prisma.initiative.update({ where: { id: initiativeId }, data: { ...rest, ...(name ? { name } : {}), ...teamData({ team }) } });
   await audit(actor.id, "UPDATE", "Initiative", initiativeId, { before, after });
   revalidateInitiatives();
   return { ok: true, id: initiativeId };
@@ -116,7 +120,7 @@ export async function updateInitiativeCharter(actor: Actor, initiativeId: string
  */
 export async function createInitiative(
   actor: Actor,
-  input: { code: string; cimDriver?: string | null; strategicAreaId?: string | null } & CharterInput,
+  input: { code: string; cimDriver?: string | null; strategicAreaId?: string | null } & CharterInput & TeamInput,
 ): Promise<InitiativeEditResult> {
   if (actor.role !== "admin") return { ok: false, error: "Only admins can create initiatives." };
   const code = input.code.trim().toUpperCase().slice(0, 40);
@@ -136,6 +140,7 @@ export async function createInitiative(
     data: {
       code,
       ...fields,
+      ...teamData(input),
       name: fields.name ?? "Untitled initiative",
       cimDriver: clean(input.cimDriver, 200),
       value,
