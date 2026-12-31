@@ -16,7 +16,6 @@ const metric = (n: number, over: Partial<ReviewSiMetric> = {}): ReviewSiMetric =
   target: null,
   stretch: null,
   setsPct: false,
-  rag: "GREY",
   ...over,
 });
 
@@ -61,6 +60,15 @@ describe("SiCard metric lines", () => {
     expect(html).not.toContain("Going for:");
     expect(html).toContain("Analysis to close (days)");
     expect(html).toContain("0% · no update · target 30 days");
+  });
+
+  it("puts no target label on a metric, so the SI's own status is the only one", () => {
+    const html = renderToStaticMarkup(
+      <SiCard si={si({ status: "ON_TRACK", metrics: [metric(1, { latest: "3", target: "11", progress: 3 / 11 }), metric(2, { latest: "10", target: "11" }), metric(3, { latest: "11", target: "11", progress: 1 })] })} />,
+    );
+    expect(html).toContain("On-track");
+    expect(html).toContain("27% · 3 · target 11");
+    expect(html).not.toMatch(/(off|near|at) target/i);
   });
 
   it("lists three rows, then says how many more are in the charter", () => {

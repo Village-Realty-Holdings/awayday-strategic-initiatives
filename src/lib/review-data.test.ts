@@ -98,15 +98,15 @@ describe("getReviewPlan", () => {
 
     let plan = await getReviewPlan("2026-10");
     expect(plan.areas[0].sis[0].metrics).toEqual([
-      { id: "m1", name: "Score", progress: 1, baseline: "2", latest: "3", target: "3", stretch: null, setsPct: true, rag: "GREEN" },
+      { id: "m1", name: "Score", progress: 1, baseline: "2", latest: "3", target: "3", stretch: null, setsPct: true },
       // No value yet: 0%, not blank.
-      { id: "m2", name: "Days", progress: 0, baseline: "90 days", latest: null, target: "30 days", stretch: null, setsPct: false, rag: "GREY" },
+      { id: "m2", name: "Days", progress: 0, baseline: "90 days", latest: null, target: "30 days", stretch: null, setsPct: false },
     ]);
     expect(plan.areas[0].sis[1].metrics).toEqual([]);
 
     periodFindUnique.mockResolvedValueOnce({ status: "PUBLISHED" });
     plan = await getReviewPlan("2026-10");
-    expect(plan.areas[0].sis[0].metrics[0]).toMatchObject({ latest: "2", progress: 0, rag: "RED" });
+    expect(plan.areas[0].sis[0].metrics[0]).toMatchObject({ latest: "2", progress: 0 });
   });
 
   it("shows the lead's own percent first, and keeps published months on their own figures", async () => {

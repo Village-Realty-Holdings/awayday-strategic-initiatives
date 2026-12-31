@@ -189,7 +189,7 @@ describe("buildReviewDeck", () => {
         status: "AT_RISK",
         updatedThisPeriod: true,
         retiredOn: "2026-10-20",
-        metrics: [{ id: "m", name: "Tuck-ins closed", progress: 0.4, baseline: "0", latest: "4", target: "10", stretch: null, setsPct: true, rag: "AMBER" }],
+        metrics: [{ id: "m", name: "Tuck-ins closed", progress: 0.4, baseline: "0", latest: "4", target: "10", stretch: null, setsPct: true }],
         milestones: [
           { id: "1", siId: "i1", siCode: "", siName: "", areaCode: "MA", title: "Done already", owner: null, date: "2026-10-01", done: true },
           { id: "2", siId: "i1", siCode: "", siName: "", areaCode: "MA", title: "No date", owner: null, date: null, done: false },

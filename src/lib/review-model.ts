@@ -180,7 +180,6 @@ export type ReviewSiMetric = {
   stretch: string | null;
   /** True for the one metric that sets the SI's percent complete. */
   setsPct: boolean;
-  rag: Rag;
   /** True for the percent the SI's lead enters themselves, which has no baseline or target. */
   own?: true;
 };

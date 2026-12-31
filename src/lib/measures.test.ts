@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   latestReading,
-  measureRag,
   defaultAsOf,
   measureUpdatedInPeriod,
   derivedPct,
@@ -206,27 +205,5 @@ describe("latestReading", () => {
     expect(latestReading(readings, null)?.value).toBe(3);
     expect(latestReading(readings, "2026-10")?.value).toBe(2);
     expect(latestReading(readings, "2026-08")).toBeNull();
-  });
-});
-
-describe("measureRag", () => {
-  it("is green at or past target, amber within 10%, otherwise red", () => {
-    const m = { baseline: 2, target: 100 };
-    expect(measureRag(100, m)).toBe("GREEN");
-    expect(measureRag(120, m)).toBe("GREEN");
-    expect(measureRag(90, m)).toBe("AMBER");
-    expect(measureRag(89, m)).toBe("RED");
-  });
-
-  it("treats a target below the baseline as lower is better", () => {
-    const m = { baseline: 120, target: 30 };
-    expect(measureRag(30, m)).toBe("GREEN");
-    expect(measureRag(33, m)).toBe("AMBER");
-    expect(measureRag(60, m)).toBe("RED");
-  });
-
-  it("is grey without a value or a target", () => {
-    expect(measureRag(null, { baseline: 0, target: 10 })).toBe("GREY");
-    expect(measureRag(5, { baseline: 0, target: null })).toBe("GREY");
   });
 });

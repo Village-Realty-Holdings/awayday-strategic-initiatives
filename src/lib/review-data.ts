@@ -1,6 +1,6 @@
 import { cache } from "react";
 import type { InitiativeMeasure, InitiativeMeasureReading } from "@/generated/prisma/client";
-import { formatMeasureValue, latestReading, measureFigure, measureRag, measureUpdatedInPeriod, metricRows, OWN_PCT_KIND, pctSettingMeasure, shownProgress } from "@/lib/measures";
+import { formatMeasureValue, latestReading, measureFigure, measureUpdatedInPeriod, metricRows, OWN_PCT_KIND, pctSettingMeasure, shownProgress } from "@/lib/measures";
 import { prisma } from "@/lib/prisma";
 import { getActivePlan } from "@/lib/active-plan";
 import { retiredWithinReview, reviewPeriodInitiativeWhere } from "@/lib/retirement";
@@ -165,7 +165,7 @@ function ownPctMetric(measures: InitiativeMeasureWithReadings[], through: string
   const latest = own && latestReading(own.readings, through);
   if (!own || !latest) return null;
   if (own.target == null && !(through && measureUpdatedInPeriod({ readings: [latest] }, through))) return null;
-  return { id: own.id, name: "% complete, entered by the lead", progress: latest.value / 100, baseline: null, latest: `${latest.value}%`, target: null, stretch: null, setsPct: true, rag: "GREY", own: true };
+  return { id: own.id, name: "% complete, entered by the lead", progress: latest.value / 100, baseline: null, latest: `${latest.value}%`, target: null, stretch: null, setsPct: true, own: true };
 }
 
 /** The SI's metric rows in the charter's order, each as of the review month when it is published. */
@@ -187,7 +187,6 @@ function siMetrics(
       target: measureFigure(m.target, m.targetText, m.unit),
       stretch: measureFigure(m.stretch, m.stretchText, m.unit),
       setsPct: setter?.id === m.id,
-      rag: measureRag(latest?.value, m),
     };
   });
   return own ? [own, ...rows] : rows;
